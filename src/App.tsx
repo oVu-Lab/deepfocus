@@ -209,7 +209,7 @@ export default function App() {
   return (
     <div className="app" data-started={started} data-dnd={dnd} data-reduced={reduced}>
       <div className="scene-fade">
-        <SpaceCanvas windowRef={windowRef} reduced={reduced} onPoke={onPoke} />
+        {started && <SpaceCanvas windowRef={windowRef} reduced={reduced} onPoke={onPoke} />}
 
         {/* 舷窗：窗外为 canvas，窗内叠加计时与操作 */}
         <div ref={windowRef} className="scene-window">

@@ -9,7 +9,7 @@ interface HudProps {
 }
 
 const btn =
-  "pointer-events-auto rounded-full border border-white/[0.12] bg-black/20 px-4 py-1.5 text-[12.5px] tracking-[0.12em] text-[#aab6c2] backdrop-blur-sm transition hover:border-white/25 hover:bg-white/[0.06] hover:text-[#d6dde4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60";
+  "pointer-events-auto rounded-full border border-white/[0.12] bg-[#090d14]/55 px-4 py-1.5 text-[12.5px] tracking-[0.12em] text-[#aab6c2] transition hover:border-white/25 hover:bg-white/[0.08] hover:text-[#d6dde4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60";
 
 export function Hud({ dnd, whisper }: HudProps) {
   const phase = useVoyage((s) => s.phase);

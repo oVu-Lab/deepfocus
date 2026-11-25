@@ -874,16 +874,41 @@ function finishBand(job: Band, res: BandResult) {
   }
 }
 
-/** 取得（并在首次调用时开始异步生成）某天体的贴图对象。立即返回，不阻塞。 */
-export function getPlanetTex(kind: PlanetKind): PlanetTex {
-  let st = states.get(kind);
-  if (st) return st;
+/** 按需计算目标最大宽度对应的级别索引（不超过硬件/主线程上限） */
+function levelIdxForWidth(maxNeededW?: number): number {
+  let limit = LEVEL_WIDTHS.length - 1;
+  if (!useWorkers) while (limit > 0 && LEVEL_WIDTHS[limit] > MAIN_THREAD_MAX_W) limit--;
+  if (!maxNeededW) return limit;
+  for (let i = 0; i <= limit; i++) {
+    if (LEVEL_WIDTHS[i] >= maxNeededW) return i;
+  }
+  return limit;
+}
+
+/** 取得（并在首次调用时开始异步生成）某天体的贴图对象。按当前屏幕所需的最高分辨率按需计算，不浪费算力。 */
+export function getPlanetTex(kind: PlanetKind, maxNeededW?: number): PlanetTex {
   initWorkers();
-  let maxIdx = LEVEL_WIDTHS.length - 1;
-  if (!useWorkers) while (maxIdx > 0 && LEVEL_WIDTHS[maxIdx] > MAIN_THREAD_MAX_W) maxIdx--;
+  const reqMaxIdx = levelIdxForWidth(maxNeededW);
+  let st = states.get(kind);
+  if (st) {
+    // 如果窗口放大或天体拉近需要更高分辨率级别，按需续算
+    if (reqMaxIdx > st.maxIdx) {
+      let total = 0;
+      for (let i = 0; i <= reqMaxIdx; i++) total += (LEVEL_WIDTHS[i] * LEVEL_WIDTHS[i]) / 2;
+      st.maxIdx = reqMaxIdx;
+      st.texelsTotal = total;
+      if (st.done) {
+        st.done = false;
+        st.progress = Math.min(0.99, st.texelsDone / st.texelsTotal);
+        st.lvIdx++;
+        startLevel(st);
+      }
+    }
+    return st;
+  }
   let total = 0;
-  for (let i = 0; i <= maxIdx; i++) total += (LEVEL_WIDTHS[i] * LEVEL_WIDTHS[i]) / 2;
-  st = { kind, levels: [], progress: 0, done: false, version: 0, lvIdx: 0, pending: 0, cur: null, texelsDone: 0, texelsTotal: total, maxIdx };
+  for (let i = 0; i <= reqMaxIdx; i++) total += (LEVEL_WIDTHS[i] * LEVEL_WIDTHS[i]) / 2;
+  st = { kind, levels: [], progress: 0, done: false, version: 0, lvIdx: 0, pending: 0, cur: null, texelsDone: 0, texelsTotal: total, maxIdx: reqMaxIdx };
   states.set(kind, st);
   startLevel(st);
   return st;

@@ -327,7 +327,7 @@ export const UI = {
     introDesc1: "一艘长途货运飞船，一段安静的航程。",
     introDesc2: "专注就是向前，休息就是靠港。",
     introBtn: "点击启航",
-    introHint: "声音将由浏览器实时合成 · 建议佩戴耳机，音量调到舒适即可",
+    introHint: "建议佩戴耳机，音量调到舒适即可",
     welcomeWhisper: "欢迎登舰，值班员。准备好了就出发。",
     departWhisper: (name: string) => `出发 · 前往 ${name}`,
     arriveWhisper: (name: string) => `抵达 ${name}。靠港了，可以摸摸收音机、浇浇花，也能点点窗外的灯和石头。`,

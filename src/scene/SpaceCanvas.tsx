@@ -51,7 +51,7 @@ const mkStars = (n: number, smin: number, smax: number): Star[] =>
       a: 0.3 + R0() * 0.55,
     };
   });
-const FAR = mkStars(1100, 0.7, 1.15);
+const FAR = mkStars(1100, 0.7, 1.15).sort((a, b) => a.c - b.c);
 const MID = mkStars(320, 1, 1.8);
 const NEAR = mkStars(64, 1.5, 3);
 const DUST = mkStars(70, 1.2, 3.2);
@@ -280,13 +280,24 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       }
     };
 
+    const backdropCanvas = document.createElement("canvas");
+    const backdropCtx = backdropCanvas.getContext("2d", { alpha: false })!;
+    let backdropValid = false;
+    let lastBackdropT = -999;
+    let lastBackdropPx = -999;
+    let lastBackdropPy = -999;
+    let backdropVrKey = "";
+
     const resize = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       W = canvas.clientWidth;
       H = canvas.clientHeight;
       canvas.width = Math.max(1, Math.round(W * dpr));
       canvas.height = Math.max(1, Math.round(H * dpr));
-      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      backdropCanvas.width = canvas.width;
+      backdropCanvas.height = canvas.height;
+      backdropValid = false;
+      const bg = backdropCtx.createLinearGradient(0, 0, 0, H);
       bg.addColorStop(0, "#05070b");
       bg.addColorStop(1, "#0a1019");
       bgGrad = bg;
@@ -315,9 +326,10 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         n.img = makeNebula(n.col, n.seed);
       }
       bgBuildStep++;
+      backdropValid = false;
     };
 
-    const belt = makeRocks(70, 5);
+    let belt: ReturnType<typeof makeRocks> | null = null;
     const hero = makeRocks(HERO_POS.length, 99);
 
     let tt = 0;
@@ -363,10 +375,10 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     /* ---------- 子绘制 ---------- */
     const drawStars = (vr: VR) => {
       const k = clamp((vr.w * vr.h) / (1280 * 700), 0.4, 1.3);
-      const minX = -6;
-      const maxX = W + 6;
-      const minY = -6;
-      const maxY = H + 6;
+      const minX = vr.x - 16;
+      const maxX = vr.x + vr.w + 16;
+      const minY = vr.y - 16;
+      const maxY = vr.y + vr.h + 16;
 
       // FAR：按色温直接复用 solid fillStyle + globalAlpha，零字符串分配
       const farN = Math.min(FAR.length, Math.floor(900 * k));
@@ -424,21 +436,61 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       ctx.globalAlpha = 1;
     };
 
-    const drawGalaxies = (vr: VR) => {
+    const renderBackdrop = (vr: VR) => {
+      const bc = backdropCtx;
+      bc.save();
+      bc.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (vr.w > 0 && vr.h > 0 && (vr.w < W || vr.h < H)) {
+        bc.beginPath();
+        bc.rect(vr.x, vr.y, vr.w, vr.h);
+        bc.clip();
+      }
+      bc.fillStyle = bgGrad ?? "#05070b";
+      bc.fillRect(vr.x, vr.y, vr.w, vr.h);
+
+      const big = Math.max(W, H);
+      if (milky) {
+        const mwW = big * 1.75;
+        const mwH = mwW * 0.3;
+        bc.save();
+        bc.translate(W * 0.52 + par.x * W * 0.003 + Math.sin(tt / 190) * W * 0.012, H * 0.4 + par.y * H * 0.003);
+        bc.rotate(-0.44 + Math.sin(tt / 260) * 0.012);
+        bc.globalCompositeOperation = "lighter";
+        bc.globalAlpha = 0.9;
+        bc.drawImage(milky, -mwW / 2, -mwH / 2, mwW, mwH);
+        bc.restore();
+        bc.globalAlpha = 1;
+      }
+      for (const n of nebulae) {
+        if (!n.img) continue;
+        const sz = big * n.size;
+        const x = (n.cx + Math.sin(tt * n.fx * TAU + n.ph) * n.ax) * W + par.x * W * 0.004;
+        const y = (n.cy + Math.cos(tt * n.fy * TAU + n.ph) * n.ay) * H + par.y * H * 0.004;
+        bc.globalAlpha = n.a;
+        bc.drawImage(n.img, x - sz / 2, y - sz / 2, sz, sz);
+      }
+      bc.globalAlpha = 1;
+
       for (const gx of GALAXIES) {
         const x = vr.x + frac(gx.x + par.x * 0.003) * vr.w;
         const y = vr.y + frac(gx.y + par.y * 0.003) * vr.h;
         const sz = gx.s * 26;
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(gx.rot);
-        ctx.scale(1, gx.flat);
-        ctx.globalAlpha = 0.22;
-        ctx.drawImage(gx.warm ? glowWarm : glowCool, -sz / 2, -sz / 2, sz, sz);
-        ctx.globalAlpha = 0.5;
-        ctx.drawImage(gx.warm ? glowWarm : glowCool, -sz / 6, -sz / 6, sz / 3, sz / 3);
-        ctx.restore();
+        bc.save();
+        bc.translate(x, y);
+        bc.rotate(gx.rot);
+        bc.scale(1, gx.flat);
+        bc.globalAlpha = 0.22;
+        bc.drawImage(gx.warm ? glowWarm : glowCool, -sz / 2, -sz / 2, sz, sz);
+        bc.globalAlpha = 0.5;
+        bc.drawImage(gx.warm ? glowWarm : glowCool, -sz / 6, -sz / 6, sz / 3, sz / 3);
+        bc.restore();
       }
+      bc.restore();
+      backdropValid = true;
+      lastBackdropT = tt;
+      lastBackdropPx = par.x;
+      lastBackdropPy = par.y;
+      backdropVrKey = vgKey;
     };
 
     const drawDust = (vr: VR) => {
@@ -522,6 +574,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
     const drawBelt = (vr: VR, amount: number, alpha: number) => {
       if (amount <= 0.01 || alpha <= 0.01) return;
+      if (!belt) belt = makeRocks(70, 5);
       const u = Math.min(vr.w * 0.95, vr.h * 1.45);
       const n = belt.length;
       for (let i = 0; i < n; i++) {
@@ -547,6 +600,161 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       ctx.globalAlpha = 1;
     };
 
+    // 空间站静态主体离屏缓存（仅随窗口缩放重建，消除每帧 5 次渐变分配与桁架路径重绘）
+    let stCache: {
+      key: string;
+      ox: number;
+      oy: number;
+      w: number;
+      h: number;
+      back: HTMLCanvasElement;
+      hub: HTMLCanvasElement;
+      hubHalf: number;
+      front: HTMLCanvasElement;
+      frontW: number;
+      frontH: number;
+    } | null = null;
+
+    const getStationCache = (u: number) => {
+      const key = `${Math.round(u)}:${dpr}`;
+      if (stCache && stCache.key === key) return stCache;
+
+      const edge = "rgba(150,178,206,0.2)";
+      const tilt = -0.1;
+      const ox = u * 0.98;
+      const oy = u * 0.04;
+      const bw = Math.ceil(u * 1.78);
+      const bh = Math.ceil(u * 0.58);
+
+      const back = document.createElement("canvas");
+      back.width = Math.max(1, Math.round(bw * dpr));
+      back.height = Math.max(1, Math.round(bh * dpr));
+      const bg = back.getContext("2d")!;
+      bg.setTransform(dpr, 0, 0, dpr, ox * dpr, oy * dpr);
+
+      bg.fillStyle = "#10161e";
+      bg.fillRect(-0.95 * u, 0.1 * u, 1.7 * u, 0.016 * u);
+      bg.fillRect(-0.95 * u, 0.062 * u, 1.7 * u, 0.006 * u);
+      bg.strokeStyle = "#1b2531";
+      bg.lineWidth = 1;
+      bg.beginPath();
+      for (let x = -0.95; x < 0.75; x += 0.045) {
+        bg.moveTo(x * u, 0.068 * u);
+        bg.lineTo((x + 0.0225) * u, 0.1 * u);
+        bg.lineTo((x + 0.045) * u, 0.068 * u);
+      }
+      bg.stroke();
+      bg.strokeStyle = edge;
+      bg.beginPath();
+      bg.moveTo(-0.95 * u, 0.1 * u + 0.5);
+      bg.lineTo(0.75 * u, 0.1 * u + 0.5);
+      bg.stroke();
+
+      const panel = (px: number, py: number, pw: number, ph: number) => {
+        bg.fillStyle = "#132030";
+        bg.fillRect(px, py, pw, ph);
+        bg.strokeStyle = "rgba(120,160,196,0.16)";
+        bg.beginPath();
+        for (let i = 1; i < 6; i++) {
+          bg.moveTo(px + (pw * i) / 6, py);
+          bg.lineTo(px + (pw * i) / 6, py + ph);
+        }
+        bg.moveTo(px, py + ph / 2);
+        bg.lineTo(px + pw, py + ph / 2);
+        bg.stroke();
+        bg.strokeRect(px, py, pw, ph);
+        const g = bg.createLinearGradient(px, py, px + pw, py + ph);
+        g.addColorStop(0, "rgba(140,180,220,0.1)");
+        g.addColorStop(0.5, "rgba(140,180,220,0)");
+        bg.fillStyle = g;
+        bg.fillRect(px, py, pw, ph);
+      };
+      panel(0.3 * u, -0.012 * u, 0.22 * u, 0.066 * u);
+      panel(0.55 * u, -0.012 * u, 0.16 * u, 0.066 * u);
+      panel(-0.9 * u, -0.012 * u, 0.2 * u, 0.066 * u);
+      panel(-0.68 * u, -0.012 * u, 0.14 * u, 0.066 * u);
+      bg.strokeStyle = "#1b2531";
+      bg.beginPath();
+      [0.3, 0.55, -0.9, -0.68].forEach((x) => {
+        bg.moveTo((x + 0.05) * u, 0.054 * u);
+        bg.lineTo((x + 0.05) * u, 0.1 * u);
+      });
+      bg.stroke();
+
+      const ringRx = 0.36 * u;
+      const ringRy = 0.095 * u;
+      bg.save();
+      bg.translate(-0.22 * u, 0.108 * u);
+      bg.rotate(tilt);
+      bg.beginPath();
+      bg.ellipse(0, 0, ringRx, ringRy, 0, Math.PI, TAU);
+      bg.strokeStyle = "#141c26";
+      bg.lineWidth = 0.017 * u;
+      bg.stroke();
+      bg.strokeStyle = edge;
+      bg.lineWidth = 1;
+      bg.stroke();
+      bg.restore();
+
+      const ax = 0.19 * u;
+      bg.fillStyle = "#111820";
+      bg.fillRect(ax, 0.116 * u, 0.034 * u, 0.34 * u);
+      bg.strokeStyle = edge;
+      bg.beginPath();
+      bg.moveTo(ax + 0.5, 0.116 * u);
+      bg.lineTo(ax + 0.5, 0.456 * u);
+      bg.stroke();
+      bg.fillStyle = "#18212c";
+      bg.beginPath();
+      bg.moveTo(ax - 0.03 * u, 0.5 * u);
+      bg.lineTo(ax + 0.064 * u, 0.5 * u);
+      bg.lineTo(ax + 0.044 * u, 0.44 * u);
+      bg.lineTo(ax - 0.01 * u, 0.44 * u);
+      bg.closePath();
+      bg.fill();
+
+      const hr = 0.105 * u;
+      const hubHalf = Math.ceil(hr + 4);
+      const hub = document.createElement("canvas");
+      hub.width = Math.max(1, Math.round(hubHalf * 2 * dpr));
+      hub.height = hub.width;
+      const hg2 = hub.getContext("2d")!;
+      hg2.setTransform(dpr, 0, 0, dpr, hubHalf * dpr, hubHalf * dpr);
+      const hg = hg2.createRadialGradient(-hr * 0.35, -hr * 0.4, hr * 0.1, 0, 0, hr);
+      hg.addColorStop(0, "#27323f");
+      hg.addColorStop(1, "#0d1218");
+      hg2.fillStyle = hg;
+      hg2.beginPath();
+      hg2.arc(0, 0, hr, 0, TAU);
+      hg2.fill();
+      hg2.strokeStyle = edge;
+      hg2.beginPath();
+      hg2.arc(0, 0, hr, Math.PI * 1.05, Math.PI * 1.7);
+      hg2.stroke();
+      hg2.fillStyle = "rgba(0,0,0,0.25)";
+      hg2.fillRect(-hr, -0.004 * u, hr * 2, 0.008 * u);
+
+      const frontW = Math.ceil(ringRx + 0.04 * u);
+      const frontH = Math.ceil(ringRy + 0.06 * u);
+      const front = document.createElement("canvas");
+      front.width = Math.max(1, Math.round(frontW * 2 * dpr));
+      front.height = Math.max(1, Math.round(frontH * 2 * dpr));
+      const fg = front.getContext("2d")!;
+      fg.setTransform(dpr, 0, 0, dpr, frontW * dpr, frontH * dpr);
+      fg.rotate(tilt);
+      fg.beginPath();
+      fg.ellipse(0, 0, ringRx, ringRy, 0, 0, Math.PI);
+      fg.strokeStyle = "#141c26";
+      fg.lineWidth = 0.017 * u;
+      fg.stroke();
+      fg.strokeStyle = edge;
+      fg.lineWidth = 1;
+      fg.stroke();
+
+      stCache = { key, ox, oy, w: bw, h: bh, back, hub, hubHalf, front, frontW, frontH };
+      return stCache;
+    };
+
     const drawStation = (vr: VR, a: number, slide: number) => {
       if (a <= 0.01) return;
       const u = Math.min(vr.w * 0.95, vr.h * 1.45);
@@ -558,59 +766,10 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         const order = clamp((x - (cx - 0.95 * u)) / (1.7 * u), 0, 1);
         return Math.max(0, 1 - Math.abs(w * 0.7 - order) * 2.4);
       };
+      const st = getStationCache(u);
       ctx.save();
       ctx.globalAlpha = a;
-
-      const hull = "#10161e";
-      const edge = "rgba(150,178,206,0.2)";
-      ctx.fillStyle = hull;
-      ctx.fillRect(cx - 0.95 * u, cy + 0.1 * u, 1.7 * u, 0.016 * u);
-      ctx.fillRect(cx - 0.95 * u, cy + 0.062 * u, 1.7 * u, 0.006 * u);
-      ctx.strokeStyle = "#1b2531";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let x = -0.95; x < 0.75; x += 0.045) {
-        ctx.moveTo(cx + x * u, cy + 0.068 * u);
-        ctx.lineTo(cx + (x + 0.0225) * u, cy + 0.1 * u);
-        ctx.lineTo(cx + (x + 0.045) * u, cy + 0.068 * u);
-      }
-      ctx.stroke();
-      ctx.strokeStyle = edge;
-      ctx.beginPath();
-      ctx.moveTo(cx - 0.95 * u, cy + 0.1 * u + 0.5);
-      ctx.lineTo(cx + 0.75 * u, cy + 0.1 * u + 0.5);
-      ctx.stroke();
-
-      const panel = (px: number, py: number, pw: number, ph: number) => {
-        ctx.fillStyle = "#132030";
-        ctx.fillRect(px, py, pw, ph);
-        ctx.strokeStyle = "rgba(120,160,196,0.16)";
-        ctx.beginPath();
-        for (let i = 1; i < 6; i++) {
-          ctx.moveTo(px + (pw * i) / 6, py);
-          ctx.lineTo(px + (pw * i) / 6, py + ph);
-        }
-        ctx.moveTo(px, py + ph / 2);
-        ctx.lineTo(px + pw, py + ph / 2);
-        ctx.stroke();
-        ctx.strokeRect(px, py, pw, ph);
-        const g = ctx.createLinearGradient(px, py, px + pw, py + ph);
-        g.addColorStop(0, "rgba(140,180,220,0.1)");
-        g.addColorStop(0.5, "rgba(140,180,220,0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(px, py, pw, ph);
-      };
-      panel(cx + 0.3 * u, cy - 0.012 * u, 0.22 * u, 0.066 * u);
-      panel(cx + 0.55 * u, cy - 0.012 * u, 0.16 * u, 0.066 * u);
-      panel(cx - 0.9 * u, cy - 0.012 * u, 0.2 * u, 0.066 * u);
-      panel(cx - 0.68 * u, cy - 0.012 * u, 0.14 * u, 0.066 * u);
-      ctx.strokeStyle = "#1b2531";
-      ctx.beginPath();
-      [0.3, 0.55, -0.9, -0.68].forEach((x) => {
-        ctx.moveTo(cx + (x + 0.05) * u, cy + 0.054 * u);
-        ctx.lineTo(cx + (x + 0.05) * u, cy + 0.1 * u);
-      });
-      ctx.stroke();
+      ctx.drawImage(st.back, cx - st.ox, cy - st.oy, st.w, st.h);
 
       const hx = cx - 0.22 * u;
       const hy = cy + 0.108 * u;
@@ -618,16 +777,19 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       const ringRx = 0.36 * u;
       const ringRy = 0.095 * u;
       const tilt = -0.1;
+      const cosT = Math.cos(tilt);
+      const sinT = Math.sin(tilt);
       const ringPt = (ang: number) => {
         const ex = Math.cos(ang) * ringRx;
         const ey = Math.sin(ang) * ringRy;
-        return { x: hx + ex * Math.cos(tilt) - ey * Math.sin(tilt), y: hy + ex * Math.sin(tilt) + ey * Math.cos(tilt), front: Math.sin(ang) > 0 };
+        return { x: hx + ex * cosT - ey * sinT, y: hy + ex * sinT + ey * cosT, front: Math.sin(ang) > 0 };
       };
       const lights: Hit[] = [];
       const warmLight = (x: number, y: number, sz: number, base: number, idx: number, push: boolean) => {
         const l = wave(x);
         const flick = base * (0.75 + 0.25 * Math.sin(real * 0.6 + idx * 1.7));
-        drawGlowDot(glowWarm, x, y, sz * (3 + l * 2.2), flick * 0.8 + l * 0.6);
+        drawGlowDot(glowWarm, x, y, sz * (3 + l * 2.2), (flick * 0.8 + l * 0.6) * a);
+        ctx.globalAlpha = a;
         ctx.fillStyle = `rgba(255,226,180,${clamp(flick + l, 0, 1)})`;
         ctx.beginPath();
         ctx.arc(x, y, sz * 0.38, 0, TAU);
@@ -635,21 +797,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         if (push) lights.push({ kind: "light", idx, x, y, r: Math.max(14, sz * 2.4) });
       };
 
-      const ringStroke = (front: boolean) => {
-        ctx.save();
-        ctx.translate(hx, hy);
-        ctx.rotate(tilt);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, ringRx, ringRy, 0, front ? 0 : Math.PI, front ? Math.PI : TAU);
-        ctx.strokeStyle = "#141c26";
-        ctx.lineWidth = 0.017 * u;
-        ctx.stroke();
-        ctx.strokeStyle = edge;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.restore();
-      };
-      ringStroke(false);
       ctx.strokeStyle = "#18212c";
       ctx.lineWidth = 0.006 * u;
       for (let i = 0; i < 3; i++) {
@@ -664,51 +811,27 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         const p = ringPt((i / backN) * TAU + real * 0.04);
         if (!p.front) warmLight(p.x, p.y, 0.006 * u, 0.28, 100 + i, false);
       }
-      const hg = ctx.createRadialGradient(hx - hr * 0.35, hy - hr * 0.4, hr * 0.1, hx, hy, hr);
-      hg.addColorStop(0, "#27323f");
-      hg.addColorStop(1, "#0d1218");
-      ctx.fillStyle = hg;
-      ctx.beginPath();
-      ctx.arc(hx, hy, hr, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = edge;
-      ctx.beginPath();
-      ctx.arc(hx, hy, hr, Math.PI * 1.05, Math.PI * 1.7);
-      ctx.stroke();
-      ctx.fillStyle = "rgba(0,0,0,0.25)";
-      ctx.fillRect(hx - hr, hy - 0.004 * u, hr * 2, 0.008 * u);
+      ctx.globalAlpha = a;
+      ctx.drawImage(st.hub, hx - st.hubHalf, hy - st.hubHalf, st.hubHalf * 2, st.hubHalf * 2);
       for (let i = 0; i < 9; i++) {
         const ang = Math.PI * 1.1 + (i / 8) * Math.PI * 0.8;
         warmLight(hx + Math.cos(ang) * hr * 0.62, hy + Math.sin(ang) * hr * 0.62 + hr * 0.5, 0.0085 * u, 0.62, i, true);
       }
-      ringStroke(true);
+      ctx.globalAlpha = a;
+      ctx.drawImage(st.front, hx - st.frontW, hy - st.frontH, st.frontW * 2, st.frontH * 2);
       for (let i = 0; i < backN; i++) {
         const p = ringPt((i / backN) * TAU + real * 0.04);
         if (p.front) warmLight(p.x, p.y, 0.008 * u, 0.5, 100 + i, i % 5 === 0);
       }
 
       const ax = cx + 0.19 * u;
-      ctx.fillStyle = "#111820";
-      ctx.fillRect(ax, cy + 0.116 * u, 0.034 * u, 0.34 * u);
-      ctx.strokeStyle = edge;
-      ctx.beginPath();
-      ctx.moveTo(ax + 0.5, cy + 0.116 * u);
-      ctx.lineTo(ax + 0.5, cy + 0.456 * u);
-      ctx.stroke();
-      ctx.fillStyle = "#18212c";
-      ctx.beginPath();
-      ctx.moveTo(ax - 0.03 * u, cy + 0.5 * u);
-      ctx.lineTo(ax + 0.064 * u, cy + 0.5 * u);
-      ctx.lineTo(ax + 0.044 * u, cy + 0.44 * u);
-      ctx.lineTo(ax - 0.01 * u, cy + 0.44 * u);
-      ctx.closePath();
-      ctx.fill();
       for (let i = 0; i < 7; i++) {
         const lx = ax + 0.017 * u;
         const ly = cy + 0.15 * u + i * 0.045 * u;
         const l = wave(lx);
         const chase = 0.3 + 0.7 * Math.pow(Math.max(0, Math.sin(real * 1.0 - i * 0.7)), 2);
-        drawGlowDot(glowTeal, lx, ly, 0.02 * u * (1 + l), chase * 0.8 + l * 0.5);
+        drawGlowDot(glowTeal, lx, ly, 0.02 * u * (1 + l), (chase * 0.8 + l * 0.5) * a);
+        ctx.globalAlpha = a;
         ctx.fillStyle = `rgba(170,236,224,${clamp(chase + l, 0, 1)})`;
         ctx.beginPath();
         ctx.arc(lx, ly, 0.0042 * u, 0, TAU);
@@ -719,7 +842,8 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       const beacon = (x: number, y: number, ph: number, idx: number) => {
         const b = Math.pow(Math.max(0, Math.sin(real * 1.9 + ph)), 6);
         const l = wave(x);
-        drawGlowDot(glowRed, x, y, 0.03 * u * (1 + l), 0.12 + b * 0.8 + l * 0.5);
+        drawGlowDot(glowRed, x, y, 0.03 * u * (1 + l), (0.12 + b * 0.8 + l * 0.5) * a);
+        ctx.globalAlpha = a;
         ctx.fillStyle = `rgba(236,150,128,${clamp(0.3 + b + l, 0, 1)})`;
         ctx.beginPath();
         ctx.arc(x, y, 0.0036 * u, 0, TAU);
@@ -814,33 +938,31 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
       hits = [];
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = bgGrad ?? "#05070b";
-      ctx.fillRect(0, 0, W, H);
-
-      const big = Math.max(W, H);
-      if (milky) {
-        const mwW = big * 1.75;
-        const mwH = mwW * 0.3;
+      const clipped = vr.w > 0 && vr.h > 0 && (vr.w < W || vr.h < H);
+      if (clipped) {
         ctx.save();
-        ctx.translate(W * 0.52 + par.x * W * 0.003 + Math.sin(tt / 190) * W * 0.012, H * 0.4 + par.y * H * 0.003);
-        ctx.rotate(-0.44 + Math.sin(tt / 260) * 0.012);
-        ctx.globalCompositeOperation = "lighter";
-        ctx.globalAlpha = 0.9;
-        ctx.drawImage(milky, -mwW / 2, -mwH / 2, mwW, mwH);
-        ctx.restore();
-        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.rect(vr.x, vr.y, vr.w, vr.h);
+        ctx.clip();
       }
-      for (const n of nebulae) {
-        if (!n.img) continue;
-        const sz = big * n.size;
-        const x = (n.cx + Math.sin(tt * n.fx * TAU + n.ph) * n.ax) * W + par.x * W * 0.004;
-        const y = (n.cy + Math.cos(tt * n.fy * TAU + n.ph) * n.ay) * H + par.y * H * 0.004;
-        ctx.globalAlpha = n.a;
-        ctx.drawImage(n.img, x - sz / 2, y - sz / 2, sz, sz);
-      }
-      ctx.globalAlpha = 1;
 
-      drawGalaxies(vr);
+      if (
+        !backdropValid ||
+        backdropVrKey !== vgKey ||
+        vrTransitioning ||
+        Math.abs(tt - lastBackdropT) >= 0.8 ||
+        Math.hypot(par.x - lastBackdropPx, par.y - lastBackdropPy) >= 0.04
+      ) {
+        renderBackdrop(vr);
+      }
+      const sx = Math.max(0, Math.floor(vr.x * dpr));
+      const sy = Math.max(0, Math.floor(vr.y * dpr));
+      const sw = Math.min(backdropCanvas.width - sx, Math.ceil(vr.w * dpr));
+      const sh = Math.min(backdropCanvas.height - sy, Math.ceil(vr.h * dpr));
+      if (sw > 0 && sh > 0) {
+        ctx.drawImage(backdropCanvas, sx, sy, sw, sh, sx / dpr, sy / dpr, sw / dpr, sh / dpr);
+      }
+
       drawStars(vr);
       drawDust(vr);
       drawFarShip(dt, vr);
@@ -887,8 +1009,9 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
       if (vgGrad) {
         ctx.fillStyle = vgGrad;
-        ctx.fillRect(0, 0, W, H);
+        ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
       }
+      if (clipped) ctx.restore();
     };
 
     const onVis = () => {

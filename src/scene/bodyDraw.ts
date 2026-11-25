@@ -829,7 +829,7 @@ export function drawSphere(
   const cfg = CFG[kind];
   const need = r * ctxScale(ctx) * QS;
   const Ri = pickBucket(need);
-  const tex = getPlanetTex(kind);
+  const tex = getPlanetTex(kind, Math.ceil(TAU * Ri * 0.8));
 
   // 几何：分帧构建；未完成时先用相近档位的旧几何
   const t0 = now;

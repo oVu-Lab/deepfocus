@@ -236,9 +236,6 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
           <stop offset="0.35" stopColor="#ffd9a0" stopOpacity=".72" />
           <stop offset="1" stopColor="#ffbf7a" stopOpacity="0" />
         </radialGradient>
-        <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="1.4" />
-        </filter>
       </defs>
 
       {/* ============ 驾驶台桌面与左右延展控制台细节 ============ */}
@@ -343,7 +340,7 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
 
       {/* ============ 台灯 ============ */}
       <g>
-        <polygon points="256,88 296,88 336,176 214,176" fill="url(#cone)" className="lamp-breath" />
+        <polygon points="243,90 283,90 322,175 210,175" fill="url(#cone)" className="lamp-breath" />
         <ellipse cx="252" cy="175" rx="24" ry="5" fill="#000" opacity=".45" />
         <ellipse cx="252" cy="172" rx="20" ry="4.5" fill="#373840" stroke="rgba(255,255,255,0.08)" strokeWidth="0.6" />
         <path d="M252 170 L238 124 L258 84" stroke="#53525b" strokeWidth="3.2" fill="none" strokeLinejoin="round" strokeLinecap="round" />
@@ -382,7 +379,7 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
           )}
         </g>
         {/* 缓慢的蒸汽 */}
-        <g filter="url(#soft)" className={sipping ? "steam-group sip" : "steam-group"} pointerEvents="none">
+        <g className={sipping ? "steam-group sip" : "steam-group"} pointerEvents="none">
           <path className="steam s1" d="M444 134 C 438 124, 450 116, 443 104 C 438 96, 446 90, 442 82" />
           <path className="steam s2" d="M455 134 C 461 122, 450 114, 457 102 C 462 94, 454 88, 458 80" />
           <path className="steam s3" d="M449 134 C 445 126, 454 118, 448 108 C 445 100, 451 96, 449 90" />

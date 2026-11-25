@@ -38,14 +38,22 @@ class Voyage {
   private lastPubLeg = -1;
   private legStart = 0;
   private autoPaused = false;
+  private timer: number | null = null;
   private snap!: Snap;
   private subs = new Set<() => void>();
   private evs = new Set<(e: VoyageEvent) => void>();
 
   constructor() {
     this.snap = this.makeSnap();
-    if (typeof window !== "undefined") {
-      window.setInterval(() => this.tick(), 250);
+  }
+
+  private syncTimer() {
+    if (typeof window === "undefined") return;
+    if (this.running && this.timer === null) {
+      this.timer = window.setInterval(() => this.tick(), 250);
+    } else if (!this.running && this.timer !== null) {
+      window.clearInterval(this.timer);
+      this.timer = null;
     }
   }
 
@@ -146,6 +154,7 @@ class Voyage {
     this.credited = 0;
     this.legStart = getSave().legFrac;
     this.autoPaused = false;
+    this.syncTimer();
     this.publish();
     this.emit({ type: "depart", auto });
   }
@@ -155,6 +164,7 @@ class Voyage {
     this.remainingMs = Math.max(0, this.endAt - Date.now());
     this.running = false;
     this.autoPaused = auto;
+    this.syncTimer();
     if (this.phase === "focus") this.credit();
     flushSave();
     this.publish();
@@ -166,6 +176,7 @@ class Voyage {
     this.endAt = Date.now() + this.remainingMs;
     this.running = true;
     this.autoPaused = false;
+    this.syncTimer();
     this.publish();
     this.emit({ type: "resume" });
   }
@@ -190,6 +201,7 @@ class Voyage {
     this.durationMs = 0;
     this.remainingMs = 0;
     this.autoPaused = false;
+    this.syncTimer();
     this.publish();
     this.emit({ type: "stop", from });
   }

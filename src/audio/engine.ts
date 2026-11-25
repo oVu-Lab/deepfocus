@@ -108,6 +108,7 @@ class AmbientEngine {
   private sparkT?: number;
   private pianoT?: number;
   private arrivalTimer?: number;
+  private suspendTimer?: number;
   private arrivalPlaying = false;
   private currentLoopTrack: TrackKey | null = null;
   private tracks: Partial<Record<TrackKey, { el: HTMLAudioElement; gain: GainNode; broken?: boolean }>> = {};
@@ -139,7 +140,6 @@ class AmbientEngine {
   private chimeIn!: AudioNode;
   private dropIn!: AudioNode;
   private crackIn!: AudioNode;
-  private analyser!: AnalyserNode;
 
   /* ---------- 小工具 ---------- */
   private g(v = 1) {
@@ -294,9 +294,6 @@ class AmbientEngine {
     limiter.attack.value = 0.003;
     limiter.release.value = 0.25;
     limiter.connect(ctx.destination);
-    this.analyser = ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
-    limiter.connect(this.analyser);
     const makeup = this.g(MAKEUP);
     makeup.connect(limiter);
     const comp = ctx.createDynamicsCompressor();
@@ -423,10 +420,13 @@ class AmbientEngine {
     ].forEach((v) => this.loop(v.every, v.start, () => this.darkNote(v)));
 
     if (typeof location !== "undefined" && new URLSearchParams(location.search).get("debug") === "1") {
+      const an = ctx.createAnalyser();
+      an.fftSize = 2048;
+      limiter.connect(an);
       const buf = new Float32Array(2048);
       (window as unknown as Record<string, unknown>).__audioDebug = {
         level: () => {
-          this.analyser.getFloatTimeDomainData(buf);
+          an.getFloatTimeDomainData(buf);
           let s = 0;
           for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
           return 20 * Math.log10(Math.sqrt(s / buf.length) + 1e-9);
@@ -452,8 +452,12 @@ class AmbientEngine {
     this.sparkUser.gain.value = sq(this.vol.spark);
     this.master.gain.setValueAtTime(0, now);
     this.master.gain.linearRampToValueAtTime(this.muted ? 0 : sq(this.vol.master), now + 4.5);
-    this.swell(now + 0.2);
-    this.syncMusicTrack(2.5);
+    if (this.muted) {
+      void this.ctx.suspend();
+    } else {
+      this.swell(now + 0.2);
+      this.syncMusicTrack(2.5);
+    }
   }
 
   /** 按需创建并加载音轨，避免启动时同时拉取全部 17MB MP3 */
@@ -532,6 +536,7 @@ class AmbientEngine {
 
   /* ---------- 生成逻辑 ---------- */
   private padNote(v: { every: number; lo: number; hi: number }) {
+    if (this.muted || this.vol.master <= 0.001 || this.vol.pad <= 0.001) return;
     if (this.levels.bright < 0.03 && this.levels.halo < 0.03) return;
     if (Math.random() < 0.12) return;
     const chord = CHORDS[this.chord];
@@ -553,6 +558,7 @@ class AmbientEngine {
   }
 
   private darkNote(v: { every: number; lo: number; hi: number }) {
+    if (this.muted || this.vol.master <= 0.001 || this.vol.pad <= 0.001) return;
     if (this.levels.dark < 0.03) return;
     if (Math.random() < 0.1) return;
     const note = pickInRange(CHORDS[this.chord].pcs, v.lo, v.hi);
@@ -615,6 +621,7 @@ class AmbientEngine {
   }
 
   private playSpark() {
+    if (this.muted || this.vol.master <= 0.001 || this.vol.spark <= 0.001) return;
     if (this.levels.bell < 0.03) return;
     let n = pick(SPARK_NOTES);
     if (n === this.lastSpark) n = pick(SPARK_NOTES);
@@ -626,7 +633,7 @@ class AmbientEngine {
     if (this.pianoT !== undefined) clearTimeout(this.pianoT);
     this.pianoT = this.later(delay ?? rnd(18, 40), () => {
       this.pianoT = undefined;
-      if (this.levels.piano > 0.03) {
+      if (!this.muted && this.vol.master > 0.001 && this.vol.spark > 0.001 && this.levels.piano > 0.03) {
         this.fm(hz(pick(PIANO_NOTES)), this.ctx.currentTime + 0.03, 2.2, { harm: 2, idx: 1.4, dec: 3.2, peak: 0.4 * rnd(0.5, 0.9), atk: 0.012, mdec: 1.3, modType: "triangle" }, this.pianoIn);
       }
       this.nextPiano();
@@ -636,7 +643,7 @@ class AmbientEngine {
   private nextCrackle() {
     this.timers.push(
       this.later(rnd(2.5, 7), () => {
-        if (this.levels.stat > 0.03) {
+        if (!this.muted && this.vol.master > 0.001 && this.vol.spark > 0.001 && this.levels.stat > 0.03) {
           const burst = (dt: number) => {
             const s = this.ctx.createBufferSource();
             s.buffer = this.tuneBuf;
@@ -672,7 +679,24 @@ class AmbientEngine {
 
   setMuted(m: boolean) {
     this.muted = m;
-    this.applyVol(0.6);
+    if (this.suspendTimer !== undefined) {
+      clearTimeout(this.suspendTimer);
+      this.suspendTimer = undefined;
+    }
+    if (!m) {
+      if (this.ctx && this.ctx.state === "suspended") void this.ctx.resume();
+      this.applyVol(0.6);
+      if (this.ready) this.syncMusicTrack(1.5);
+    } else {
+      this.applyVol(0.6);
+      if (this.ready && this.ctx) {
+        // 淡出完成后真正挂起 AudioContext，避免卷积混响和常驻噪音源空耗 CPU
+        this.suspendTimer = this.later(0.8, () => {
+          this.suspendTimer = undefined;
+          if (this.muted && this.ctx && this.ctx.state === "running") void this.ctx.suspend();
+        });
+      }
+    }
   }
 
   private applyChannel(i: number, blip: boolean, T = 6) {
@@ -809,7 +833,7 @@ class AmbientEngine {
   }
 
   resumeContext() {
-    if (this.ctx && this.ctx.state === "suspended") void this.ctx.resume();
+    if (!this.muted && this.ctx && this.ctx.state === "suspended") void this.ctx.resume();
   }
 }
 

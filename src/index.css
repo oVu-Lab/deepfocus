@@ -116,6 +116,10 @@ button:disabled {
   opacity: 0;
   pointer-events: none;
 }
+.app[data-dnd="true"] .console *,
+.app[data-started="false"] .console * {
+  animation-play-state: paused !important;
+}
 
 .tb {
   position: relative;
@@ -265,9 +269,11 @@ button:disabled {
 }
 .steam {
   fill: none;
-  stroke: rgba(236, 228, 216, 0);
-  stroke-width: 2.4;
+  stroke: rgba(236, 228, 216, 0.28);
+  stroke-width: 2.8;
   stroke-linecap: round;
+  opacity: 0;
+  will-change: transform, opacity;
   transform-box: fill-box;
   transform-origin: 50% 100%;
   animation: steam 11s ease-in-out infinite;
@@ -648,17 +654,17 @@ button:disabled {
 @keyframes steam {
   0% {
     transform: translateY(8px) scaleY(0.7);
-    stroke: rgba(236, 228, 216, 0);
+    opacity: 0;
   }
   25% {
-    stroke: rgba(236, 228, 216, 0.3);
+    opacity: 1;
   }
   70% {
-    stroke: rgba(236, 228, 216, 0.15);
+    opacity: 0.5;
   }
   100% {
     transform: translateY(-16px) scaleY(1.15);
-    stroke: rgba(236, 228, 216, 0);
+    opacity: 0;
   }
 }
 @keyframes whisper {
