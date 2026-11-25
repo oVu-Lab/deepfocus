@@ -363,10 +363,10 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     /* ---------- 子绘制 ---------- */
     const drawStars = (vr: VR) => {
       const k = clamp((vr.w * vr.h) / (1280 * 700), 0.4, 1.3);
-      const minX = vr.x - 6;
-      const maxX = vr.x + vr.w + 6;
-      const minY = vr.y - 6;
-      const maxY = vr.y + vr.h + 6;
+      const minX = -6;
+      const maxX = W + 6;
+      const minY = -6;
+      const maxY = H + 6;
 
       // FAR：按色温直接复用 solid fillStyle + globalAlpha，零字符串分配
       const farN = Math.min(FAR.length, Math.floor(900 * k));
@@ -814,14 +814,8 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
       hits = [];
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // 裁剪到舷窗区域，跳过被驾驶舱操作台遮挡的不可见像素
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(vr.x - 2, vr.y - 2, vr.w + 4, vr.h + 4);
-      ctx.clip();
-
       ctx.fillStyle = bgGrad ?? "#05070b";
-      ctx.fillRect(vr.x - 2, vr.y - 2, vr.w + 4, vr.h + 4);
+      ctx.fillRect(0, 0, W, H);
 
       const big = Math.max(W, H);
       if (milky) {
@@ -893,9 +887,8 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
       if (vgGrad) {
         ctx.fillStyle = vgGrad;
-        ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
+        ctx.fillRect(0, 0, W, H);
       }
-      ctx.restore();
     };
 
     const onVis = () => {

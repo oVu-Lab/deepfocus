@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { BODIES, N, targetIdx } from "../data/bodies";
-import { DEBUG, getSave, updateSave } from "./save";
+import { DEBUG, flushSave, getSave, updateSave } from "./save";
 
 export type Phase = "idle" | "focus" | "rest";
 
@@ -156,6 +156,7 @@ class Voyage {
     this.running = false;
     this.autoPaused = auto;
     if (this.phase === "focus") this.credit();
+    flushSave();
     this.publish();
     this.emit({ type: "pause", auto });
   }
@@ -182,6 +183,7 @@ class Voyage {
     if (from === "focus") {
       this.remainingMs = this.liveRemaining();
       this.credit();
+      flushSave();
     }
     this.phase = "idle";
     this.running = false;
@@ -236,6 +238,7 @@ class Voyage {
         today: { ...st.today, sessions: st.today.sessions + 1 },
         unlockedAt: isNew ? { ...st.unlockedAt, [body.id]: Date.now() } : st.unlockedAt,
       }));
+      flushSave();
       const now = Date.now();
       this.phase = "rest";
       this.durationMs = this.restMs();
