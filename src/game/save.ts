@@ -1,0 +1,186 @@
+import { useSyncExternalStore } from "react";
+
+export const DEBUG =
+  typeof location !== "undefined" &&
+  new URLSearchParams(location.search).get("debug") === "1";
+
+const KEY = DEBUG ? "deep-space-freight:v1:debug" : "deep-space-freight:v1";
+
+export interface Todo {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface Volumes {
+  master: number;
+  music: number;
+  engine: number;
+  pad: number;
+  spark: number;
+}
+
+export interface Today {
+  date: string;
+  focusSec: number;
+  km: number;
+  sessions: number;
+}
+
+export interface SaveData {
+  v: 1;
+  focusMin: number;
+  breakMin: number;
+  autoPause: boolean;
+  showTime: boolean;
+  vol: Volumes;
+  muted: boolean;
+  channel: number;
+  /** 已完成的航段数（= 已抵达的天体序号） */
+  arrived: number;
+  /** 当前航段已完成的比例 0..1（中途停止也会保留） */
+  legFrac: number;
+  totalKm: number;
+  totalFocusSec: number;
+  sessions: number;
+  today: Today;
+  unlockedAt: Record<string, number>;
+  /** 浇水次数，决定叶子数量与是否开花 */
+  waters: number;
+  todos: Todo[];
+  seenCards: number;
+}
+
+export const dayKey = (d = new Date()) =>
+  `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+
+function fresh(): SaveData {
+  return {
+    v: 1,
+    focusMin: 25,
+    breakMin: 5,
+    autoPause: true,
+    showTime: true,
+    vol: { master: 0.75, music: 0.75, engine: 0.08, pad: 0.06, spark: 0.08 },
+    muted: false,
+    channel: 0,
+    arrived: 0,
+    legFrac: 0,
+    totalKm: 0,
+    totalFocusSec: 0,
+    sessions: 0,
+    today: { date: dayKey(), focusSec: 0, km: 0, sessions: 0 },
+    unlockedAt: { earth: Date.now() },
+    waters: 0,
+    todos: [],
+    seenCards: 1,
+  };
+}
+
+const num = (v: unknown, d: number, lo = -Infinity, hi = Infinity) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+
+function load(): SaveData {
+  const base = fresh();
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return base;
+    const p = JSON.parse(raw) as Partial<SaveData>;
+    const vol = (p.vol ?? {}) as Partial<Volumes>;
+    const today = (p.today ?? {}) as Partial<Today>;
+    return {
+      v: 1,
+      focusMin: num(p.focusMin, base.focusMin, 1, 180),
+      breakMin: num(p.breakMin, base.breakMin, 1, 60),
+      autoPause: typeof p.autoPause === "boolean" ? p.autoPause : base.autoPause,
+      showTime: typeof p.showTime === "boolean" ? p.showTime : base.showTime,
+      vol: {
+        master: num(vol.master, base.vol.master, 0, 1),
+        music: num(vol.music, base.vol.music, 0, 1),
+        engine: num(vol.engine, base.vol.engine, 0, 1),
+        pad: num(vol.pad, base.vol.pad, 0, 1),
+        spark: num(vol.spark, base.vol.spark, 0, 1),
+      },
+      muted: !!p.muted,
+      channel: Math.round(num(p.channel, 0, 0, 3)),
+      arrived: Math.round(num(p.arrived, 0, 0)),
+      legFrac: num(p.legFrac, 0, 0, 0.999),
+      totalKm: num(p.totalKm, 0, 0),
+      totalFocusSec: num(p.totalFocusSec, 0, 0),
+      sessions: Math.round(num(p.sessions, 0, 0)),
+      today:
+        today.date === dayKey()
+          ? {
+              date: today.date,
+              focusSec: num(today.focusSec, 0, 0),
+              km: num(today.km, 0, 0),
+              sessions: Math.round(num(today.sessions, 0, 0)),
+            }
+          : base.today,
+      unlockedAt: { ...base.unlockedAt, ...(p.unlockedAt ?? {}) },
+      waters: Math.round(num(p.waters, 0, 0)),
+      todos: Array.isArray(p.todos)
+        ? p.todos
+            .filter((t) => t && typeof t.text === "string")
+            .map((t) => ({ id: String(t.id), text: t.text, done: !!t.done }))
+        : [],
+      seenCards: Math.round(num(p.seenCards, 1, 0)),
+    };
+  } catch {
+    return base;
+  }
+}
+
+let state: SaveData = load();
+const subs = new Set<() => void>();
+let timer: number | undefined;
+
+function persist() {
+  timer = undefined;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+  } catch {
+    /* 存储不可用时静默忽略 */
+  }
+}
+
+function schedule() {
+  if (timer === undefined) timer = window.setTimeout(persist, 700);
+}
+
+export const flushSave = () => {
+  if (timer !== undefined) window.clearTimeout(timer);
+  persist();
+};
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushSave);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) flushSave();
+  });
+}
+
+export const getSave = () => state;
+
+export function updateSave(patch: Partial<SaveData> | ((s: SaveData) => Partial<SaveData>)) {
+  let next = state;
+  if (next.today.date !== dayKey()) {
+    next = { ...next, today: { date: dayKey(), focusSec: 0, km: 0, sessions: 0 } };
+  }
+  const p = typeof patch === "function" ? patch(next) : patch;
+  state = { ...next, ...p };
+  schedule();
+  subs.forEach((f) => f());
+}
+
+const subscribe = (f: () => void) => {
+  subs.add(f);
+  return () => {
+    subs.delete(f);
+  };
+};
+
+/** 选择器必须返回原始值或稳定引用 */
+export function useSave<T>(sel: (s: SaveData) => T): T {
+  return useSyncExternalStore(subscribe, () => sel(state));
+}

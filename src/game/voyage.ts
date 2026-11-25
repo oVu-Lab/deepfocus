@@ -1,0 +1,248 @@
+import { useSyncExternalStore } from "react";
+import { BODIES, N, targetIdx } from "../data/bodies";
+import { DEBUG, getSave, updateSave } from "./save";
+
+export type Phase = "idle" | "focus" | "rest";
+
+export type VoyageEvent =
+  | { type: "depart"; auto: boolean }
+  | { type: "arrive"; idx: number; isNew: boolean }
+  | { type: "restEnd" }
+  | { type: "pause"; auto: boolean }
+  | { type: "resume" }
+  | { type: "stop"; from: Phase };
+
+export interface Snap {
+  phase: Phase;
+  running: boolean;
+  durationMs: number;
+  remainingMs: number;
+  /** 当前专注段在本次会话中的进度 0..1 */
+  sp: number;
+  /** 当前航段（去往下一个天体）的进度 0..1 */
+  legP: number;
+  autoPaused: boolean;
+}
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+class Voyage {
+  private phase: Phase = "idle";
+  private running = false;
+  private durationMs = 0;
+  private remainingMs = 0;
+  private endAt = 0;
+  private credited = 0;
+  private legStart = 0;
+  private autoPaused = false;
+  private snap!: Snap;
+  private subs = new Set<() => void>();
+  private evs = new Set<(e: VoyageEvent) => void>();
+
+  constructor() {
+    this.snap = this.makeSnap();
+    if (typeof window !== "undefined") {
+      window.setInterval(() => this.tick(), 200);
+    }
+  }
+
+  /* ---------- 订阅 ---------- */
+  subscribe = (f: () => void) => {
+    this.subs.add(f);
+    return () => {
+      this.subs.delete(f);
+    };
+  };
+  getSnap = () => this.snap;
+  on(f: (e: VoyageEvent) => void) {
+    this.evs.add(f);
+    return () => {
+      this.evs.delete(f);
+    };
+  }
+  private emit(e: VoyageEvent) {
+    this.evs.forEach((f) => f(e));
+  }
+
+  /* ---------- 时长 ---------- */
+  focusMs() {
+    return DEBUG ? 10_000 : getSave().focusMin * 60_000;
+  }
+  restMs() {
+    return DEBUG ? 5_000 : getSave().breakMin * 60_000;
+  }
+
+  private liveRemaining() {
+    return this.running ? Math.max(0, this.endAt - Date.now()) : this.remainingMs;
+  }
+
+  private makeSnap(): Snap {
+    const rem = this.liveRemaining();
+    const sp = this.durationMs > 0 ? clamp01(1 - rem / this.durationMs) : 0;
+    const legP =
+      this.phase === "focus" ? this.legStart + (1 - this.legStart) * sp : getSave().legFrac;
+    return {
+      phase: this.phase,
+      running: this.running,
+      durationMs: this.durationMs,
+      remainingMs: rem,
+      sp,
+      legP,
+      autoPaused: this.autoPaused,
+    };
+  }
+
+  private publish() {
+    this.snap = this.makeSnap();
+    this.subs.forEach((f) => f());
+  }
+
+  /** 每帧可调用的实时读数（不触发 React 更新） */
+  getLive() {
+    const s = this.makeSnap();
+    return { phase: s.phase, running: s.running, sp: s.sp, legP: s.legP };
+  }
+
+  /* ---------- 进度记账：中途停止/暂停都不会扣分 ---------- */
+  private credit(forceFull = false) {
+    const elapsed = forceFull ? this.durationMs : this.durationMs - this.liveRemainingFor();
+    const dMs = elapsed - this.credited;
+    if (dMs <= 0) return;
+    this.credited = elapsed;
+    const s = getSave();
+    const tgt = BODIES[targetIdx(s.arrived)];
+    const sp = clamp01(elapsed / this.durationMs);
+    const newFrac = forceFull ? 1 : this.legStart + (1 - this.legStart) * sp;
+    const dFrac = Math.max(0, newFrac - s.legFrac);
+    const km = dFrac * tgt.legKm;
+    updateSave((st) => ({
+      legFrac: Math.min(newFrac, 0.999),
+      totalKm: st.totalKm + km,
+      totalFocusSec: st.totalFocusSec + dMs / 1000,
+      today: {
+        ...st.today,
+        focusSec: st.today.focusSec + dMs / 1000,
+        km: st.today.km + km,
+      },
+    }));
+  }
+
+  private liveRemainingFor() {
+    return this.liveRemaining();
+  }
+
+  /* ---------- 控制 ---------- */
+  startFocus(auto = false) {
+    if (this.phase === "focus") return;
+    const now = Date.now();
+    this.phase = "focus";
+    this.durationMs = this.focusMs();
+    this.remainingMs = this.durationMs;
+    this.endAt = now + this.durationMs;
+    this.running = true;
+    this.credited = 0;
+    this.legStart = getSave().legFrac;
+    this.autoPaused = false;
+    this.publish();
+    this.emit({ type: "depart", auto });
+  }
+
+  pause(auto = false) {
+    if (!this.running || this.phase === "idle") return;
+    this.remainingMs = Math.max(0, this.endAt - Date.now());
+    this.running = false;
+    this.autoPaused = auto;
+    if (this.phase === "focus") this.credit();
+    this.publish();
+    this.emit({ type: "pause", auto });
+  }
+
+  resume() {
+    if (this.running || this.phase === "idle") return;
+    this.endAt = Date.now() + this.remainingMs;
+    this.running = true;
+    this.autoPaused = false;
+    this.publish();
+    this.emit({ type: "resume" });
+  }
+
+  toggle() {
+    if (this.phase === "idle") this.startFocus();
+    else if (this.running) this.pause();
+    else this.resume();
+  }
+
+  /** 温和地停下：已航行的部分全部保留 */
+  stop() {
+    if (this.phase === "idle") return;
+    const from = this.phase;
+    if (from === "focus") {
+      this.remainingMs = this.liveRemaining();
+      this.credit();
+    }
+    this.phase = "idle";
+    this.running = false;
+    this.durationMs = 0;
+    this.remainingMs = 0;
+    this.autoPaused = false;
+    this.publish();
+    this.emit({ type: "stop", from });
+  }
+
+  skipRest() {
+    if (this.phase !== "rest") return;
+    this.emit({ type: "restEnd" });
+    this.phase = "idle";
+    this.startFocus(true);
+  }
+
+  private tick() {
+    if (!this.running) return;
+    this.remainingMs = Math.max(0, this.endAt - Date.now());
+    if (this.phase === "focus") this.credit();
+    if (this.remainingMs <= 0) {
+      this.complete();
+      return;
+    }
+    this.publish();
+  }
+
+  private complete() {
+    if (this.phase === "focus") {
+      this.remainingMs = 0;
+      this.credit(true);
+      const s = getSave();
+      const arrived = s.arrived + 1;
+      const idx = arrived % N;
+      const body = BODIES[idx];
+      const isNew = arrived <= N - 1 && !s.unlockedAt[body.id];
+      updateSave((st) => ({
+        arrived,
+        legFrac: 0,
+        sessions: st.sessions + 1,
+        today: { ...st.today, sessions: st.today.sessions + 1 },
+        unlockedAt: isNew ? { ...st.unlockedAt, [body.id]: Date.now() } : st.unlockedAt,
+      }));
+      const now = Date.now();
+      this.phase = "rest";
+      this.durationMs = this.restMs();
+      this.remainingMs = this.durationMs;
+      this.endAt = now + this.durationMs;
+      this.credited = 0;
+      this.running = true;
+      this.autoPaused = false;
+      this.publish();
+      this.emit({ type: "arrive", idx, isNew });
+    } else if (this.phase === "rest") {
+      this.emit({ type: "restEnd" });
+      this.phase = "idle";
+      this.startFocus(true);
+    }
+  }
+}
+
+export const voyage = new Voyage();
+
+export function useVoyage<T>(sel: (s: Snap) => T): T {
+  return useSyncExternalStore(voyage.subscribe, () => sel(voyage.getSnap()));
+}
