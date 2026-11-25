@@ -1,6 +1,7 @@
-import { BODIES, fmtClock, fmtKm, originIdx, targetIdx } from "../data/bodies";
+import { BODIES, fmtClock, originIdx, targetIdx } from "../data/bodies";
 import { DEBUG, updateSave, useSave } from "../game/save";
 import { useVoyage, voyage } from "../game/voyage";
+import { BODY_TEXT, UI, fmtKmLocalized } from "../i18n";
 
 interface HudProps {
   dnd: boolean;
@@ -20,23 +21,27 @@ export function Hud({ dnd, whisper }: HudProps) {
   const showTime = useSave((s) => s.showTime);
   const arrived = useSave((s) => s.arrived);
   const focusMin = useSave((s) => s.focusMin);
+  const lang = useSave((s) => s.lang);
+  const t = UI[lang];
 
   const origin = BODIES[originIdx(arrived)];
   const target = BODIES[targetIdx(arrived)];
+  const originText = BODY_TEXT[origin.id][lang];
+  const targetText = BODY_TEXT[target.id][lang];
   const idleSecs = DEBUG ? 10 : focusMin * 60;
   const shownSecs = phase === "idle" ? idleSecs : secsLeft;
   const paused = phase !== "idle" && !running;
 
   let caption = "";
-  if (autoPaused) caption = "已为你温和暂停 · 回来就继续";
-  else if (phase === "idle") caption = `停泊 · ${origin.station}`;
+  if (autoPaused) caption = t.hudAutoPaused;
+  else if (phase === "idle") caption = t.hudDockedAt(originText.station);
   else if (phase === "focus") {
     const remainKm = (1 - legP1000 / 1000) * target.legKm;
-    caption = `${paused ? "暂停 · " : ""}前往 ${target.name} · 还有 ${fmtKm(remainKm)}`;
-  } else caption = `${paused ? "暂停 · " : ""}停泊 · ${origin.station} · 休息一会儿`;
+    caption = t.hudToTarget(paused, targetText.name, fmtKmLocalized(remainKm, lang));
+  } else caption = t.hudResting(paused, originText.station);
 
   const progress = phase === "idle" ? 0 : sp1000 / 1000;
-  const mainLabel = phase === "idle" ? "出发" : running ? "暂停" : "继续";
+  const mainLabel = phase === "idle" ? t.btnLaunch : running ? t.btnPause : t.btnResume;
 
   const toggleTime = () => updateSave({ showTime: !showTime });
 
@@ -55,8 +60,8 @@ export function Hud({ dnd, whisper }: HudProps) {
 
       <button
         onClick={toggleTime}
-        aria-label={showTime ? "隐藏时间" : "显示时间"}
-        title={showTime ? "点击隐藏时间" : "点击显示时间"}
+        aria-label={showTime ? t.hideTime : t.showTime}
+        title={showTime ? t.hideTime : t.showTime}
         className={`pointer-events-auto rounded-lg px-3 py-0.5 font-extralight tabular-nums text-[#cfdbe6] transition-opacity duration-700 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/40 ${
           dnd ? "opacity-[0.2] hover:opacity-[0.3]" : showTime ? "opacity-[0.42] hover:opacity-70" : "opacity-[0.18] hover:opacity-50"
         }`}
@@ -77,12 +82,12 @@ export function Hud({ dnd, whisper }: HudProps) {
           </button>
           {phase === "rest" && (
             <button className={btn} onClick={() => voyage.skipRest()}>
-              提前出发
+              {t.btnSkipRest}
             </button>
           )}
           {phase !== "idle" && (
-            <button className={btn} onClick={() => voyage.stop()} title="停下不会扣除任何进度">
-              停靠
+            <button className={btn} onClick={() => voyage.stop()} title={t.btnDockTitle}>
+              {t.btnDock}
             </button>
           )}
         </div>
@@ -114,10 +119,22 @@ const icon = {
 };
 
 export function Toolbar({ panel, muted, newCards, onPanel, onDnd }: ToolbarProps) {
+  const lang = useSave((s) => s.lang);
+  const t = UI[lang];
   const toggle = (p: Exclude<PanelId, null>) => onPanel(panel === p ? null : p);
+  const toggleLang = () => updateSave({ lang: lang === "en" ? "zh" : "en" });
+
   return (
-    <nav className="flex items-center gap-0.5" aria-label="工具栏">
-      <button className="tb" aria-label="声音" title="声音" aria-pressed={panel === "sound"} onClick={() => toggle("sound")}>
+    <nav className="flex items-center gap-0.5" aria-label={t.toolbarAria}>
+      <button
+        className="tb w-auto px-2 text-[11px] tracking-[0.1em]"
+        aria-label={t.tbLang}
+        title={t.tbLang}
+        onClick={toggleLang}
+      >
+        {t.tbLangLabel}
+      </button>
+      <button className="tb" aria-label={t.tbSound} title={t.tbSound} aria-pressed={panel === "sound"} onClick={() => toggle("sound")}>
         {muted ? (
           <svg {...icon}>
             <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" />
@@ -130,13 +147,13 @@ export function Toolbar({ panel, muted, newCards, onPanel, onDnd }: ToolbarProps
           </svg>
         )}
       </button>
-      <button className="tb" aria-label="待办" title="待办" aria-pressed={panel === "todo"} onClick={() => toggle("todo")}>
+      <button className="tb" aria-label={t.tbTodo} title={t.tbTodo} aria-pressed={panel === "todo"} onClick={() => toggle("todo")}>
         <svg {...icon}>
           <path d="M9 6.5h11M9 12h11M9 17.5h11" />
           <path d="M3.8 6.5l1.1 1.1 2-2.2M3.8 12l1.1 1.1 2-2.2M3.8 17.5l1.1 1.1 2-2.2" />
         </svg>
       </button>
-      <button className="tb relative" aria-label="明信片图鉴" title="明信片图鉴" aria-pressed={panel === "album"} onClick={() => toggle("album")}>
+      <button className="tb relative" aria-label={t.tbAlbum} title={t.tbAlbum} aria-pressed={panel === "album"} onClick={() => toggle("album")}>
         <svg {...icon}>
           <rect x="3" y="5.5" width="18" height="13" rx="2" />
           <path d="M3.5 15l5-4.5 4 3.5 3-2.5 5 4" />
@@ -144,12 +161,12 @@ export function Toolbar({ panel, muted, newCards, onPanel, onDnd }: ToolbarProps
         </svg>
         {newCards && <span className="dot" />}
       </button>
-      <button className="tb" aria-label="航行日志与设置" title="航行日志与设置" aria-pressed={panel === "log"} onClick={() => toggle("log")}>
+      <button className="tb" aria-label={t.tbLog} title={t.tbLog} aria-pressed={panel === "log"} onClick={() => toggle("log")}>
         <svg {...icon}>
           <path d="M5 19V11M12 19V5M19 19v-6" />
         </svg>
       </button>
-      <button className="tb" aria-label="勿扰模式" title="勿扰模式" onClick={onDnd}>
+      <button className="tb" aria-label={t.tbDnd} title={t.tbDnd} onClick={onDnd}>
         <svg {...icon}>
           <path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z" />
         </svg>

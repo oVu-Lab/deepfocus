@@ -1,6 +1,8 @@
 import { memo, useEffect, useState, type KeyboardEvent } from "react";
 import { CHANNELS } from "../data/bodies";
+import { useSave } from "../game/save";
 import { useVoyage } from "../game/voyage";
+import { CHANNEL_TEXT, UI } from "../i18n";
 
 interface Props {
   interactive: boolean;
@@ -109,7 +111,9 @@ function Plant({ waters, waterKey }: { waters: number; waterKey: number }) {
 function MiniNav() {
   const phase = useVoyage((s) => s.phase);
   const p = useVoyage((s) => Math.round(s.legP * 100));
-  const label = phase === "focus" ? "巡航" : phase === "rest" ? "靠港" : "停泊";
+  const lang = useSave((s) => s.lang);
+  const t = UI[lang];
+  const label = phase === "focus" ? t.miniCruising : phase === "rest" ? t.miniRest : t.miniIdle;
   return (
     <g transform="translate(192 186)" opacity=".9">
       <rect width="176" height="17" rx="3" fill="#0a0d11" stroke="#222a33" />
@@ -126,6 +130,8 @@ function MiniNav() {
 }
 
 function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onRadio, onWater, onCup }: Props) {
+  const lang = useSave((s) => s.lang);
+  const t = UI[lang];
   const [sipping, setSipping] = useState(false);
   useEffect(() => {
     if (sipKey === 0) return;
@@ -153,7 +159,7 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
   const needleX = 126 + channel * 14;
 
   return (
-    <svg viewBox="0 0 560 210" preserveAspectRatio="xMidYMax meet" className="h-full w-full" role="group" aria-label="驾驶舱操作台">
+    <svg viewBox="0 0 560 210" preserveAspectRatio="xMidYMax meet" className="h-full w-full" role="group" aria-label={t.consoleAria}>
       <defs>
         <linearGradient id="radioBody" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#3a342c" />
@@ -213,7 +219,7 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
       <ellipse cx="270" cy="176" rx="190" ry="26" fill="url(#deskGlow)" className="lamp-breath" />
 
       {/* ============ 收音机 ============ */}
-      <g {...objProps("收音机：点击切换频道", onRadio)}>
+      <g {...objProps(t.radioAria, onRadio)}>
         <rect x="26" y="78" width="172" height="100" rx="14" fill="transparent" className="hit" />
         {interactive && <ellipse cx="110" cy="138" rx="108" ry="64" className="hint" />}
         <ellipse cx="110" cy="175" rx="88" ry="6" fill="#000" opacity=".45" />
@@ -241,7 +247,7 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
           style={{ transform: `translateX(${needleX}px)` }}
         />
         <text x="148" y="129" fontSize="7.5" textAnchor="middle" fill="#d3b98f" opacity=".75">
-          {CHANNELS[channel].name}
+          {CHANNEL_TEXT[CHANNELS[channel].id][lang].name}
         </text>
         <g key={radioKey} className={radioKey > 0 ? "knob-turn" : ""}>
           <circle cx="132" cy="150" r="10" fill="#2b261f" stroke="#58503f" />
@@ -277,14 +283,14 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
       </g>
 
       {/* ============ 植物 ============ */}
-      <g {...objProps("小植物：点击浇水", onWater)}>
+      <g {...objProps(t.plantAria, onWater)}>
         <rect x="312" y="62" width="68" height="114" rx="10" fill="transparent" className="hit" />
         {interactive && <ellipse cx="345" cy="122" rx="50" ry="66" className="hint" />}
         <Plant waters={waters} waterKey={waterKey} />
       </g>
 
       {/* ============ 咖啡 ============ */}
-      <g {...objProps("咖啡杯：点击喝一口", onCup)}>
+      <g {...objProps(t.cupAria, onCup)}>
         <rect x="412" y="70" width="92" height="108" rx="10" fill="transparent" className="hit" />
         {interactive && <ellipse cx="452" cy="140" rx="56" ry="52" className="hint" />}
         <ellipse cx="452" cy="174" rx="40" ry="6" fill="#000" opacity=".4" />

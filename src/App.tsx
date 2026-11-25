@@ -6,10 +6,11 @@ import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { BODIES, CHANNELS, N, targetIdx } from "./data/bodies";
 import { DEBUG, getSave, updateSave, useSave } from "./game/save";
 import { useVoyage, voyage } from "./game/voyage";
+import { BODY_TEXT, CHANNEL_TEXT, UI } from "./i18n";
 import Cockpit, { BLOOM_AT } from "./scene/Cockpit";
 import SpaceCanvas from "./scene/SpaceCanvas";
 
-const pick = <T,>(a: T[]): T => a[Math.floor(Math.random() * a.length)];
+const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
 
 function useReducedMotion() {
   const [r, setR] = useState(() => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -46,11 +47,18 @@ export default function App() {
 
   const phase = useVoyage((s) => s.phase);
   const docked = phase !== "focus";
+  const lang = useSave((s) => s.lang);
+  const t = UI[lang];
   const channel = useSave((s) => s.channel);
   const muted = useSave((s) => s.muted);
   const waters = useSave((s) => s.waters);
   const cardCount = useSave((s) => Math.min(N, Object.keys(s.unlockedAt).length));
   const seenCards = useSave((s) => s.seenCards);
+
+  useEffect(() => {
+    document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
+    document.title = UI[lang].pageTitle;
+  }, [lang]);
 
   const say = useCallback((text: string) => setWhisper((w) => ({ text, key: w.key + 1 })), []);
 
@@ -61,36 +69,41 @@ export default function App() {
     const s = getSave();
     audio.start({ vol: s.vol, muted: s.muted, channel: s.channel, phase: "rest" }).catch((e) => console.error("audio", e));
     window.setTimeout(() => setIntroGone(true), 3200);
-    window.setTimeout(() => say("欢迎登舰，值班员。准备好了就出发。"), 2600);
+    window.setTimeout(() => say(UI[getSave().lang].welcomeWhisper), 2600);
   }, [started, say]);
 
   /* ---------- 航行事件 → 声音与提示 ---------- */
   useEffect(() => {
     return voyage.on((e) => {
       const s = getSave();
+      const l = s.lang;
+      const ui = UI[l];
       switch (e.type) {
-        case "depart":
+        case "depart": {
+          const tgtName = BODY_TEXT[BODIES[targetIdx(s.arrived)].id][l].name;
           audio.setPhase("focus");
           if (e.auto) audio.departChime();
-          say(`出发 · 前往 ${BODIES[targetIdx(s.arrived)].name}`);
+          say(ui.departWhisper(tgtName));
           break;
+        }
         case "arrive": {
           const b = BODIES[e.idx];
+          const bName = BODY_TEXT[b.id][l].name;
           audio.setPhase("rest");
           audio.arrive(b.chord);
-          say(`抵达 ${b.name}。靠港了，可以摸摸收音机、浇浇花，也能点点窗外的灯和石头。`);
-          if (e.isNew) setToast({ id: Date.now(), title: `抵达 ${b.name}`, sub: "收到一张新的明信片", cardId: b.id });
+          say(ui.arriveWhisper(bName));
+          if (e.isNew) setToast({ id: Date.now(), title: ui.arriveToastTitle(bName), sub: ui.arriveToastSub, cardId: b.id });
           break;
         }
         case "pause":
-          say(e.auto ? "已为你温和暂停，回来后点“继续”就好。" : "航行已暂停。");
+          say(e.auto ? ui.pauseAutoWhisper : ui.pauseWhisper);
           break;
         case "resume":
-          say("继续航行。");
+          say(ui.resumeWhisper);
           break;
         case "stop":
           audio.setPhase("rest");
-          say("已停靠。航程已保存，随时可以继续。");
+          say(ui.stopWhisper);
           break;
         default:
           break;
@@ -119,9 +132,9 @@ export default function App() {
         else if (dnd) setDnd(false);
         return;
       }
-      const t = e.target as HTMLElement | null;
-      const tag = t?.tagName;
-      if (e.code === "Space" && started && !dnd && tag !== "INPUT" && tag !== "BUTTON" && tag !== "TEXTAREA" && t?.getAttribute("role") !== "button") {
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      if (e.code === "Space" && started && !dnd && tag !== "INPUT" && tag !== "BUTTON" && tag !== "TEXTAREA" && targetEl?.getAttribute("role") !== "button") {
         e.preventDefault();
         voyage.toggle();
       }
@@ -139,11 +152,13 @@ export default function App() {
 
   /* ---------- 休息时的互动 ---------- */
   const onRadio = useCallback(() => {
-    const next = (getSave().channel + 1) % CHANNELS.length;
+    const s = getSave();
+    const next = (s.channel + 1) % CHANNELS.length;
     updateSave({ channel: next });
     audio.setChannel(next, true);
     setRadioKey((k) => k + 1);
-    say(`收音机 · 「${CHANNELS[next].name}」 ${CHANNELS[next].hint}`);
+    const chText = CHANNEL_TEXT[CHANNELS[next].id][s.lang];
+    say(UI[s.lang].radioWhisper(chText.name, chText.hint));
   }, [say]);
 
   const onWater = useCallback(() => {
@@ -151,44 +166,40 @@ export default function App() {
     setWaterKey((k) => k + 1);
     const now = Date.now();
     const cd = DEBUG ? 4000 : 60000;
+    const s = getSave();
+    const ui = UI[s.lang];
     if (now - lastGrow.current >= cd) {
       lastGrow.current = now;
-      const w = getSave().waters + 1;
+      const w = s.waters + 1;
       updateSave({ waters: w });
-      if (w === BLOOM_AT) say("它开花了。");
-      else if (w > BLOOM_AT) say("它长得很好，花开得安安静静。");
-      else say(pick(["一片新叶正在慢慢展开……", "水渗进土里，叶子悄悄舒展。", "它喝到水了，慢慢长高了一点。"]));
+      if (w === BLOOM_AT) say(ui.bloomWhisper);
+      else if (w > BLOOM_AT) say(ui.bloomedWhisper);
+      else say(pick(ui.waterGrowWhispers));
     } else {
-      say("土还是润润的，叶子正在慢慢舒展。");
+      say(ui.waterMoistWhisper);
     }
   }, [say]);
 
   const onCup = useCallback(() => {
     audio.poke("cup");
     setSipKey((k) => k + 1);
-    say(pick(["温度刚刚好。", "热气慢慢散开，肩膀也松了一点。", "好咖啡，配一段好航线。", "喝一口，再看看窗外。"]));
+    say(pick(UI[getSave().lang].cupWhispers));
   }, [say]);
 
   const onPoke = useCallback(
     (kind: "rock" | "station") => {
       audio.poke(kind);
-      say(
-        kind === "rock"
-          ? pick(["小石头在远处闪了一下，像是在回应你。", "它慢慢转了个身。", "一粒碎石轻轻亮起，又安静下来。"])
-          : pick(["站台的灯一盏一盏亮了起来。", "灯光顺着桁架缓缓流过。", "站台向你眨了眨眼。"])
-      );
+      const ui = UI[getSave().lang];
+      say(pick(kind === "rock" ? ui.rockWhispers : ui.stationWhispers));
     },
     [say]
   );
 
-  const onChannel = useCallback(
-    (i: number) => {
-      updateSave({ channel: i });
-      audio.setChannel(i, true);
-      setRadioKey((k) => k + 1);
-    },
-    []
-  );
+  const onChannel = useCallback((i: number) => {
+    updateSave({ channel: i });
+    audio.setChannel(i, true);
+    setRadioKey((k) => k + 1);
+  }, []);
 
   const enterDnd = () => {
     setPanel(null);
@@ -212,7 +223,7 @@ export default function App() {
               <path d="M7 12.5V9l4-1" />
               <path d="M2 12h-0" />
             </svg>
-            <span className="text-[12.5px] tracking-[0.3em] text-[#a3b0bd]/80">深空货运</span>
+            <span className="text-[12.5px] tracking-[0.3em] text-[#a3b0bd]/80">{t.brand}</span>
             {DEBUG && <span className="rounded border border-[#d8b27f]/30 px-1.5 py-px text-[10px] tracking-wider text-[#d8b27f]/80">DEBUG</span>}
           </div>
           <Toolbar
@@ -227,7 +238,7 @@ export default function App() {
           />
         </header>
 
-        <section className="console" aria-label="驾驶舱操作台">
+        <section className="console" aria-label={t.consoleAria}>
           <Cockpit
             interactive={docked && started}
             channel={channel}
@@ -260,16 +271,16 @@ export default function App() {
                 setToast(null);
               }}
             >
-              翻看
+              {t.viewPostcard}
             </button>
-            <button aria-label="关闭提示" className="px-1 text-[#6f7d89] hover:text-[#cfd8e0]" onClick={() => setToast(null)}>
+            <button aria-label={t.closeToast} className="px-1 text-[#6f7d89] hover:text-[#cfd8e0]" onClick={() => setToast(null)}>
               ×
             </button>
           </div>
         )}
 
         {dnd && (
-          <button className="dnd-exit" onClick={() => setDnd(false)} aria-label="退出勿扰模式" title="退出勿扰模式（Esc）">
+          <button className="dnd-exit" onClick={() => setDnd(false)} aria-label={t.exitDnd} title={t.exitDnd}>
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
@@ -280,17 +291,17 @@ export default function App() {
       {!introGone && (
         <div className={`intro ${started ? "leaving" : ""}`}>
           <div className="intro-stars" aria-hidden="true" />
-          <p className="mb-3 text-[11px] tracking-[0.6em] text-[#7f8f9d]">DEEP SPACE FREIGHT</p>
-          <h1 className="mb-2 text-[clamp(30px,7vw,52px)] font-extralight tracking-[0.35em] text-[#cdd8e2]">深空货运</h1>
-          <p className="mb-12 max-w-[320px] px-6 text-center text-[13px] leading-relaxed tracking-[0.12em] text-[#7a8995]">
-            一艘长途货运飞船，一段安静的航程。
+          <p className="mb-3 text-[11px] tracking-[0.6em] text-[#7f8f9d]">{t.introSub}</p>
+          <h1 className="mb-2 text-[clamp(30px,7vw,52px)] font-extralight tracking-[0.28em] text-[#cdd8e2]">{t.introTitle}</h1>
+          <p className="mb-12 max-w-[360px] px-6 text-center text-[13px] leading-relaxed tracking-[0.08em] text-[#7a8995]">
+            {t.introDesc1}
             <br />
-            专注就是向前，休息就是靠港。
+            {t.introDesc2}
           </p>
-          <button onClick={begin} autoFocus className="intro-btn" aria-label="点击启航">
-            <span>点击启航</span>
+          <button onClick={begin} autoFocus className="intro-btn" aria-label={t.introBtn}>
+            <span>{t.introBtn}</span>
           </button>
-          <p className="mt-8 px-6 text-center text-[11px] tracking-[0.14em] text-[#5d6b77]">声音将由浏览器实时合成 · 建议佩戴耳机，音量调到舒适即可</p>
+          <p className="mt-8 px-6 text-center text-[11px] tracking-[0.12em] text-[#5d6b77]">{t.introHint}</p>
         </div>
       )}
     </div>

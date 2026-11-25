@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { Lang } from "../i18n";
 
 export const DEBUG =
   typeof location !== "undefined" &&
@@ -29,6 +30,7 @@ export interface Today {
 
 export interface SaveData {
   v: 1;
+  lang: Lang;
   focusMin: number;
   breakMin: number;
   autoPause: boolean;
@@ -57,6 +59,7 @@ export const dayKey = (d = new Date()) =>
 function fresh(): SaveData {
   return {
     v: 1,
+    lang: "en",
     focusMin: 25,
     breakMin: 5,
     autoPause: true,
@@ -90,6 +93,7 @@ function load(): SaveData {
     const today = (p.today ?? {}) as Partial<Today>;
     return {
       v: 1,
+      lang: p.lang === "zh" || p.lang === "en" ? p.lang : base.lang,
       focusMin: num(p.focusMin, base.focusMin, 1, 180),
       breakMin: num(p.breakMin, base.breakMin, 1, 60),
       autoPause: typeof p.autoPause === "boolean" ? p.autoPause : base.autoPause,

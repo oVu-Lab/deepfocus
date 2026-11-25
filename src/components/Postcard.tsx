@@ -1,5 +1,7 @@
 import { useId, type ReactNode } from "react";
 import type { BodyKind } from "../data/bodies";
+import { useSave } from "../game/save";
+import { UI } from "../i18n";
 
 const TAU = Math.PI * 2;
 
@@ -95,6 +97,8 @@ function Belt() {
 
 export function PostcardArt({ kind, locked = false }: { kind: BodyKind; locked?: boolean }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const lang = useSave((s) => s.lang);
+  const t = UI[lang];
   const R = rng(17);
   const stars = Array.from({ length: 46 }, () => ({ x: R() * 240, y: R() * 150, r: 0.3 + R() * 0.8, o: 0.25 + R() * 0.55 }));
 
@@ -231,7 +235,7 @@ export function PostcardArt({ kind, locked = false }: { kind: BodyKind; locked?:
   }
 
   return (
-    <svg viewBox="0 0 240 150" className="block h-full w-full" role="img" aria-label={locked ? "尚未抵达" : `${kind} 明信片插画`}>
+    <svg viewBox="0 0 240 150" className="block h-full w-full" role="img" aria-label={locked ? t.lockedLabel : t.postcardAlt(kind)}>
       <defs>
         <linearGradient id={`${uid}bg`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#0a0e15" />
