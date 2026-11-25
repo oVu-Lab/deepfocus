@@ -310,12 +310,28 @@ button:disabled {
     height: min(74dvh, 580px);
   }
 }
+.drawer.drawer-compact {
+  bottom: auto;
+  max-height: calc(100dvh - var(--top-h) - 20px);
+}
+@media (max-width: 560px) {
+  .drawer.drawer-compact {
+    top: calc(var(--top-h) + 4px);
+    bottom: auto;
+    height: auto;
+    max-height: calc(100dvh - var(--top-h) - 16px);
+  }
+}
 .drawer-body {
   flex: 1;
   overflow-y: auto;
   padding: 4px 16px 18px;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+.drawer.drawer-compact .drawer-body {
+  flex: 0 1 auto;
+  padding: 2px 14px 14px;
 }
 
 .range {

@@ -4,11 +4,11 @@ import { BODIES, CHANNELS, N, originIdx, targetIdx } from "../data/bodies";
 import { DEBUG, updateSave, useSave, type Volumes } from "../game/save";
 import { BODY_TEXT, CHANNEL_TEXT, UI, fmtDurationLocalized, fmtKmLocalized } from "../i18n";
 
-export function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Drawer({ title, onClose, compact = false, children }: { title: string; onClose: () => void; compact?: boolean; children: ReactNode }) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
   return (
-    <aside className="drawer" role="dialog" aria-label={title}>
+    <aside className={`drawer${compact ? " drawer-compact" : ""}`} role="dialog" aria-label={title}>
       <header className="flex items-center justify-between px-4 pb-2 pt-3.5">
         <h2 className="text-[13px] font-medium tracking-[0.18em] text-[#b9c3cd]">{title}</h2>
         <button
@@ -175,27 +175,25 @@ export function TodoPanel({ onClose }: { onClose: () => void }) {
   const doneCount = todos.filter((item) => item.done).length;
 
   return (
-    <Drawer title={t.todoTitle} onClose={onClose}>
+    <Drawer title={t.todoTitle} compact onClose={onClose}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           add();
         }}
-        className="mb-3 flex gap-2"
+        className={`${todos.length > 0 ? "mb-2.5" : ""} flex gap-2`}
       >
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={t.todoPlaceholder}
           maxLength={80}
-          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-[13px] text-[#d3dae1] placeholder:text-[#5f6c77] focus:border-[#8fb0c9]/40 focus:outline-none"
+          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/20 px-3 py-1.5 text-[13px] text-[#d3dae1] placeholder:text-[#5f6c77] focus:border-[#8fb0c9]/40 focus:outline-none"
         />
         <button type="submit" className={`${chip} border-white/10 px-3 text-[#aab6c2] hover:bg-white/5`}>
           {t.todoAdd}
         </button>
       </form>
-
-      {todos.length === 0 && <p className="py-6 text-center text-[12.5px] leading-relaxed text-[#66737e]">{t.todoEmpty}</p>}
 
       <ul className="space-y-1.5">
         {todos.map((item) => (
