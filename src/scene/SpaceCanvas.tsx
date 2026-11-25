@@ -27,7 +27,13 @@ interface Star {
   a: number;
 }
 
-const STAR_RGB = ["186,208,255", "226,236,255", "255,238,212", "255,196,158"];
+const STAR_SOLID = ["rgb(186,208,255)", "rgb(226,236,255)", "rgb(255,238,212)", "rgb(255,196,158)"];
+const STAR_RGB_TUPLE: [number, number, number][] = [
+  [186, 208, 255],
+  [226, 236, 255],
+  [255, 238, 212],
+  [255, 196, 158],
+];
 
 const R0 = rng(7);
 const mkStars = (n: number, smin: number, smax: number): Star[] =>
@@ -48,10 +54,8 @@ const mkStars = (n: number, smin: number, smax: number): Star[] =>
 const FAR = mkStars(1100, 0.7, 1.15);
 const MID = mkStars(320, 1, 1.8);
 const NEAR = mkStars(64, 1.5, 3);
-// 尘埃微粒：比星星更近，漂得更快，营造纵深
 const DUST = mkStars(70, 1.2, 3.2);
 
-// 远处的星系：几个很淡的椭圆光斑
 const GALAXIES = (() => {
   const R = rng(61);
   return Array.from({ length: 7 }, () => ({
@@ -69,7 +73,6 @@ function makeNebula(color: [number, number, number], seed: number): HTMLCanvasEl
   c.width = c.height = 384;
   const g = c.getContext("2d")!;
   const R = rng(seed);
-  // 1) 大块的云团
   for (let i = 0; i < 24; i++) {
     const x = 192 + (R() - 0.5) * 200;
     const y = 192 + (R() - 0.5) * 200;
@@ -81,7 +84,6 @@ function makeNebula(color: [number, number, number], seed: number): HTMLCanvasEl
     g.fillStyle = gr;
     g.fillRect(0, 0, 384, 384);
   }
-  // 2) 细丝：沿一条弧线串起许多小光团，像气体丝缕
   for (let k = 0; k < 3; k++) {
     const ang0 = R() * TAU;
     const rad = 40 + R() * 90;
@@ -101,7 +103,6 @@ function makeNebula(color: [number, number, number], seed: number): HTMLCanvasEl
       g.fillRect(x - r, y - r, r * 2, r * 2);
     }
   }
-  // 3) 颗粒感
   for (let i = 0; i < 700; i++) {
     const x = 192 + (R() - 0.5) * 300;
     const y = 192 + (R() - 0.5) * 300;
@@ -117,7 +118,6 @@ function makeNebula(color: [number, number, number], seed: number): HTMLCanvasEl
   return c;
 }
 
-/** 银河：一条斜穿窗口的光带——暖色核心、冷色边缘，带暗尘带和细密星点 */
 function makeMilkyWay(): HTMLCanvasElement {
   const w = 1400;
   const h = 420;
@@ -127,7 +127,6 @@ function makeMilkyWay(): HTMLCanvasElement {
   const g = c.getContext("2d")!;
   const R = rng(21);
   g.globalCompositeOperation = "lighter";
-  // 1) 雾状光晕
   for (let i = 0; i < 420; i++) {
     const t = R();
     const x = w * (0.03 + 0.94 * t);
@@ -144,7 +143,6 @@ function makeMilkyWay(): HTMLCanvasElement {
     g.fillStyle = gr;
     g.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  // 2) 密集的细小星点
   for (let i = 0; i < 3200; i++) {
     const t = R();
     const core = 1 - Math.abs(t - 0.5) * 1.5;
@@ -153,7 +151,6 @@ function makeMilkyWay(): HTMLCanvasElement {
     g.fillStyle = `rgba(${R() < 0.3 ? "255,232,205" : "205,222,255"},${0.18 + R() * 0.5})`;
     g.fillRect(x, y, R() < 0.12 ? 1.6 : 1, R() < 0.12 ? 1.6 : 1);
   }
-  // 3) 暗尘带
   g.globalCompositeOperation = "destination-out";
   for (let i = 0; i < 70; i++) {
     const t = 0.08 + R() * 0.84;
@@ -166,7 +163,6 @@ function makeMilkyWay(): HTMLCanvasElement {
     g.fillStyle = gr;
     g.fillRect(x - rx, y - rx, rx * 2, rx * 2);
   }
-  // 4) 边缘羽化：左右、上下都渐隐
   g.globalCompositeOperation = "destination-in";
   const mh = g.createLinearGradient(0, 0, w, 0);
   mh.addColorStop(0, "rgba(0,0,0,0)");
@@ -198,6 +194,17 @@ function makeGlow(c: [number, number, number]): HTMLCanvasElement {
   return cv;
 }
 
+function makeStarDot(c: [number, number, number]): HTMLCanvasElement {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 12;
+  const g = cv.getContext("2d")!;
+  g.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+  g.beginPath();
+  g.arc(6, 6, 4.5, 0, TAU);
+  g.fill();
+  return cv;
+}
+
 interface Hit {
   kind: "rock" | "light";
   idx: number;
@@ -222,6 +229,14 @@ const HERO_POS: [number, number][] = [
   [0.62, 0.33],
 ];
 
+const NEBULA_SPECS: { col: [number, number, number]; seed: number; cx: number; cy: number; size: number; ax: number; ay: number; fx: number; fy: number; ph: number; a: number }[] = [
+  { col: [60, 100, 124], seed: 3, cx: 0.28, cy: 0.38, size: 1.25, ax: 0.07, ay: 0.05, fx: 1 / 113, fy: 1 / 137, ph: 0, a: 0.62 },
+  { col: [84, 72, 120], seed: 8, cx: 0.74, cy: 0.58, size: 1.1, ax: 0.06, ay: 0.06, fx: 1 / 97, fy: 1 / 151, ph: 2, a: 0.52 },
+  { col: [118, 84, 82], seed: 13, cx: 0.5, cy: 0.9, size: 0.95, ax: 0.08, ay: 0.03, fx: 1 / 181, fy: 1 / 103, ph: 4, a: 0.32 },
+  { col: [66, 120, 108], seed: 21, cx: 0.1, cy: 0.74, size: 0.85, ax: 0.05, ay: 0.04, fx: 1 / 163, fy: 1 / 127, ph: 1, a: 0.36 },
+  { col: [134, 104, 70], seed: 34, cx: 0.9, cy: 0.2, size: 0.8, ax: 0.04, ay: 0.05, fx: 1 / 139, fy: 1 / 173, ph: 5, a: 0.3 },
+];
+
 export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const propsRef = useRef({ reduced, onPoke });
@@ -235,6 +250,35 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     let W = 0;
     let H = 0;
     let dpr = 1;
+    let cachedVr: VR = { x: 0, y: 0, w: 0, h: 0 };
+    let bgGrad: CanvasGradient | null = null;
+    let vgGrad: CanvasGradient | null = null;
+    let vgKey = "";
+
+    const updateVr = () => {
+      const el = windowRef.current;
+      if (!el) {
+        cachedVr = { x: 0, y: 0, w: W, h: H };
+      } else {
+        const r = el.getBoundingClientRect();
+        cachedVr = { x: r.left, y: r.top, w: r.width, h: r.height };
+      }
+      const key = `${Math.round(cachedVr.x)}:${Math.round(cachedVr.y)}:${Math.round(cachedVr.w)}:${Math.round(cachedVr.h)}`;
+      if (key !== vgKey && cachedVr.w > 0 && cachedVr.h > 0) {
+        vgKey = key;
+        const vg = ctx.createRadialGradient(
+          cachedVr.x + cachedVr.w / 2,
+          cachedVr.y + cachedVr.h / 2,
+          Math.min(cachedVr.w, cachedVr.h) * 0.4,
+          cachedVr.x + cachedVr.w / 2,
+          cachedVr.y + cachedVr.h / 2,
+          Math.max(cachedVr.w, cachedVr.h) * 0.75
+        );
+        vg.addColorStop(0, "rgba(4,6,10,0)");
+        vg.addColorStop(1, "rgba(4,6,10,0.5)");
+        vgGrad = vg;
+      }
+    };
 
     const resize = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -242,23 +286,37 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       H = canvas.clientHeight;
       canvas.width = Math.max(1, Math.round(W * dpr));
       canvas.height = Math.max(1, Math.round(H * dpr));
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, "#05070b");
+      bg.addColorStop(1, "#0a1019");
+      bgGrad = bg;
+      updateVr();
     };
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
+    if (windowRef.current) ro.observe(windowRef.current);
 
     const glowCool = makeGlow([205, 224, 255]);
     const glowWarm = makeGlow([255, 214, 160]);
     const glowTeal = makeGlow([130, 212, 200]);
     const glowRed = makeGlow([226, 132, 112]);
-    const nebulae = [
-      { img: makeNebula([60, 100, 124], 3), cx: 0.28, cy: 0.38, size: 1.25, ax: 0.07, ay: 0.05, fx: 1 / 113, fy: 1 / 137, ph: 0, a: 0.62 },
-      { img: makeNebula([84, 72, 120], 8), cx: 0.74, cy: 0.58, size: 1.1, ax: 0.06, ay: 0.06, fx: 1 / 97, fy: 1 / 151, ph: 2, a: 0.52 },
-      { img: makeNebula([118, 84, 82], 13), cx: 0.5, cy: 0.9, size: 0.95, ax: 0.08, ay: 0.03, fx: 1 / 181, fy: 1 / 103, ph: 4, a: 0.32 },
-      { img: makeNebula([66, 120, 108], 21), cx: 0.1, cy: 0.74, size: 0.85, ax: 0.05, ay: 0.04, fx: 1 / 163, fy: 1 / 127, ph: 1, a: 0.36 },
-      { img: makeNebula([134, 104, 70], 34), cx: 0.9, cy: 0.2, size: 0.8, ax: 0.04, ay: 0.05, fx: 1 / 139, fy: 1 / 173, ph: 5, a: 0.3 },
-    ];
-    const milky = makeMilkyWay();
+    const starDots = STAR_RGB_TUPLE.map(makeStarDot);
+
+    // 延后分帧构建银河与 5 层星云离屏贴图，避免首屏挂载卡顿
+    let milky: HTMLCanvasElement | null = null;
+    const nebulae: (typeof NEBULA_SPECS[number] & { img: HTMLCanvasElement | null })[] = NEBULA_SPECS.map((s) => ({ ...s, img: null }));
+    let bgBuildStep = 0;
+    const buildNextBgLayer = () => {
+      if (bgBuildStep === 0) {
+        milky = makeMilkyWay();
+      } else if (bgBuildStep <= nebulae.length) {
+        const n = nebulae[bgBuildStep - 1];
+        n.img = makeNebula(n.col, n.seed);
+      }
+      bgBuildStep++;
+    };
+
     const belt = makeRocks(70, 5);
     const hero = makeRocks(HERO_POS.length, 99);
 
@@ -267,6 +325,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     let drift = 0;
     let last = performance.now();
     let raf = 0;
+    let hidden = document.hidden;
     const live0 = voyage.getLive();
     let d = live0.phase === "focus" ? 0 : 1;
     let prevPhase = live0.phase;
@@ -280,12 +339,15 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     let hitEnabled = false;
     let hoverHit = false;
 
-    const getVr = (): VR => {
-      const el = windowRef.current;
-      if (!el) return { x: 0, y: 0, w: W, h: H };
-      const r = el.getBoundingClientRect();
-      return { x: r.left, y: r.top, w: r.width, h: r.height };
-    };
+    // 当勿扰模式触发舷窗尺寸过渡时，同步刷新缓存的 vr
+    const winEl = windowRef.current;
+    let vrTransitioning = false;
+    const onTransStart = () => { vrTransitioning = true; };
+    const onTransEnd = () => { vrTransitioning = false; updateVr(); };
+    if (winEl) {
+      winEl.addEventListener("transitionstart", onTransStart);
+      winEl.addEventListener("transitionend", onTransEnd);
+    }
 
     /* ---------- 几何 ---------- */
     const maxR = (vr: VR, scale: number) => Math.min(vr.h * 0.36, vr.w * 0.27) * scale;
@@ -301,53 +363,65 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     /* ---------- 子绘制 ---------- */
     const drawStars = (vr: VR) => {
       const k = clamp((vr.w * vr.h) / (1280 * 700), 0.4, 1.3);
-      const layers: [Star[], number, number, number, number][] = [
-        [FAR, 0.00045, 0.004, 0.0045, 0],
-        [MID, 0.0011, 0.01, 0.01, 1],
-        [NEAR, 0.0026, 0.022, 0.02, 2],
-      ];
-      for (const [list, v, pax, pay, layer] of layers) {
-        const n = layer === 0 ? Math.min(list.length, Math.floor(900 * k)) : list.length;
-        for (let i = 0; i < n; i++) {
-          const s = list[i];
-          const x = frac(s.x - drift * v + par.x * pax) * W;
-          const y = frac(s.y + drift * v * 0.25 + par.y * pay) * H;
-          if (x < vr.x - 6 || x > vr.x + vr.w + 6 || y < vr.y - 6 || y > vr.y + vr.h + 6) continue;
-          const a = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
-          if (layer === 0) {
-            ctx.fillStyle = `rgba(${STAR_RGB[s.c]},${a})`;
-            ctx.fillRect(x, y, s.size, s.size);
-          } else if (layer === 1) {
-            ctx.fillStyle = `rgba(${STAR_RGB[s.c]},${a})`;
-            ctx.beginPath();
-            ctx.arc(x, y, s.size * 0.6, 0, TAU);
-            ctx.fill();
-          } else {
-            ctx.globalAlpha = a * 0.55;
-            const gs = s.size * 9;
-            ctx.drawImage(s.warm ? glowWarm : glowCool, x - gs / 2, y - gs / 2, gs, gs);
-            ctx.globalAlpha = Math.min(1, a * 1.2);
-            ctx.fillStyle = `rgb(${STAR_RGB[s.c]})`;
-            ctx.beginPath();
-            ctx.arc(x, y, s.size * 0.5, 0, TAU);
-            ctx.fill();
-            // 较亮的星带十字星芒
-            if (s.size > 2.1) {
-              const L = s.size * 6.5;
-              ctx.globalAlpha = a * 0.4;
-              ctx.strokeStyle = `rgb(${STAR_RGB[s.c]})`;
-              ctx.lineWidth = 0.7;
-              ctx.beginPath();
-              ctx.moveTo(x - L, y);
-              ctx.lineTo(x + L, y);
-              ctx.moveTo(x, y - L * 0.8);
-              ctx.lineTo(x, y + L * 0.8);
-              ctx.stroke();
-            }
-            ctx.globalAlpha = 1;
-          }
+      const minX = vr.x - 6;
+      const maxX = vr.x + vr.w + 6;
+      const minY = vr.y - 6;
+      const maxY = vr.y + vr.h + 6;
+
+      // FAR：按色温直接复用 solid fillStyle + globalAlpha，零字符串分配
+      const farN = Math.min(FAR.length, Math.floor(900 * k));
+      let curColor = -1;
+      for (let i = 0; i < farN; i++) {
+        const s = FAR[i];
+        const x = frac(s.x - drift * 0.00045 + par.x * 0.004) * W;
+        const y = frac(s.y + drift * 0.0001125 + par.y * 0.0045) * H;
+        if (x < minX || x > maxX || y < minY || y > maxY) continue;
+        if (s.c !== curColor) {
+          curColor = s.c;
+          ctx.fillStyle = STAR_SOLID[curColor];
+        }
+        ctx.globalAlpha = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
+        ctx.fillRect(x, y, s.size, s.size);
+      }
+
+      // MID：使用预渲染圆点贴图替代 320 次 arc/fill 路径重建
+      for (let i = 0; i < MID.length; i++) {
+        const s = MID[i];
+        const x = frac(s.x - drift * 0.0011 + par.x * 0.01) * W;
+        const y = frac(s.y + drift * 0.000275 + par.y * 0.01) * H;
+        if (x < minX || x > maxX || y < minY || y > maxY) continue;
+        ctx.globalAlpha = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
+        const dsz = s.size * 1.6;
+        ctx.drawImage(starDots[s.c], x - dsz * 0.5, y - dsz * 0.5, dsz, dsz);
+      }
+
+      // NEAR：光晕 + 核心 + 十字星芒
+      for (let i = 0; i < NEAR.length; i++) {
+        const s = NEAR[i];
+        const x = frac(s.x - drift * 0.0026 + par.x * 0.022) * W;
+        const y = frac(s.y + drift * 0.00065 + par.y * 0.02) * H;
+        if (x < minX || x > maxX || y < minY || y > maxY) continue;
+        const a = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
+        ctx.globalAlpha = a * 0.55;
+        const gs = s.size * 9;
+        ctx.drawImage(s.warm ? glowWarm : glowCool, x - gs / 2, y - gs / 2, gs, gs);
+        ctx.globalAlpha = Math.min(1, a * 1.2);
+        const dsz = s.size * 1.35;
+        ctx.drawImage(starDots[s.c], x - dsz * 0.5, y - dsz * 0.5, dsz, dsz);
+        if (s.size > 2.1) {
+          const L = s.size * 6.5;
+          ctx.globalAlpha = a * 0.4;
+          ctx.strokeStyle = STAR_SOLID[s.c];
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.moveTo(x - L, y);
+          ctx.lineTo(x + L, y);
+          ctx.moveTo(x, y - L * 0.8);
+          ctx.lineTo(x, y + L * 0.8);
+          ctx.stroke();
         }
       }
+      ctx.globalAlpha = 1;
     };
 
     const drawGalaxies = (vr: VR) => {
@@ -379,7 +453,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       ctx.globalAlpha = 1;
     };
 
-    // 远处缓缓驶过的另一艘货船：只有剪影和几盏航行灯
     const ship = { t: 0, on: false, y: 0.3, dir: 1, next: 18 + Math.random() * 20 };
     const drawFarShip = (dt: number, vr: VR) => {
       ship.next -= dt;
@@ -411,19 +484,17 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       ctx.fillRect(x - L * 0.2, y - H2 * 1.6, L * 0.22, H2 * 1.2);
       ctx.fillStyle = "rgba(150,178,206,0.16)";
       ctx.fillRect(x - L / 2, y - H2 / 2, L, 0.8);
-      // 舷窗
       for (let i = 0; i < 6; i++) {
         ctx.fillStyle = `rgba(255,222,176,${0.35 + 0.3 * Math.sin(real * 0.5 + i * 2.1)})`;
         ctx.fillRect(x - L * 0.38 + i * L * 0.12, y - 0.4, 1.4, 1.2);
       }
-      // 航行灯
       const blink = Math.pow(Math.max(0, Math.sin(real * 2.2)), 4);
       drawGlowDot(glowRed, x - (L / 2) * ship.dir, y, 12, 0.2 + 0.7 * blink);
       drawGlowDot(glowTeal, x + (L / 2) * ship.dir, y, 10, 0.35);
       ctx.restore();
     };
 
-    const drawMeteors = (dt: number, vr: VR) => {
+    const drawMeteors = (dt: number) => {
       for (let i = meteors.length - 1; i >= 0; i--) {
         const m = meteors[i];
         m.life += dt;
@@ -447,7 +518,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         ctx.lineTo(m.x, m.y);
         ctx.stroke();
       }
-      void vr;
     };
 
     const drawBelt = (vr: VR, amount: number, alpha: number) => {
@@ -461,7 +531,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         const x = vr.x - 30 + frac(r.x - real * 0.006 * r.z) * (vr.w + 60);
         const y = vr.y + r.y * vr.h;
         const size = r.size * u * (0.005 + 0.016 * r.z);
-        drawRock(ctx, x, y, size, r.rot + real * r.rs, r.shape, r.tone, alpha * Math.min(1, lim) * (0.5 + 0.5 * r.z));
+        drawRock(ctx, x, y, size, r.rot + real * r.rs, r.shape, r.tone, alpha * Math.min(1, lim) * (0.5 + 0.5 * r.z), r.sprite);
       }
     };
 
@@ -493,7 +563,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
       const hull = "#10161e";
       const edge = "rgba(150,178,206,0.2)";
-      // 桁架
       ctx.fillStyle = hull;
       ctx.fillRect(cx - 0.95 * u, cy + 0.1 * u, 1.7 * u, 0.016 * u);
       ctx.fillRect(cx - 0.95 * u, cy + 0.062 * u, 1.7 * u, 0.006 * u);
@@ -512,7 +581,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       ctx.lineTo(cx + 0.75 * u, cy + 0.1 * u + 0.5);
       ctx.stroke();
 
-      // 太阳能板
       const panel = (px: number, py: number, pw: number, ph: number) => {
         ctx.fillStyle = "#132030";
         ctx.fillRect(px, py, pw, ph);
@@ -544,7 +612,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       });
       ctx.stroke();
 
-      // 枢纽
       const hx = cx - 0.22 * u;
       const hy = cy + 0.108 * u;
       const hr = 0.105 * u;
@@ -583,7 +650,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         ctx.restore();
       };
       ringStroke(false);
-      // 辐条
       ctx.strokeStyle = "#18212c";
       ctx.lineWidth = 0.006 * u;
       for (let i = 0; i < 3; i++) {
@@ -598,7 +664,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         const p = ringPt((i / backN) * TAU + real * 0.04);
         if (!p.front) warmLight(p.x, p.y, 0.006 * u, 0.28, 100 + i, false);
       }
-      // 球形枢纽
       const hg = ctx.createRadialGradient(hx - hr * 0.35, hy - hr * 0.4, hr * 0.1, hx, hy, hr);
       hg.addColorStop(0, "#27323f");
       hg.addColorStop(1, "#0d1218");
@@ -622,7 +687,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         if (p.front) warmLight(p.x, p.y, 0.008 * u, 0.5, 100 + i, i % 5 === 0);
       }
 
-      // 对接臂
       const ax = cx + 0.19 * u;
       ctx.fillStyle = "#111820";
       ctx.fillRect(ax, cy + 0.116 * u, 0.034 * u, 0.34 * u);
@@ -652,7 +716,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         lights.push({ kind: "light", idx: 200 + i, x: lx, y: ly, r: Math.max(14, 0.02 * u) });
       }
 
-      // 航标灯
       const beacon = (x: number, y: number, ph: number, idx: number) => {
         const b = Math.pow(Math.max(0, Math.sin(real * 1.9 + ph)), 6);
         const l = wave(x);
@@ -688,8 +751,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         const w = real - rockT0[i];
         const pulse = w >= 0 && w < 3 ? w / 3 : -1;
         const spin = pulse >= 0 ? Math.sin(pulse * Math.PI) * 0.7 : 0;
-        drawRock(ctx, x, y, size, r.rot + real * r.rs + spin, r.shape, r.tone, a);
-        // 轻轻呼吸的提示光环
+        drawRock(ctx, x, y, size, r.rot + real * r.rs + spin, r.shape, r.tone, a, r.sprite);
         ctx.strokeStyle = `rgba(222,212,190,${a * (0.05 + 0.05 * Math.sin(real * 0.7 + i))})`;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -708,9 +770,13 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
     /* ---------- 主循环 ---------- */
     const frame = (now: number) => {
+      if (hidden) {
+        raf = 0;
+        return;
+      }
       raf = requestAnimationFrame(frame);
       const dtRaw = (now - last) / 1000;
-      if (dtRaw < 0.03) return; // 约 30fps：缓慢的画面不需要更高帧率，也更省电
+      if (dtRaw < 0.03) return;
       last = now;
       const dt = Math.min(dtRaw, 0.1);
       const { reduced: red } = propsRef.current;
@@ -719,13 +785,15 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       tt += dt * speed;
       if (!W || !H) return;
 
+      if (bgBuildStep <= nebulae.length) buildNextBgLayer();
+      if (vrTransitioning) updateVr();
+
       const live = voyage.getLive();
-      const vr = getVr();
+      const vr = cachedVr;
       const sv = getSave();
       const origin = BODIES[originIdx(sv.arrived)];
       const target = BODIES[targetIdx(sv.arrived)];
 
-      // 阶段切换：抵达时把“刚到达的天体”平滑过渡为站台背景
       if (prevPhase === "focus" && live.phase === "rest") {
         const p = flightPos(vr, 1);
         oFrom = { x: p.x, y: p.y, r: flightR(vr, origin.scale, 1) };
@@ -746,15 +814,17 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
       hits = [];
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const bg = ctx.createLinearGradient(0, 0, 0, H);
-      bg.addColorStop(0, "#05070b");
-      bg.addColorStop(1, "#0a1019");
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
+      // 裁剪到舷窗区域，跳过被驾驶舱操作台遮挡的不可见像素
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(vr.x - 2, vr.y - 2, vr.w + 4, vr.h + 4);
+      ctx.clip();
+
+      ctx.fillStyle = bgGrad ?? "#05070b";
+      ctx.fillRect(vr.x - 2, vr.y - 2, vr.w + 4, vr.h + 4);
 
       const big = Math.max(W, H);
-      // 银河：斜穿画面，极缓慢地漂移
-      {
+      if (milky) {
         const mwW = big * 1.75;
         const mwH = mwW * 0.3;
         ctx.save();
@@ -766,8 +836,8 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         ctx.restore();
         ctx.globalAlpha = 1;
       }
-      // 星云（缓慢漂移）
       for (const n of nebulae) {
+        if (!n.img) continue;
         const sz = big * n.size;
         const x = (n.cx + Math.sin(tt * n.fx * TAU + n.ph) * n.ax) * W + par.x * W * 0.004;
         const y = (n.cy + Math.cos(tt * n.fy * TAU + n.ph) * n.ay) * H + par.y * H * 0.004;
@@ -781,7 +851,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       drawDust(vr);
       drawFarShip(dt, vr);
 
-      // 流星：偶尔划过，缓慢而柔和
       if (!red) {
         nextMeteor -= dt;
         if (nextMeteor <= 0) {
@@ -799,9 +868,8 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
           });
         }
       }
-      drawMeteors(dt, vr);
+      drawMeteors(dt);
 
-      // 前方目标天体：随航程缓慢靠近
       const tAlpha = 1 - e;
       if (tAlpha > 0.02) {
         const p = live.phase === "focus" ? live.legP : sv.legFrac;
@@ -809,7 +877,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         const r = flightR(vr, target.scale, p);
         drawBodyAt(targetIdx(sv.arrived), pos.x, pos.y, r, tAlpha, vr, maxR(vr, target.scale));
       }
-      // 出发地 / 停泊的天体
       {
         const B = dockPos(vr);
         const dr = dockR(vr, origin.dockScale);
@@ -819,21 +886,27 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         if (r > 0.5) drawBodyAt(originIdx(sv.arrived), x, y, r, 1, vr, dr);
       }
 
-      // 站台与灯光 / 漂浮的小行星
       const slide = -(1 - e) * vr.w * 0.55;
       drawStation(vr, e, slide);
       drawHero(vr, e);
       hitEnabled = live.phase !== "focus" && e > 0.85;
 
-      // 柔和的暗角，让画面边缘更舒适
-      const vg = ctx.createRadialGradient(vr.x + vr.w / 2, vr.y + vr.h / 2, Math.min(vr.w, vr.h) * 0.4, vr.x + vr.w / 2, vr.y + vr.h / 2, Math.max(vr.w, vr.h) * 0.75);
-      vg.addColorStop(0, "rgba(4,6,10,0)");
-      vg.addColorStop(1, "rgba(4,6,10,0.5)");
-      ctx.fillStyle = vg;
-      ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
+      if (vgGrad) {
+        ctx.fillStyle = vgGrad;
+        ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
+      }
+      ctx.restore();
     };
 
-    raf = requestAnimationFrame(frame);
+    const onVis = () => {
+      hidden = document.hidden;
+      if (!hidden && !raf) {
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    if (!hidden) raf = requestAnimationFrame(frame);
 
     /* ---------- 指针 ---------- */
     const findHit = (px: number, py: number) => {
@@ -874,10 +947,15 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     canvas.addEventListener("click", onClick);
 
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       ro.disconnect();
+      document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("click", onClick);
+      if (winEl) {
+        winEl.removeEventListener("transitionstart", onTransStart);
+        winEl.removeEventListener("transitionend", onTransEnd);
+      }
     };
   }, [windowRef]);
 

@@ -892,7 +892,7 @@ export function drawSphere(
   ctx.restore();
 }
 
-/* ---------------- 岩石 ---------------- */
+/* ---------------- 岩石（离屏预渲染贴图，消除每帧径向渐变分配） ---------------- */
 export interface Rock {
   x: number;
   y: number;
@@ -902,20 +902,52 @@ export interface Rock {
   rs: number;
   shape: number[];
   tone: number;
+  sprite?: HTMLCanvasElement | OffscreenCanvas;
+}
+
+const ROCK_SPRITE_SZ = 64;
+function buildRockSprite(shape: number[], tone: number): HTMLCanvasElement | OffscreenCanvas {
+  const { canvas, g2d } = makeCanvas(ROCK_SPRITE_SZ, ROCK_SPRITE_SZ);
+  const c = ROCK_SPRITE_SZ / 2;
+  const r = ROCK_SPRITE_SZ * 0.36;
+  const n = shape.length;
+  g2d.beginPath();
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * TAU;
+    const rr = r * shape[i];
+    const px = c + Math.cos(a) * rr;
+    const py = c + Math.sin(a) * rr * 0.86;
+    if (i === 0) g2d.moveTo(px, py);
+    else g2d.lineTo(px, py);
+  }
+  g2d.closePath();
+  const w = 64 + tone * 26;
+  const g = g2d.createRadialGradient(c - r * 0.4, c - r * 0.4, r * 0.1, c, c, r * 1.15);
+  g.addColorStop(0, `rgb(${w + 70},${w + 62},${w + 52})`);
+  g.addColorStop(0.6, `rgb(${w + 18},${w + 14},${w + 10})`);
+  g.addColorStop(1, `rgb(${w - 30},${w - 32},${w - 34})`);
+  g2d.fillStyle = g;
+  g2d.fill();
+  return canvas;
 }
 
 export function makeRocks(n: number, seed: number): Rock[] {
   const R = rng(seed);
-  return Array.from({ length: n }, () => ({
-    x: R(),
-    y: R(),
-    z: 0.25 + R() * 0.75,
-    size: 0.6 + R() * 1.0,
-    rot: R() * TAU,
-    rs: (R() - 0.5) * 0.25,
-    shape: Array.from({ length: 9 }, () => 0.68 + R() * 0.5),
-    tone: R(),
-  }));
+  return Array.from({ length: n }, () => {
+    const shape = Array.from({ length: 9 }, () => 0.68 + R() * 0.5);
+    const tone = R();
+    return {
+      x: R(),
+      y: R(),
+      z: 0.25 + R() * 0.75,
+      size: 0.6 + R() * 1.0,
+      rot: R() * TAU,
+      rs: (R() - 0.5) * 0.25,
+      shape,
+      tone,
+      sprite: buildRockSprite(shape, tone),
+    };
+  });
 }
 
 export function drawRock(
@@ -926,12 +958,21 @@ export function drawRock(
   rot: number,
   shape: number[],
   tone: number,
-  alpha: number
+  alpha: number,
+  sprite?: HTMLCanvasElement | OffscreenCanvas
 ) {
   if (alpha <= 0.01 || size < 0.5) return;
-  const n = shape.length;
   ctx.save();
   ctx.globalAlpha = alpha;
+  if (sprite) {
+    const drawSz = size / 0.36;
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.drawImage(sprite as CanvasImageSource, -drawSz / 2, -drawSz / 2, drawSz, drawSz);
+    ctx.restore();
+    return;
+  }
+  const n = shape.length;
   ctx.beginPath();
   for (let i = 0; i < n; i++) {
     const a = rot + (i / n) * TAU;

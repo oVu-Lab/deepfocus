@@ -316,15 +316,24 @@ class AmbientEngine {
     this.engUser.connect(this.master);
     this.padUser.connect(this.master);
     this.sparkUser.connect(this.master);
-    this.initTracks();
 
-    const revPad = this.reverb(9, 0.7, this.padUser, 4200);
+    // 共享单个 4.2s 立体声卷积混响（替代 5 个独立 6~11s 卷积器，大幅降低音频线程 CPU 占用）
+    const sharedRev = this.reverb(4.2, 1, this.master, 5200);
+    const busRev = (wet: number, dest: AudioNode, wetScale = 1): AudioNode => {
+      const input = this.g(1);
+      const dryG = this.g(1 - wet);
+      const wetG = this.g(wet * wetScale);
+      input.connect(dryG).connect(dest);
+      input.connect(wetG).connect(sharedRev);
+      return input;
+    };
+    const revPad = busRev(0.7, this.padUser, 0.32);
     const haloOut = this.g(0.8);
     haloOut.connect(this.padUser);
-    const revHalo = this.reverb(11, 1, haloOut, 6000);
-    const revSpark = this.reverb(7, 0.65, this.sparkUser, 6500);
-    const revPiano = this.reverb(3.5, 0.35, this.sparkUser, 4500);
-    const revChime = this.reverb(6, 0.7, this.master, 6000);
+    const revHalo = busRev(0.95, haloOut, 0.25);
+    const revSpark = busRev(0.65, this.sparkUser, 0.32);
+    const revPiano = busRev(0.35, this.sparkUser, 0.25);
+    const revChime = busRev(0.7, this.master, 0.65);
 
     /* 1. 引擎低频：棕噪音（340Hz 低通，笔记本喇叭也听得到）+ D2 / D3 正弦 */
     const brown = this.loopNoise("brown", 6);
@@ -447,23 +456,25 @@ class AmbientEngine {
     this.syncMusicTrack(2.5);
   }
 
-  private initTracks() {
-    (Object.keys(TRACK_FILES) as TrackKey[]).forEach((key) => {
-      const el = new Audio(encodeURI(TRACK_FILES[key]));
-      el.loop = key !== "arrival";
-      el.preload = "auto";
-      const gain = this.g(0);
-      const entry: { el: HTMLAudioElement; gain: GainNode; broken?: boolean } = { el, gain };
-      el.addEventListener("error", () => {
-        entry.broken = true;
-      });
-      if (key === "arrival") {
-        el.addEventListener("ended", () => this.finishArrival());
-      }
-      const src = this.ctx.createMediaElementSource(el);
-      src.connect(gain).connect(this.musicUser);
-      this.tracks[key] = entry;
+  /** 按需创建并加载音轨，避免启动时同时拉取全部 17MB MP3 */
+  private ensureTrack(key: TrackKey) {
+    let entry = this.tracks[key];
+    if (entry) return entry;
+    const el = new Audio(encodeURI(TRACK_FILES[key]));
+    el.loop = key !== "arrival";
+    el.preload = "none";
+    const gain = this.g(0);
+    entry = { el, gain };
+    el.addEventListener("error", () => {
+      entry!.broken = true;
     });
+    if (key === "arrival") {
+      el.addEventListener("ended", () => this.finishArrival());
+    }
+    const src = this.ctx.createMediaElementSource(el);
+    src.connect(gain).connect(this.musicUser);
+    this.tracks[key] = entry;
+    return entry;
   }
 
   private targetTrackForState(): TrackKey | null {
@@ -477,6 +488,7 @@ class AmbientEngine {
     if (!this.ready || this.arrivalPlaying) return;
     const target = this.targetTrackForState();
     this.currentLoopTrack = target;
+    if (target) this.ensureTrack(target);
     (Object.keys(this.tracks) as TrackKey[]).forEach((key) => {
       if (key === "arrival") return;
       const t = this.tracks[key];
@@ -737,8 +749,8 @@ class AmbientEngine {
     MOTIFS[chordIdx % MOTIFS.length].forEach((n, i) => this.chime(n, now + 0.15 + i * 1.5, 1 - i * 0.15));
     this.swell(now + 1.6, chordIdx);
 
-    const arr = this.tracks.arrival;
-    if (this.channel !== 3 && arr && !arr.broken) {
+    const arr = this.channel !== 3 ? this.ensureTrack("arrival") : undefined;
+    if (arr && !arr.broken) {
       this.arrivalPlaying = true;
       if (this.arrivalTimer !== undefined) clearTimeout(this.arrivalTimer);
       (Object.keys(this.tracks) as TrackKey[]).forEach((key) => {

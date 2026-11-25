@@ -337,18 +337,17 @@ export function kernelFactory() {
     const wz = fbm(x + 5, y + 7, z + 6, 1.3, 2);
     return ss(0.1, 0.2, fbm(x + 0.25 * wx + 1.3, y + 0.25 * wy + 6.2, z + 0.25 * wz + 2.4, 0.95, 4) - 0.02 + z * 0.12);
   }
+  let lastAux = 0;
   function moonHeight(x: number, y: number, z: number): number {
     const mare = mareAt(x, y, z);
+    lastAux = mare;
     const t = fbm(x + 4, y + 2, z + 9, 3, 7, 0.52);
     return t * 0.03 * (1 - 0.6 * mare) + craters(x, y, z, MOON_CR, mare);
   }
-  function moonColor(x: number, y: number, z: number, h: number) {
-    const mare = mareAt(x, y, z);
+  function moonColor(x: number, y: number, z: number, h: number, mare: number) {
     const mott = fbm(x + 8, y + 3, z + 1, 6, 5);
     let g = 166 + mott * 30;
     g *= 1 - 0.46 * mare;
-    // 新鲜坑的亮色溅射物（重新取一遍以获得 crBright）
-    craters(x, y, z, MOON_CR, mare);
     g += crBright * 16;
     g += clamp(h * 120, -22, 14); // 低洼处略暗
     setC(g * 1.01, g, g * 0.965);
@@ -424,12 +423,13 @@ export function kernelFactory() {
   }
   function plutoHeight(x: number, y: number, z: number, lat: number, lon: number): number {
     const hm = heartMask(x, y, z, lat, lon);
+    lastAux = hm;
     const t = fbm(x + 4, y + 2, z + 9, 2.6, 8, 0.52);
     const c = craters(x, y, z, PL_CR, 0);
     return (t * 0.045 + c) * (1 - 0.85 * hm) + 0.004 * hm;
   }
   const PL_RAMP = [0, 110, 82, 70, 0.4, 150, 120, 98, 0.75, 188, 164, 138, 1, 204, 184, 158];
-  function plutoColor(x: number, y: number, z: number, lat: number, lon: number, h: number) {
+  function plutoColor(x: number, y: number, z: number, lat: number, h: number, hm: number) {
     const n = fbm(x + 1, y + 3, z + 7, 3, 6);
     const fine = fbm(x + 9, y + 2, z + 4, 12, 3);
     ramp(PL_RAMP, clamp(0.45 + n * 1.0 + fine * 0.25 + h * 1.5, 0, 1));
@@ -438,7 +438,6 @@ export function kernelFactory() {
     mixC(74, 46, 42, belt * (0.45 + 0.4 * ss(-0.1, 0.3, n)));
     mixC(206, 192, 170, clamp(crBright, 0, 1) * 0.4);
     // 心形亮区 + 左瓣表面的对流多边形纹理
-    const hm = heartMask(x, y, z, lat, lon);
     if (hm > 0) {
       const cells = 1 - Math.abs(noise(x * 16 + 2.2, y * 16 + 5.5, z * 16 + 8.8 + noise(x * 5, y * 5, z * 5) * 0.4));
       const crack = ss(0.9, 0.99, cells) * 0.14;
@@ -609,26 +608,38 @@ export function kernelFactory() {
     const rs = RS[kind] || 1;
     const minH = isEarth ? SEA : -1e9;
 
-    // 第一遍：高度网格（含上下各 1 行，用于求坡度与梯度）
+    // 第一遍：高度网格（含上下各 1 行，同时缓存 crBright 与辅助遮罩，避免第二遍重复算陨石坑/月海/心形区）
     let hg: Float32Array | null = null;
+    let crBuf: Float32Array | null = null;
+    let auxBuf: Float32Array | null = null;
     if (hasRelief) {
       hg = new Float32Array(W * (rows + 2));
+      if (!isEarth) crBuf = new Float32Array(W * rows);
+      if (kind === "moon" || kind === "pluto") auxBuf = new Float32Array(W * rows);
       for (let r = -1; r <= rows; r++) {
         const yy = clamp(y0 + r, 0, H - 1);
         const lat = Math.PI * (0.5 - (yy + 0.5) / H);
         const cl0 = Math.cos(lat);
         const sl0 = Math.sin(lat);
         const o = (r + 1) * W;
+        const inBand = r >= 0 && r < rows;
+        const bo = r * W;
         for (let x = 0; x < W; x++) {
           const lon = ((x + 0.5) / W) * TAU - Math.PI;
           const X = cl0 * sinL[x];
           const Z = cl0 * cosL[x];
+          crBright = 0;
+          lastAux = 0;
           let h: number;
           if (isEarth) h = earthHeight(X, sl0, Z);
           else if (kind === "moon") h = moonHeight(X, sl0, Z);
           else if (kind === "mars") h = marsHeight(X, sl0, Z, lat, lon);
           else h = plutoHeight(X, sl0, Z, lat, lon);
           hg[o + x] = h;
+          if (inBand) {
+            if (crBuf) crBuf[bo + x] = crBright;
+            if (auxBuf) auxBuf[bo + x] = lastAux;
+          }
         }
       }
     }
@@ -640,13 +651,14 @@ export function kernelFactory() {
       const cl0 = Math.cos(lat);
       const sl0 = Math.sin(lat);
       const cosLat = Math.max(cl0, 0.05);
+      const bo = r * W;
       for (let x = 0; x < W; x++) {
         const lon = ((x + 0.5) / W) * TAU - Math.PI;
         const X = cl0 * sinL[x];
         const Z = cl0 * cosL[x];
         oSpec = 0;
         oLight = 0;
-        crBright = 0;
+        crBright = crBuf ? crBuf[bo + x] : 0;
         let sE = 0;
         let sN = 0;
         let h = 0;
@@ -671,15 +683,13 @@ export function kernelFactory() {
             earthColor(X, sl0, Z, lat, h, gm);
             break;
           case "moon":
-            moonColor(X, sl0, Z, h);
+            moonColor(X, sl0, Z, h, auxBuf![bo + x]);
             break;
           case "mars":
-            craters(X, sl0, Z, MARS_CR, 0);
             marsColor(X, sl0, Z, lat, h);
             break;
           case "pluto":
-            craters(X, sl0, Z, PL_CR, 0);
-            plutoColor(X, sl0, Z, lat, lon, h);
+            plutoColor(X, sl0, Z, lat, h, auxBuf![bo + x]);
             break;
           case "jupiter":
             jupiterColor(X, sl0, Z, lat, lon);
@@ -749,7 +759,7 @@ function initWorkers() {
       `var t=[r.px.buffer];if(r.ax)t.push(r.ax.buffer);if(r.cl)t.push(r.cl.buffer);postMessage({r:r},t);};`;
     const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
     const hc = typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
-    const n = Math.max(1, Math.min(3, hc - 1));
+    const n = Math.max(1, Math.min(2, hc - 1));
     for (let i = 0; i < n; i++) {
       const w = new Worker(url);
       const slot = { w, busy: false, job: null as Band | null };

@@ -33,6 +33,9 @@ class Voyage {
   private remainingMs = 0;
   private endAt = 0;
   private credited = 0;
+  private lastCreditAt = 0;
+  private lastPubSec = -1;
+  private lastPubLeg = -1;
   private legStart = 0;
   private autoPaused = false;
   private snap!: Snap;
@@ -42,7 +45,7 @@ class Voyage {
   constructor() {
     this.snap = this.makeSnap();
     if (typeof window !== "undefined") {
-      window.setInterval(() => this.tick(), 200);
+      window.setInterval(() => this.tick(), 250);
     }
   }
 
@@ -198,13 +201,23 @@ class Voyage {
 
   private tick() {
     if (!this.running) return;
-    this.remainingMs = Math.max(0, this.endAt - Date.now());
-    if (this.phase === "focus") this.credit();
+    const now = Date.now();
+    this.remainingMs = Math.max(0, this.endAt - now);
     if (this.remainingMs <= 0) {
       this.complete();
       return;
     }
-    this.publish();
+    if (this.phase === "focus" && now - this.lastCreditAt >= 5000) {
+      this.lastCreditAt = now;
+      this.credit();
+    }
+    const sec = Math.ceil(this.remainingMs / 1000);
+    const leg = Math.round((this.phase === "focus" ? this.legStart + (1 - this.legStart) * clamp01(1 - this.remainingMs / Math.max(1, this.durationMs)) : getSave().legFrac) * 100);
+    if (sec !== this.lastPubSec || leg !== this.lastPubLeg) {
+      this.lastPubSec = sec;
+      this.lastPubLeg = leg;
+      this.publish();
+    }
   }
 
   private complete() {
