@@ -49,19 +49,19 @@ export function AlbumPanel({ onClose, focusId }: { onClose: () => void; focusId?
           >
             <div className="flip-face">
               <PostcardArt kind={open.id} />
-              <div className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-black/60 to-transparent px-3 pb-2 pt-8 text-left">
-                <span className="text-[13px] tracking-widest text-[#e1e7ee]">{bt.name}</span>
-                <span className="text-[11px] text-[#aab6c2]">{bt.tagline}</span>
+              <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/60 to-transparent px-3 pb-2 pt-8 text-left">
+                <span className="shrink-0 text-[13px] tracking-widest text-[#e1e7ee]">{bt.name}</span>
+                <span className="text-right text-[11px] leading-tight text-[#aab6c2]">{bt.tagline}</span>
               </div>
             </div>
             <div className="flip-face flip-back">
-              <div className="flex h-full flex-col justify-between p-4 text-left">
-                <div className="flex items-start justify-between">
-                  <span className="text-[11px] tracking-widest text-[#8a7b66]">{t.postcardHeader}</span>
-                  <span className="rounded-sm border border-[#8a7b66]/50 px-1.5 py-0.5 text-[10px] text-[#a18f76]">{bt.station}</span>
+              <div className="flex h-full flex-col justify-between gap-1.5 p-3.5 text-left">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[9.5px] leading-tight tracking-[0.12em] text-[#8a7b66]">{t.postcardHeader}</span>
+                  <span className="shrink-0 rounded-sm border border-[#8a7b66]/50 px-1.5 py-0.5 text-[9.5px] leading-tight text-[#a18f76]">{bt.station}</span>
                 </div>
-                <p className="text-[14px] leading-[1.9] text-[#d7cdbd]">{bt.blurb}</p>
-                <div className="text-[11px] leading-relaxed text-[#8a7b66]">
+                <p className="text-[12.5px] leading-[1.6] text-[#d7cdbd]">{bt.blurb}</p>
+                <div className="text-[10.5px] leading-snug text-[#8a7b66]">
                   {t.arrivedOn(date)}
                   <br />
                   {t.routeDist(i === 0 ? t.originLabel : fmtKmLocalized(cum, lang))}

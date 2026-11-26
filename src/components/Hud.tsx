@@ -13,7 +13,7 @@ interface HudProps {
 }
 
 const btn =
-  "pointer-events-auto rounded-full border border-white/[0.12] bg-[#090d14]/55 px-4 py-1.5 text-[12.5px] tracking-[0.12em] text-[#aab6c2] transition hover:border-white/25 hover:bg-white/[0.08] hover:text-[#d6dde4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60";
+  "pointer-events-auto whitespace-nowrap rounded-full border border-white/[0.12] bg-[#090d14]/55 px-4 py-1.5 text-[12.5px] tracking-[0.12em] text-[#aab6c2] transition hover:border-white/25 hover:bg-white/[0.08] hover:text-[#d6dde4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60";
 
 export function Hud({ dnd, whisper, onOpenJournal }: HudProps) {
   const phase = useVoyage((s) => s.phase);
@@ -87,14 +87,14 @@ export function Hud({ dnd, whisper, onOpenJournal }: HudProps) {
         <button
           type="button"
           onClick={onOpenJournal}
-          className={`pointer-events-auto mb-1.5 inline-flex max-w-[min(420px,86vw)] items-center gap-1.5 rounded-full border px-3 py-0.5 text-[11.5px] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60 ${
+          className={`pointer-events-auto mb-1.5 inline-flex max-w-[min(560px,92vw)] items-center gap-1.5 rounded-2xl border px-3 py-0.5 text-left text-[11.5px] leading-snug transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60 ${
             anchor.kind === "emergency"
               ? "border-[#8fb0c9]/35 bg-[#0a131c]/70 text-[#c5e0f4]"
               : "border-[#d8b27f]/25 bg-[#0c1016]/65 text-[#d9c7aa]"
           }`}
         >
           <span
-            className={`shrink-0 rounded-full px-1.5 py-px text-[9.5px] tracking-[0.1em] ${
+            className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[9.5px] tracking-[0.1em] ${
               anchor.kind === "emergency"
                 ? "bg-[#8fb0c9]/20 text-[#bfe0f7]"
                 : "bg-[#d8b27f]/15 text-[#e6cca0]"
@@ -102,11 +102,19 @@ export function Hud({ dnd, whisper, onOpenJournal }: HudProps) {
           >
             {anchorTag}
           </span>
-          <span className="truncate">{anchorText}</span>
+          <span className="break-words">{anchorText}</span>
         </button>
       )}
 
-      {!dnd && <div className="hud-caption mb-0.5 text-[11.5px] tracking-[0.22em] text-[#9db0c0]/60">{caption}</div>}
+      {!dnd && (
+        <div
+          className={`hud-caption mb-0.5 text-[11.5px] text-[#9db0c0]/60 ${
+            lang === "en" ? "tracking-[0.12em]" : "tracking-[0.22em]"
+          }`}
+        >
+          {caption}
+        </div>
+      )}
 
       <button
         onClick={toggleTime}
@@ -126,7 +134,7 @@ export function Hud({ dnd, whisper, onOpenJournal }: HudProps) {
       </div>
 
       {!dnd && (
-        <div className="mt-2.5 flex items-center justify-center gap-2.5">
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2.5">
           <button className={btn} onClick={() => voyage.toggle()}>
             {mainLabel}
           </button>
@@ -176,7 +184,7 @@ export function Toolbar({ panel, muted, newCards, journalPulse, onPanel, onDnd }
   const toggleLang = () => updateSave({ lang: lang === "en" ? "zh" : "en" });
 
   return (
-    <nav className="flex items-center gap-0.5" aria-label={t.toolbarAria}>
+    <nav className="flex shrink-0 items-center gap-0.5" aria-label={t.toolbarAria}>
       <button
         className="tb w-auto px-2 text-[11px] tracking-[0.1em]"
         aria-label={t.tbLang}

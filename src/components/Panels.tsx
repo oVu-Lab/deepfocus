@@ -11,12 +11,12 @@ export function Drawer({ title, onClose, compact = false, wide = false, journal 
   const t = UI[lang];
   return (
     <aside className={`drawer${compact ? " drawer-compact" : ""}${wide ? " drawer-wide" : ""}${journal ? " drawer-journal" : ""}`} role="dialog" aria-label={title}>
-      <header className="flex items-center justify-between px-4 pb-2 pt-3.5">
+      <header className="flex items-center justify-between gap-2 px-4 pb-2 pt-3.5">
         <h2 className="text-[13px] font-medium tracking-[0.18em] text-[#b9c3cd]">{title}</h2>
         <button
           onClick={onClose}
           aria-label={t.closePanel}
-          className="flex h-7 w-7 items-center justify-center rounded-full text-[#8795a3] transition hover:bg-white/5 hover:text-[#cfd8e0]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#8795a3] transition hover:bg-white/5 hover:text-[#cfd8e0]"
         >
           <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
             <path d="M3 3l10 10M13 3L3 13" />
@@ -187,7 +187,7 @@ export function TodoPanel({ onClose }: { onClose: () => void }) {
           maxLength={80}
           className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/20 px-3 py-1.5 text-[13px] text-[#d3dae1] placeholder:text-[#5f6c77] focus:border-[#8fb0c9]/40 focus:outline-none"
         />
-        <button type="submit" className={`${chip} border-white/10 px-3 text-[#aab6c2] hover:bg-white/5`}>
+        <button type="submit" className={`${chip} shrink-0 whitespace-nowrap border-white/10 px-3 text-[#aab6c2] hover:bg-white/5`}>
           {t.todoAdd}
         </button>
       </form>
@@ -278,7 +278,7 @@ function Stepper({
           <button aria-label={decAria} onClick={() => onChange(Math.max(min, value - 1))} className="h-6 w-6 rounded-full border border-white/10 text-[#9aa7b4] hover:bg-white/5">
             −
           </button>
-          <span className="w-14 text-center tabular-nums text-[#cdd6de]">
+          <span className="w-14 whitespace-nowrap text-center tabular-nums text-[#cdd6de]">
             {value} {unit}
           </span>
           <button aria-label={incAria} onClick={() => onChange(Math.min(max, value + 1))} className="h-6 w-6 rounded-full border border-white/10 text-[#9aa7b4] hover:bg-white/5">
@@ -345,9 +345,9 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
 
       <div className={sectionTitle}>{r.continuityTitle}</div>
       <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-[11px] text-[#7c8b98]">{r.continuitySub}</span>
-          <span className="shrink-0 tabular-nums text-[11px] text-[#d9c4a4]">{r.continuityCount(connectedDays)}</span>
+        <div className="mb-2 flex items-start justify-between gap-2">
+          <span className="text-[11px] leading-snug text-[#7c8b98]">{r.continuitySub}</span>
+          <span className="shrink-0 whitespace-nowrap tabular-nums text-[11px] text-[#d9c4a4]">{r.continuityCount(connectedDays)}</span>
         </div>
         <div className="grid grid-cols-7 gap-y-2 py-1">
           {trail.map((d) => {

@@ -823,25 +823,24 @@ function OrbitalDial({
       </svg>
 
       {/* 底部仪表面板：悬停/当前阶段信息 + 6段式星轨进度标尺 */}
-      <div className="flex items-center justify-between gap-2.5 border-t border-[#d8b27f]/12 bg-[#080c14]/90 px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5 text-[10.5px]">
-          <span className="shrink-0 text-[#d8b27f]/85">
-            <PhaseIcon phase={focusPhase} className="h-3.5 w-3.5" />
-          </span>
-          <span className="truncate font-medium tracking-[0.04em] text-[#e6d6bc]">
-            {focusMeta.title}
-          </span>
-          <span className="shrink-0 text-[#6e7c8a]" aria-hidden="true">
-            ·
-          </span>
-          <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-[#9b8a72]">
+      <div className="space-y-1.5 border-t border-[#d8b27f]/12 bg-[#080c14]/90 px-3.5 py-2 pb-2.5">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 text-[#d8b27f]/85">
+              <PhaseIcon phase={focusPhase} className="h-3.5 w-3.5" />
+            </span>
+            <span className="font-medium tracking-[0.04em] text-[#e6d6bc]">
+              {focusMeta.title}
+            </span>
+          </div>
+          <span className="shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums text-[#9b8a72]">
             {focusMeta.window}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex items-center gap-2.5">
           {/* 6 阶段分段黄铜能量槽 */}
-          <div className="flex items-center gap-[3px]" aria-hidden="true">
+          <div className="grid flex-1 grid-cols-6 gap-1" aria-hidden="true">
             {RITUAL_PHASES.map((ph) => {
               const p = getPhaseProgress(plan, ph);
               const f = p.total > 0 ? Math.round((p.done / p.total) * 100) : 0;
@@ -853,7 +852,7 @@ function OrbitalDial({
                   tabIndex={-1}
                   onClick={() => onSelect(ph)}
                   title={`${r.phases[ph].title} (${p.done}/${p.total})`}
-                  className={`relative h-[5px] w-3.5 overflow-hidden rounded-[2px] transition ${
+                  className={`relative h-[5px] w-full overflow-hidden rounded-[2px] transition ${
                     isAct ? "bg-[#d8b27f]/22 ring-1 ring-[#e5c796]/55" : "bg-white/[0.07] hover:bg-white/[0.12]"
                   }`}
                 >
@@ -865,7 +864,7 @@ function OrbitalDial({
               );
             })}
           </div>
-          <span className="font-mono tabular-nums text-[10px] tracking-[0.06em] text-[#bda684]">
+          <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-[10px] tracking-[0.06em] text-[#bda684]">
             {totalProg.done}/{totalProg.total} · {pct}%
           </span>
         </div>
@@ -944,7 +943,7 @@ function JournalField({
 }) {
   return (
     <label className="block space-y-0.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
         <span className="text-[11px] tracking-[0.06em] text-[#a39580]">{label}</span>
         {action}
       </div>
@@ -962,21 +961,38 @@ function JournalField({
 /* ================= 晚间封存邮戳 ================= */
 
 function SealStamp({ top, sub, dateStr }: { top: string; sub: string; dateStr: string }) {
+  const longTop = top.length > 6;
+  const longSub = sub.length > 8;
   return (
-    <div className="journal-stamp pointer-events-none select-none">
+    <div className="journal-stamp shrink-0 pointer-events-none select-none">
       <svg viewBox="0 0 112 112" className="h-[82px] w-[82px] drop-shadow-[0_0_10px_rgba(216,178,127,0.22)]">
         <circle cx="56" cy="56" r="50" fill="rgba(216,178,127,0.06)" stroke="#d8b27f" strokeWidth="1.4" opacity="0.82" />
         <circle cx="56" cy="56" r="44" fill="none" stroke="#d8b27f" strokeWidth="0.7" strokeDasharray="2.5 2.5" opacity="0.65" />
         <path d="M56 19 L57.8 24.2 L63 26 L57.8 27.8 L56 33 L54.2 27.8 L49 26 L54.2 24.2 Z" fill="#e6c896" opacity="0.9" />
         <line x1="24" y1="43" x2="88" y2="43" stroke="#d8b27f" strokeWidth="0.6" opacity="0.45" />
-        <text x="56" y="57" textAnchor="middle" fontSize="10.5" fontWeight="600" letterSpacing="1.6" fill="#edd3a4">
+        <text
+          x="56"
+          y="57"
+          textAnchor="middle"
+          fontSize={longTop ? "8.8" : "10.5"}
+          fontWeight="600"
+          letterSpacing={longTop ? "0.9" : "1.6"}
+          fill="#edd3a4"
+        >
           {top}
         </text>
         <text x="56" y="70" textAnchor="middle" fontSize="7.4" letterSpacing="1" fill="#c7ab7c">
           {dateStr}
         </text>
         <line x1="24" y1="77" x2="88" y2="77" stroke="#d8b27f" strokeWidth="0.6" opacity="0.45" />
-        <text x="56" y="88" textAnchor="middle" fontSize="6.4" letterSpacing="1.1" fill="#ad9267">
+        <text
+          x="56"
+          y="87"
+          textAnchor="middle"
+          fontSize={longSub ? "5.2" : "6.4"}
+          letterSpacing={longSub ? "0.45" : "1.1"}
+          fill="#ad9267"
+        >
           {sub}
         </text>
       </svg>
@@ -987,10 +1003,10 @@ function SealStamp({ top, sub, dateStr }: { top: string; sub: string; dateStr: s
 /* ================= 主手账抽屉 ================= */
 
 const brassPill =
-  "rounded-full border border-[#d8b27f]/25 bg-[#d8b27f]/[0.07] px-3 py-1 text-[11px] tracking-[0.06em] text-[#dfc498] transition hover:border-[#d8b27f]/45 hover:bg-[#d8b27f]/[0.15] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/60";
+  "shrink-0 whitespace-nowrap rounded-full border border-[#d8b27f]/25 bg-[#d8b27f]/[0.07] px-3 py-1 text-[11px] tracking-[0.06em] text-[#dfc498] transition hover:border-[#d8b27f]/45 hover:bg-[#d8b27f]/[0.15] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/60";
 
 const bluePill =
-  "rounded-full border border-[#8fb0c9]/35 bg-[#8fb0c9]/[0.1] px-3 py-1 text-[11px] tracking-[0.06em] text-[#cbe2f3] transition hover:border-[#8fb0c9]/55 hover:bg-[#8fb0c9]/[0.2] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60";
+  "shrink-0 whitespace-nowrap rounded-full border border-[#8fb0c9]/35 bg-[#8fb0c9]/[0.1] px-3 py-1 text-[11px] tracking-[0.06em] text-[#cbe2f3] transition hover:border-[#8fb0c9]/55 hover:bg-[#8fb0c9]/[0.2] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60";
 
 export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelProps) {
   const lang = useSave((s) => s.lang);
@@ -1179,7 +1195,7 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
             patch((cur) => ({ ...cur, emergency: { ...cur.emergency, active: next } }));
           }}
           aria-pressed={plan.emergency.active}
-          className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] tracking-[0.06em] transition ${
+          className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] tracking-[0.06em] transition ${
             plan.emergency.active
               ? "border-[#8fb0c9]/55 bg-[#8fb0c9]/18 text-[#d4eafb]"
               : "border-[#d8b27f]/20 bg-white/[0.02] text-[#9b8d7a] hover:border-[#8fb0c9]/40 hover:text-[#c7dff0]"
@@ -1205,12 +1221,12 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
               type="button"
               onClick={() => switchDay(offset)}
               aria-pressed={active}
-              className={`relative flex-1 pb-2 pt-0.5 text-center text-[11.5px] transition ${
+              className={`relative flex flex-1 flex-wrap items-baseline justify-center gap-x-1 px-1 pb-2 pt-0.5 text-center text-[11.5px] transition ${
                 active ? "text-[#edd4aa]" : "text-[#788592] hover:text-[#b7c2cd]"
               }`}
             >
-              <span className="tracking-[0.06em]">{label}</span>
-              <span className="ml-1 text-[10px] tabular-nums opacity-60">{formatShortDate(offset, lang)}</span>
+              <span className="tracking-[0.04em]">{label}</span>
+              <span className="text-[10px] tabular-nums opacity-60">{formatShortDate(offset, lang)}</span>
               {active && (
                 <span className="absolute inset-x-4 bottom-0 h-[1.5px] rounded-full bg-gradient-to-r from-transparent via-[#e2c28e] to-transparent" />
               )}
@@ -1365,7 +1381,7 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
           <article key={`${activeKey}-${activePhase}`} className="journal-page-in px-1">
             {/* 内页抬眉：星象图标 + 标题 + 时段 + 进度 */}
             <header className="mb-3.5 flex items-start justify-between gap-3 border-b border-[#d8b27f]/15 pb-3">
-              <div className="flex items-start gap-2.5">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <div
                   className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
                     activeProg.complete
@@ -1377,20 +1393,20 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
                 >
                   <PhaseIcon phase={activePhase} />
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-[14px] font-medium tracking-[0.1em] text-[#ebe1cf]">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-[14px] font-medium tracking-[0.08em] text-[#ebe1cf]">
                       {activeMeta.num} · {activeMeta.title}
                     </h3>
                     {isCurrentActive && (
-                      <span className="rounded-full border border-[#8fb0c9]/40 bg-[#8fb0c9]/15 px-1.5 py-px text-[9px] tracking-[0.12em] text-[#c3dff3]">
+                      <span className="shrink-0 rounded-full border border-[#8fb0c9]/40 bg-[#8fb0c9]/15 px-1.5 py-px text-[9px] tracking-[0.12em] text-[#c3dff3]">
                         {r.currentBadge}
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#8d8272]">
-                    <span className="tabular-nums tracking-[0.08em] text-[#b09d82]">{activeMeta.window}</span>
-                    <span>·</span>
+                  <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-[#8d8272]">
+                    <span className="shrink-0 whitespace-nowrap tabular-nums tracking-[0.06em] text-[#b09d82]">{activeMeta.window}</span>
+                    <span aria-hidden="true">·</span>
                     <span>{activeMeta.subtitle}</span>
                   </div>
                 </div>
@@ -1619,7 +1635,7 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
                             : "border-white/[0.06] bg-white/[0.015]"
                         }`}
                       >
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <button
                             type="button"
                             onClick={() =>
@@ -1649,14 +1665,14 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
                             )}
                             {bursts[`d-rd-${rd.id}`] ? <Burst /> : null}
                           </button>
-                          <span className="text-[11.5px] font-medium tracking-[0.06em] text-[#cfc3b0]">
+                          <span className="shrink-0 text-[11.5px] font-medium tracking-[0.06em] text-[#cfc3b0]">
                             {r.deepRoundName(idx)}
                           </span>
-                          <div className="ml-auto flex items-center gap-1.5">
+                          <div className="ml-auto flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => patch((c) => ({ ...c, deep: { ...c.deep, activeRoundIdx: idx } }))}
-                              className={`rounded-full px-2 py-0.5 text-[10px] transition ${
+                              className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] transition ${
                                 isActive
                                   ? "bg-[#d8b27f]/20 text-[#eed5a8]"
                                   : "text-[#7a8793] hover:bg-white/[0.05] hover:text-[#c0cad4]"
@@ -1670,7 +1686,7 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
                                 setDegradeOpen((d) => ({ ...d, [rd.id]: !showDegrade }));
                                 if (!showDegrade) onWhisper(r.degradeWhisper);
                               }}
-                              className="rounded-full px-2 py-0.5 text-[10px] text-[#90b6d1] transition hover:bg-[#8fb0c9]/12 hover:text-[#cbe4f7]"
+                              className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] text-[#90b6d1] transition hover:bg-[#8fb0c9]/12 hover:text-[#cbe4f7]"
                             >
                               {r.deepStuckBtn}
                             </button>
@@ -1836,7 +1852,7 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
                     placeholder={r.aftAnchorNextPh}
                     onChange={(v) => patch((c) => ({ ...c, afternoon: { ...c.afternoon, anchorNext: v } }))}
                   />
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-[1.35fr_1fr] gap-3">
                     <JournalField
                       label={r.aftAnchorWhere}
                       value={plan.afternoon.anchorWhere}
@@ -1945,16 +1961,16 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
           </article>
 
           {/* 底部翻页条 */}
-          <footer className="mt-5 flex items-center justify-between border-t border-white/[0.06] pt-3">
+          <footer className="mt-5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
             <button
               type="button"
               disabled={phaseIdx <= 0}
               onClick={() => phaseIdx > 0 && selectPhase(RITUAL_PHASES[phaseIdx - 1])}
-              className="text-[11.5px] tracking-[0.06em] text-[#8d9aa6] transition hover:text-[#e5cfa7] disabled:opacity-25"
+              className="min-w-0 text-left text-[11px] leading-tight tracking-[0.03em] text-[#8d9aa6] transition hover:text-[#e5cfa7] disabled:opacity-25"
             >
               ← {phaseIdx > 0 ? r.phases[RITUAL_PHASES[phaseIdx - 1]].title : r.prevPhase}
             </button>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               {RITUAL_PHASES.map((ph) => (
                 <button
                   key={ph}
@@ -1975,7 +1991,7 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
               type="button"
               disabled={phaseIdx >= RITUAL_PHASES.length - 1}
               onClick={() => phaseIdx < RITUAL_PHASES.length - 1 && selectPhase(RITUAL_PHASES[phaseIdx + 1])}
-              className="text-[11.5px] tracking-[0.06em] text-[#8d9aa6] transition hover:text-[#e5cfa7] disabled:opacity-25"
+              className="min-w-0 text-right text-[11px] leading-tight tracking-[0.03em] text-[#8d9aa6] transition hover:text-[#e5cfa7] disabled:opacity-25"
             >
               {phaseIdx < RITUAL_PHASES.length - 1 ? r.phases[RITUAL_PHASES[phaseIdx + 1]].title : r.nextPhase} →
             </button>

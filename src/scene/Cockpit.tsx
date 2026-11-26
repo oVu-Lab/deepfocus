@@ -147,11 +147,11 @@ function MiniNav() {
     <g transform="translate(192 186)" opacity=".92">
       <rect width="176" height="17" rx="4" fill="#090c11" stroke="#26303c" />
       <rect x="1" y="1" width="174" height="1" rx="0.5" fill="rgba(255,255,255,0.04)" />
-      <text x="9" y="11.6" fontSize="7.2" fill="#899dad" letterSpacing="1">
+      <text x="8" y="11.6" fontSize="7" fill="#899dad" letterSpacing="0.8">
         {label}
       </text>
-      <rect x="46" y="6.8" width="90" height="3.4" rx="1.7" fill="#182029" />
-      <rect x="46" y="6.8" width={(90 * p) / 100} height="3.4" rx="1.7" fill="#77a2bf" opacity=".82" />
+      <rect x="52" y="6.8" width="84" height="3.4" rx="1.7" fill="#182029" />
+      <rect x="52" y="6.8" width={(84 * p) / 100} height="3.4" rx="1.7" fill="#77a2bf" opacity=".82" />
       <circle cx="146" cy="8.5" r="1.8" fill="#8fd0c0" className="led" />
       <circle cx="154" cy="8.5" r="1.8" fill="#e0b06e" className="led led2" />
       <circle cx="162" cy="8.5" r="1.8" fill="#8aa6d8" className="led led3" />

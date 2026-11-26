@@ -268,14 +268,14 @@ export default function App() {
         </div>
 
         <header className="top-bar">
-          <div className="flex items-center gap-2 text-[#8795a3]">
-            <svg viewBox="0 0 24 24" className="h-4 w-4 opacity-80" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <div className="flex min-w-0 items-center gap-2 text-[#8795a3]">
+            <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 opacity-80" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 13l15-4 3 3-3 3-15-2z" />
               <path d="M7 12.5V9l4-1" />
               <path d="M2 12h-0" />
             </svg>
-            <span className="text-[12.5px] tracking-[0.3em] text-[#a3b0bd]/80">{t.brand}</span>
-            {DEBUG && <span className="rounded border border-[#d8b27f]/30 px-1.5 py-px text-[10px] tracking-wider text-[#d8b27f]/80">DEBUG</span>}
+            <span className="text-[12.5px] leading-none tracking-[0.24em] text-[#a3b0bd]/80 max-sm:text-[10.5px] max-sm:tracking-[0.1em]">{t.brand}</span>
+            {DEBUG && <span className="shrink-0 rounded border border-[#d8b27f]/30 px-1.5 py-px text-[10px] tracking-wider text-[#d8b27f]/80">DEBUG</span>}
           </div>
           <Toolbar
             panel={panel}
@@ -321,12 +321,12 @@ export default function App() {
 
         {toast && !dnd && (
           <div key={toast.id} className="toast" role="status">
-            <div>
+            <div className="min-w-0">
               <div className="text-[13px] tracking-[0.12em] text-[#d9c4a4]">{toast.title}</div>
               <div className="text-[11.5px] text-[#8795a3]">{toast.sub}</div>
             </div>
             <button
-              className="rounded-full border border-white/10 px-3 py-1 text-[12px] text-[#b3bec8] transition hover:bg-white/5"
+              className="shrink-0 whitespace-nowrap rounded-full border border-white/10 px-3 py-1 text-[12px] text-[#b3bec8] transition hover:bg-white/5"
               onClick={() => {
                 setAlbumFocus(toast.cardId);
                 setPanel("album");
@@ -335,7 +335,7 @@ export default function App() {
             >
               {t.viewPostcard}
             </button>
-            <button aria-label={t.closeToast} className="px-1 text-[#6f7d89] hover:text-[#cfd8e0]" onClick={() => setToast(null)}>
+            <button aria-label={t.closeToast} className="shrink-0 px-1 text-[#6f7d89] hover:text-[#cfd8e0]" onClick={() => setToast(null)}>
               ×
             </button>
           </div>
@@ -353,8 +353,8 @@ export default function App() {
       {!introGone && (
         <div className={`intro ${started ? "leaving" : ""}`}>
           <div className="intro-stars" aria-hidden="true" />
-          <p className="mb-3 text-[11px] tracking-[0.6em] text-[#7f8f9d]">{t.introSub}</p>
-          <h1 className="mb-2 text-[clamp(30px,7vw,52px)] font-extralight tracking-[0.28em] text-[#cdd8e2]">{t.introTitle}</h1>
+          <p className="mb-3 px-4 text-center text-[11px] tracking-[0.45em] text-[#7f8f9d] max-sm:tracking-[0.22em]">{t.introSub}</p>
+          <h1 className="mb-2 px-4 text-center text-[clamp(28px,7vw,52px)] font-extralight tracking-[0.22em] text-[#cdd8e2] max-sm:tracking-[0.1em]">{t.introTitle}</h1>
           <p className="mb-12 max-w-[360px] px-6 text-center text-[13px] leading-relaxed tracking-[0.08em] text-[#7a8995]">
             {t.introDesc1}
             <br />

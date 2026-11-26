@@ -636,14 +636,16 @@ button:disabled {
 }
 .intro-btn {
   position: relative;
-  padding: 14px 44px;
+  max-width: calc(100vw - 32px);
+  padding: 14px 36px;
   border-radius: 999px;
   border: 1px solid rgba(220, 193, 154, 0.35);
   background: rgba(216, 178, 127, 0.06);
   color: #e0c9a6;
   font-size: 15px;
-  letter-spacing: 0.5em;
-  text-indent: 0.5em;
+  letter-spacing: 0.28em;
+  text-indent: 0.28em;
+  white-space: nowrap;
   transition: background 0.8s, border-color 0.8s;
   animation: ring 5.5s ease-in-out infinite;
 }

@@ -264,7 +264,7 @@ export const UI = {
     dockedOnlyHint: "The radio stays quiet during flight—switch channels while docked.",
     // Todo
     todoTitle: "Today's Tasks",
-    todoPlaceholder: "What would you like to work on this leg?",
+    todoPlaceholder: "What to focus on this leg?",
     todoAdd: "Add",
     todoEmpty: "No tasks yet. Jot down one small thing—a little starlight will spark when you finish it.",
     todoDoneCount: (done: number, total: number) => `${done} / ${total} completed`,
@@ -304,7 +304,7 @@ export const UI = {
     backToAlbum: "← Back to Album",
     flipToFront: "Flip to front",
     flipToBack: "Flip to back",
-    postcardHeader: "DEEP SPACE FREIGHT · POSTCARD",
+    postcardHeader: "DEEP SPACE FREIGHT",
     arrivedOn: (date: string) => `Arrived on ${date}`,
     routeDist: (dist: string) => `Route distance: ${dist}`,
     originLabel: "Origin",
