@@ -137,7 +137,7 @@ button:disabled {
   opacity: 0;
   transform-origin: 100% 50%;
   will-change: transform, opacity;
-  animation: shooting-star-flight var(--ss-dur, 1s) cubic-bezier(0.14, 0.46, 0.24, 1) forwards;
+  animation: shooting-star-flight var(--ss-dur, 3.1s) cubic-bezier(0.22, 0.32, 0.36, 1) forwards;
 }
 
 /* 电离尾迹柔光晕（纯径向渐变，无 CSS filter） */
@@ -1272,21 +1272,21 @@ button:disabled {
 
 @keyframes shooting-star-flight {
   0% {
-    transform: translate3d(-100%, -50%, 0) scaleX(0.45);
+    transform: translate3d(-100%, -50%, 0) scaleX(0.5);
     opacity: 0;
   }
-  9% {
+  7% {
     opacity: 0.96;
   }
-  58% {
-    transform: translate3d(calc(var(--ss-travel, 125vmax) * 0.62), -50%, 0) scaleX(1.05);
-    opacity: 0.92;
+  52% {
+    transform: translate3d(calc(var(--ss-travel, 108vmax) * 0.52), -50%, 0) scaleX(1.06);
+    opacity: 0.98;
   }
-  84% {
-    opacity: 0.45;
+  82% {
+    opacity: 0.86;
   }
   100% {
-    transform: translate3d(var(--ss-travel, 125vmax), -50%, 0) scaleX(0.75);
+    transform: translate3d(var(--ss-travel, 108vmax), -50%, 0) scaleX(0.72);
     opacity: 0;
   }
 }
