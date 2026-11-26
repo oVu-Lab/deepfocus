@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { audio } from "./audio/engine";
 import { AlbumPanel } from "./components/AlbumPanel";
 import { ConstellationCard } from "./components/ConstellationCard";
-import { Hud, Toolbar, type PanelId } from "./components/Hud";
+import { Hud, LangSwitch, Toolbar, type PanelId } from "./components/Hud";
 import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { PhaseChronometer } from "./components/PhaseChronometer";
 import { RitualPanel } from "./components/RitualPanel";
@@ -453,6 +453,7 @@ export default function App() {
       {!introGone && (
         <div className={`intro ${started ? "leaving" : ""}`}>
           <div className="intro-stars" aria-hidden="true" />
+          <LangSwitch className="intro-lang" />
           <p className="mb-3 px-4 text-center text-[11px] tracking-[0.45em] text-[#7f8f9d] max-sm:tracking-[0.22em]">{t.introSub}</p>
           <h1 className="mb-3 px-4 text-center text-[clamp(28px,7vw,52px)] font-extralight tracking-[0.22em] text-[#cdd8e2] max-sm:tracking-[0.1em]">{t.introTitle}</h1>
           <p className="mb-7 max-w-[460px] px-6 text-center text-[13px] leading-[1.8] tracking-[0.06em] text-[#8797a6]">

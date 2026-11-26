@@ -178,22 +178,65 @@ const icon = {
   strokeLinejoin: "round" as const,
 };
 
+export function LangSwitch({ className = "" }: { className?: string }) {
+  const lang = useSave((s) => s.lang);
+  const t = UI[lang];
+
+  return (
+    <div
+      className={`flex shrink-0 items-center gap-0.5 rounded-full border border-[#d8b27f]/35 bg-[#0c121e]/85 p-0.5 shadow-[0_4px_16px_rgba(0,0,0,0.38)] backdrop-blur-sm ${className}`}
+      role="group"
+      aria-label={t.tbLang}
+    >
+      <svg
+        viewBox="0 0 20 20"
+        className="ml-1.5 mr-0.5 h-3.5 w-3.5 shrink-0 text-[#d8b27f]/80 max-[440px]:hidden"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="10" cy="10" r="7" />
+        <path d="M3.4 10h13.2M10 3a10.5 10.5 0 0 1 2.7 7 10.5 10.5 0 0 1-2.7 7 10.5 10.5 0 0 1-2.7-7A10.5 10.5 0 0 1 10 3Z" />
+      </svg>
+      <button
+        type="button"
+        onClick={() => updateSave({ lang: "zh" })}
+        aria-pressed={lang === "zh"}
+        className={`rounded-full px-2 py-1 text-[11px] leading-none tracking-[0.06em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/70 ${
+          lang === "zh"
+            ? "bg-[#d8b27f]/22 text-[#f2dbb3]"
+            : "text-[#8394a6] hover:text-[#cfd9e4]"
+        }`}
+      >
+        中文
+      </button>
+      <button
+        type="button"
+        onClick={() => updateSave({ lang: "en" })}
+        aria-pressed={lang === "en"}
+        className={`rounded-full px-2 py-1 text-[11px] leading-none tracking-[0.08em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/70 ${
+          lang === "en"
+            ? "bg-[#d8b27f]/22 text-[#f2dbb3]"
+            : "text-[#8394a6] hover:text-[#cfd9e4]"
+        }`}
+      >
+        EN
+      </button>
+    </div>
+  );
+}
+
 export function Toolbar({ panel, muted, newCards, newConstellations, journalPulse, onPanel, onDnd }: ToolbarProps) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
   const toggle = (p: Exclude<PanelId, null>) => onPanel(panel === p ? null : p);
-  const toggleLang = () => updateSave({ lang: lang === "en" ? "zh" : "en" });
 
   return (
     <nav className="flex shrink-0 items-center gap-0.5" aria-label={t.toolbarAria}>
-      <button
-        className="tb w-auto px-2 text-[11px] tracking-[0.1em]"
-        aria-label={t.tbLang}
-        title={t.tbLang}
-        onClick={toggleLang}
-      >
-        {t.tbLangLabel}
-      </button>
+      <LangSwitch className="mr-1.5" />
       <button className="tb" aria-label={t.tbSound} title={t.tbSound} aria-pressed={panel === "sound"} onClick={() => toggle("sound")}>
         {muted ? (
           <svg {...icon}>
