@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CHANNELS } from "../data/bodies";
 import { useSave } from "../game/save";
 import { useVoyage } from "../game/voyage";
@@ -46,6 +46,7 @@ function Plant({ waters, waterKey }: { waters: number; waterKey: number }) {
   const [shown, setShown] = useState(target);
   const bloomTarget = waters >= BLOOM_AT;
   const [bloom, setBloom] = useState(bloomTarget);
+  const bounceRef = useRef<SVGGElement>(null);
 
   useEffect(() => {
     if (shown === target && bloom === bloomTarget) return;
@@ -56,9 +57,22 @@ function Plant({ waters, waterKey }: { waters: number; waterKey: number }) {
     return () => window.clearTimeout(id);
   }, [target, shown, bloom, bloomTarget]);
 
+  // 等第一滴水落到泥土表面时再触发植株轻弹，避免与水滴下落脱节且不卸载植株节点
+  useEffect(() => {
+    if (waterKey === 0) return;
+    const id = window.setTimeout(() => {
+      const el = bounceRef.current;
+      if (!el) return;
+      el.classList.remove("plant-bounce");
+      void el.getBoundingClientRect();
+      el.classList.add("plant-bounce");
+    }, 480);
+    return () => window.clearTimeout(id);
+  }, [waterKey]);
+
   return (
     <g>
-      <g key={waterKey} className={waterKey > 0 ? "plant-bounce" : ""}>
+      <g ref={bounceRef}>
         <g className="plant-sway">
           <path
             d={`M345 138 C 343 120, 349 104, 345 84`}
@@ -96,18 +110,21 @@ function Plant({ waters, waterKey }: { waters: number; waterKey: number }) {
         <rect x="316" y="135" width="58" height="2.4" rx="1.2" fill="rgba(255,225,190,.18)" />
         <ellipse cx="345" cy="137" rx="26" ry="3" fill="#231b16" />
         {waterKey > 0 && (
-          <ellipse key={`r-${waterKey}`} cx="345" cy="137" rx="18" ry="2.2" fill="none" stroke="#9fc3da" strokeWidth="1.1" className="soil-ripple" />
+          <g key={`ripples-${waterKey}`} pointerEvents="none">
+            <ellipse cx="345" cy="137" rx="18" ry="2.2" fill="none" stroke="#9fc3da" strokeWidth="1.1" className="soil-ripple" />
+            <ellipse cx="345" cy="137" rx="18" ry="2.2" fill="none" stroke="#9fc3da" strokeWidth="0.9" className="soil-ripple soil-ripple-2" />
+          </g>
         )}
       </g>
       {waterKey > 0 && (
-        <g key={waterKey} className="drops" pointerEvents="none">
+        <g key={`drops-${waterKey}`} className="drops" pointerEvents="none">
           {[332, 345, 358].map((x, i) => (
             <path
               key={x}
               d={`M${x} 0 C ${x - 3} 5, ${x - 2.5} 8, ${x} 8 C ${x + 2.5} 8, ${x + 3} 5, ${x} 0Z`}
               fill="#a8cde4"
               className="drop"
-              style={{ animationDelay: `${i * 0.22}s` }}
+              style={{ animationDelay: `${i * 0.12}s` }}
             />
           ))}
         </g>

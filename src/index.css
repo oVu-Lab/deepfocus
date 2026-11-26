@@ -252,7 +252,7 @@ button:disabled {
 }
 .drop {
   opacity: 0;
-  animation: drop 1.5s ease-in forwards;
+  animation: drop 0.54s cubic-bezier(0.4, 0, 0.85, 0.55) both;
 }
 .needle {
   transition: transform 1.4s cubic-bezier(0.3, 0.8, 0.3, 1);
@@ -266,11 +266,15 @@ button:disabled {
 }
 .plant-bounce {
   transform-origin: 345px 170px;
-  animation: plant-bounce 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: plant-bounce 0.62s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .soil-ripple {
+  opacity: 0;
   transform-origin: 345px 137px;
-  animation: soil-ripple 0.95s ease-out forwards;
+  animation: soil-ripple 0.75s ease-out 0.48s both;
+}
+.soil-ripple-2 {
+  animation-delay: 0.62s;
 }
 .cup-sip {
   transform-origin: 452px 170px;
@@ -600,14 +604,17 @@ button:disabled {
 }
 @keyframes drop {
   0% {
-    transform: translateY(34px);
+    transform: translateY(44px) scale(0.85);
     opacity: 0;
   }
-  18% {
-    opacity: 0.9;
+  20% {
+    opacity: 0.92;
+  }
+  86% {
+    opacity: 0.92;
   }
   100% {
-    transform: translateY(128px);
+    transform: translateY(129px) scale(0.95);
     opacity: 0;
   }
 }
