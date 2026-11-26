@@ -14,7 +14,7 @@ import {
   type DeepRound,
   type RitualPhaseId,
 } from "../game/ritual";
-import { updateDailyPlan, useSave } from "../game/save";
+import { updateDailyPlan, updateSave, useSave } from "../game/save";
 import { useVoyage, voyage } from "../game/voyage";
 import { fmtDurationLocalized } from "../i18n";
 import { getRitualUI } from "../ritualI18n";
@@ -1000,6 +1000,309 @@ function SealStamp({ top, sub, dateStr }: { top: string; sub: string; dateStr: s
   );
 }
 
+/* ================= 首次打开 · 航前简报扉页 ================= */
+
+const GUIDE_LOOP_ANGLES = [-120, -60, 0, 60, 120, 180] as const;
+
+const GUIDE_STARS: readonly [number, number, number, number, string, number][] = [
+  [22, 24, 0.85, 0.52, "#d8e7ff", 0.3],
+  [54, 16, 0.6, 0.36, "#f7e2bc", 1.7],
+  [86, 30, 0.95, 0.62, "#e4efff", 0.9],
+  [36, 62, 0.55, 0.32, "#cfe2ff", 2.8],
+  [66, 114, 0.7, 0.42, "#f5dbb0", 1.4],
+  [28, 134, 0.6, 0.36, "#d8e7ff", 3.5],
+  [286, 22, 0.9, 0.58, "#ffe7be", 1.1],
+  [324, 34, 0.65, 0.4, "#cfe2ff", 2.5],
+  [338, 72, 0.55, 0.32, "#e2ecff", 0.6],
+  [310, 118, 0.8, 0.48, "#f4d8ab", 3.1],
+  [276, 136, 0.6, 0.36, "#d8e7ff", 1.9],
+  [342, 138, 0.5, 0.28, "#f7e2bc", 4.1],
+];
+
+function OrbitalLoopPlate({ lang }: { lang: "en" | "zh" }) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const r = getRitualUI(lang);
+  const cx = 180;
+  const cy = 78;
+  const orbitR = 48;
+
+  const nodes = GUIDE_LOOP_ANGLES.map((deg, idx) => {
+    const rad = (deg * Math.PI) / 180;
+    const x = cx + orbitR * Math.cos(rad);
+    const y = cy + orbitR * Math.sin(rad);
+    const onRight = deg === -60 || deg === 0 || deg === 60;
+    const labelX = onRight ? x + (deg === 0 ? 16 : 14) : x - (deg === 180 ? 16 : 14);
+    const labelY = y + (deg === -120 || deg === -60 ? 2.5 : deg === 60 || deg === 120 ? 3.5 : 3);
+    const tickX = x + Math.cos(rad) * 8.5;
+    const tickY = y + Math.sin(rad) * 8.5;
+    const tickX2 = x + Math.cos(rad) * 12;
+    const tickY2 = y + Math.sin(rad) * 12;
+    const phaseNum = r.phases[RITUAL_PHASES[idx]].num;
+    return { deg, idx, x, y, onRight, labelX, labelY, tickX, tickY, tickX2, tickY2, phaseNum };
+  });
+
+  // 顺时针方向箭头：位于每段弧的中点
+  const flowArrows = [-90, -30, 30, 90, 150, -150].map((deg) => {
+    const rad = (deg * Math.PI) / 180;
+    const x = cx + orbitR * Math.cos(rad);
+    const y = cy + orbitR * Math.sin(rad);
+    // 顺时针切线角 = deg + 90
+    return { x, y, rot: deg + 90 };
+  });
+
+  // 内部「备用航道」救援弧：从底部偏左经轨道内侧平滑衔接回前夜清障节点（经过 x=146，居中避开中心徽记）
+  const rescueStart = nodes[4]; // Push (120°)
+  const rescueEnd = nodes[0]; // Prep (-120°)
+  const rescueMidX = 146;
+
+  return (
+    <div className="relative mb-4 overflow-hidden rounded-xl border border-[#d8b27f]/22 bg-[#070a10]/92 shadow-[inset_0_1px_0_rgba(255,224,180,0.08),0_8px_24px_rgba(0,0,0,0.35)]">
+      {/* 四角黄铜精密角标 */}
+      <span className="pointer-events-none absolute left-1.5 top-1.5 z-10 h-2.5 w-2.5 border-l border-t border-[#d8b27f]/45" />
+      <span className="pointer-events-none absolute right-1.5 top-1.5 z-10 h-2.5 w-2.5 border-r border-t border-[#d8b27f]/45" />
+      <span className="pointer-events-none absolute bottom-1.5 left-1.5 z-10 h-2.5 w-2.5 border-b border-l border-[#d8b27f]/45" />
+      <span className="pointer-events-none absolute bottom-1.5 right-1.5 z-10 h-2.5 w-2.5 border-b border-r border-[#d8b27f]/45" />
+
+      <svg viewBox="0 0 360 156" className="block w-full select-none" aria-hidden="true">
+        <defs>
+          <linearGradient id={`${uid}-bg`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#060911" />
+            <stop offset="55%" stopColor="#0b111c" />
+            <stop offset="100%" stopColor="#080c14" />
+          </linearGradient>
+          <radialGradient id={`${uid}-warm`} cx="56%" cy="46%" r="54%">
+            <stop offset="0%" stopColor="#e8c387" stopOpacity="0.2" />
+            <stop offset="55%" stopColor="#4c3e30" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="#070a10" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id={`${uid}-cool`} cx="36%" cy="62%" r="48%">
+            <stop offset="0%" stopColor="#8fb0c9" stopOpacity="0.14" />
+            <stop offset="100%" stopColor="#070a10" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id={`${uid}-orbit`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#c9a46d" stopOpacity="0.6" />
+            <stop offset="50%" stopColor="#f5ddb0" stopOpacity="0.95" />
+            <stop offset="100%" stopColor="#b9935f" stopOpacity="0.55" />
+          </linearGradient>
+          <radialGradient id={`${uid}-focusGlow`}>
+            <stop offset="0%" stopColor="#f7dca3" stopOpacity="0.65" />
+            <stop offset="60%" stopColor="#d8b27f" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="#d8b27f" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+
+        <rect width="360" height="156" fill={`url(#${uid}-bg)`} />
+        <rect width="360" height="156" fill={`url(#${uid}-warm)`} />
+        <rect width="360" height="156" fill={`url(#${uid}-cool)`} />
+
+        {/* 背景星野 */}
+        {GUIDE_STARS.map(([x, y, rad, op, col, delay], i) => (
+          <circle
+            key={i}
+            cx={x}
+            cy={y}
+            r={rad}
+            fill={col}
+            className="dial-star"
+            style={{ animationDelay: `${delay}s`, opacity: op }}
+          />
+        ))}
+
+        {/* 经纬辅助线 */}
+        <g stroke="rgba(216,178,127,0.08)" strokeWidth="0.6" fill="none">
+          <line x1="20" y1={cy} x2="340" y2={cy} strokeDasharray="2 5" />
+          <line x1={cx} y1="10" x2={cx} y2="146" strokeDasharray="2 5" />
+          <circle cx={cx} cy={cy} r="64" />
+        </g>
+
+        {/* 外环缓速旋转黄铜刻度环 */}
+        <g className="dial-reticle-cw" style={{ transformOrigin: `${cx}px ${cy}px` }}>
+          <circle
+            cx={cx}
+            cy={cy}
+            r="60"
+            fill="none"
+            stroke="rgba(216,178,127,0.22)"
+            strokeWidth="0.7"
+            strokeDasharray="1.5 6.8"
+          />
+        </g>
+
+        {/* 主 24H 闭环轨道 */}
+        <circle cx={cx} cy={cy} r={orbitR} fill="none" stroke="rgba(216,178,127,0.12)" strokeWidth="4" />
+        <circle cx={cx} cy={cy} r={orbitR} fill="none" stroke={`url(#${uid}-orbit)`} strokeWidth="1.25" />
+
+        {/* 内侧备用航道救援弧（不断线安全网） */}
+        <path
+          d={`M ${rescueStart.x.toFixed(1)} ${rescueStart.y.toFixed(1)} Q 136 ${cy} ${rescueEnd.x.toFixed(1)} ${rescueEnd.y.toFixed(1)}`}
+          fill="none"
+          stroke="#8fb0c9"
+          strokeWidth="1.05"
+          strokeDasharray="2.6 2.8"
+          opacity="0.74"
+        />
+        <circle cx={rescueMidX} cy={cy} r="4.8" fill="rgba(143,176,201,0.16)" />
+        <path
+          d={`M ${(rescueMidX - 2.2).toFixed(1)} ${(cy + 1.8).toFixed(1)} L ${rescueMidX} ${(cy - 2.1).toFixed(1)} L ${(rescueMidX + 2.2).toFixed(1)} ${(cy + 1.8).toFixed(1)}`}
+          fill="none"
+          stroke="#bfe0f7"
+          strokeWidth="1.05"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+
+        {/* 顺时针方向微标 */}
+        {flowArrows.map((a, i) => (
+          <path
+            key={i}
+            d="M -2.2 -1.7 L 1.8 0 L -2.2 1.7"
+            fill="none"
+            stroke="rgba(242,217,172,0.58)"
+            strokeWidth="0.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            transform={`translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) rotate(${a.rot})`}
+          />
+        ))}
+
+        {/* 中心星盘徽记 */}
+        <circle cx={cx} cy={cy} r="20" fill="#090e17" stroke="rgba(216,178,127,0.22)" strokeWidth="0.8" />
+        <path
+          d={`M ${cx} ${cy - 13.5} L ${cx + 1.2} ${cy - 10.6} L ${cx + 4.1} ${cy - 9.4} L ${cx + 1.2} ${cy - 8.2} L ${cx} ${cy - 5.3} L ${cx - 1.2} ${cy - 8.2} L ${cx - 4.1} ${cy - 9.4} L ${cx - 1.2} ${cy - 10.6} Z`}
+          fill="#e7c68c"
+          opacity="0.88"
+        />
+        <text
+          x={cx}
+          y={cy + 5.5}
+          textAnchor="middle"
+          fontSize="9.5"
+          fontWeight="600"
+          letterSpacing="1.6"
+          className="font-mono tabular-nums"
+          fill="#f2ddb4"
+        >
+          24H
+        </text>
+
+        {/* 6 阶段星轨节点 + 清晰标签 */}
+        {nodes.map((n) => {
+          const isHighlight = n.idx === 2; // Deep Work 黄金焦段
+          return (
+            <g key={n.idx}>
+              <line
+                x1={n.tickX.toFixed(1)}
+                y1={n.tickY.toFixed(1)}
+                x2={n.tickX2.toFixed(1)}
+                y2={n.tickY2.toFixed(1)}
+                stroke={isHighlight ? "rgba(242,217,172,0.55)" : "rgba(216,178,127,0.24)"}
+                strokeWidth="0.7"
+              />
+              {isHighlight && <circle cx={n.x} cy={n.y} r="13.5" fill={`url(#${uid}-focusGlow)`} />}
+              <circle
+                cx={n.x}
+                cy={n.y}
+                r={isHighlight ? 7.2 : 6.2}
+                fill={isHighlight ? "#e9c68a" : "#111824"}
+                stroke={isHighlight ? "#fff0cc" : "rgba(216,178,127,0.55)"}
+                strokeWidth={isHighlight ? "1.1" : "0.9"}
+              />
+              <text
+                x={n.x}
+                y={n.y + 2.4}
+                textAnchor="middle"
+                fontSize="6.4"
+                fontWeight="600"
+                fill={isHighlight ? "#17120c" : "#dfc69c"}
+              >
+                {n.phaseNum}
+              </text>
+              <text
+                x={n.labelX}
+                y={n.labelY}
+                textAnchor={n.onRight ? "start" : "end"}
+                fontSize="9.2"
+                fontWeight={isHighlight ? "600" : "400"}
+                letterSpacing={lang === "en" ? "0.4" : "0.8"}
+                fill={isHighlight ? "#f5dfb5" : "#b8c2cc"}
+              >
+                {r.guideLoopNodes[n.idx]}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+
+      {/* 底部图例条：极简双轨说明 */}
+      <div className="flex items-center justify-between gap-3 border-t border-[#d8b27f]/12 bg-[#080c14]/90 px-3.5 py-1.5 text-[10px] tracking-[0.06em]">
+        <span className="flex items-center gap-2 text-[#cbb38a]">
+          <span className="inline-block h-[1.5px] w-4 rounded-full bg-gradient-to-r from-[#b9935f] to-[#f3dcb0]" aria-hidden="true" />
+          <span>{r.guideDiagramCaption}</span>
+        </span>
+        <span className="flex items-center gap-2 text-[#98bad4]">
+          <span className="inline-block w-4 border-t border-dashed border-[#8fb0c9]" aria-hidden="true" />
+          <span>{r.guideDiagramRescue}</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function JournalOverview({
+  lang,
+  isFirstTime,
+  onContinue,
+}: {
+  lang: "en" | "zh";
+  isFirstTime: boolean;
+  onContinue: () => void;
+}) {
+  const r = getRitualUI(lang);
+  return (
+    <div className="journal-page-in pb-1">
+      <OrbitalLoopPlate lang={lang} />
+
+      <div className="px-1">
+        <p className="text-[11px] tracking-[0.12em] text-[#a79377]">{r.guideKicker}</p>
+        <h3
+          className="mt-1 text-[17.5px] font-medium leading-snug tracking-[0.02em] text-[#f2e6cf]"
+          style={{ textWrap: "balance" }}
+        >
+          {r.guideHeadline}
+        </h3>
+        <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#a6b0ba]">{r.guideLead}</p>
+
+        {/* 三条核心自律机制：无嵌套卡片，用纤细黄铜发丝分隔 */}
+        <ol className="mt-4 divide-y divide-[#d8b27f]/12 border-y border-[#d8b27f]/12">
+          {r.guidePoints.map((pt) => (
+            <li key={pt.num} className="flex items-start gap-3 py-3">
+              <span className="mt-0.5 shrink-0 font-mono text-[11px] tabular-nums tracking-[0.08em] text-[#cfa974]">
+                {pt.num}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium tracking-[0.02em] text-[#eae0ce]">{pt.title}</div>
+                <p className="mt-0.5 text-[12px] leading-relaxed text-[#95a0ab]">{pt.body}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+
+        <div className="mt-4 space-y-2">
+          <button
+            type="button"
+            onClick={onContinue}
+            className="flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full border border-[#e2c28f]/50 bg-[#d8b27f]/16 px-5 py-2.5 text-[12.5px] font-medium tracking-[0.1em] text-[#f5e1ba] transition duration-200 hover:border-[#ebd09f]/75 hover:bg-[#d8b27f]/25 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e5c796]/70"
+          >
+            <span>{isFirstTime ? r.guideCta : r.guideBackCta}</span>
+            <span aria-hidden="true">→</span>
+          </button>
+          <p className="text-center text-[11px] tracking-[0.03em] text-[#78838f]">{r.guideFootnote}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ================= 主手账抽屉 ================= */
 
 const brassPill =
@@ -1012,10 +1315,12 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
   const lang = useSave((s) => s.lang);
   const dailyPlans = useSave((s) => s.dailyPlans);
   const todayStats = useSave((s) => s.today);
+  const seenJournalGuide = useSave((s) => s.seenJournalGuide);
   const voyagePhase = useVoyage((s) => s.phase);
   const clock = useSyncExternalStore(subscribeClock, getClockSnap);
   const r = getRitualUI(lang);
 
+  const [showGuide, setShowGuide] = useState<boolean>(() => !seenJournalGuide);
   const [dayOffset, setDayOffset] = useState<-1 | 0 | 1>(0);
   const [activePhase, setActivePhase] = useState<RitualPhaseId>(() => {
     const ph = clock.phase;
@@ -1024,6 +1329,18 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
   const [bursts, setBursts] = useState<Record<string, number>>({});
   const [degradeOpen, setDegradeOpen] = useState<Record<string, boolean>>({});
   const [syncedFlag, setSyncedFlag] = useState(false);
+
+  const dismissGuide = () => {
+    audio.poke("journal");
+    if (!seenJournalGuide) updateSave({ seenJournalGuide: true });
+    setShowGuide(false);
+  };
+
+  const toggleGuide = () => {
+    audio.poke("journal");
+    if (showGuide && !seenJournalGuide) updateSave({ seenJournalGuide: true });
+    setShowGuide((v) => !v);
+  };
 
   const nowPhase = clock.phase;
   const activeKey = shiftDayKey(dayOffset);
@@ -1182,61 +1499,83 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
 
   return (
     <Drawer title={r.drawerTitle} wide journal onClose={onClose}>
-      {/* 手账眉标 + 备用航道开关 */}
+      {/* 手账眉标 + 导览按钮 + 备用航道开关 */}
       <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-[#d8b27f]/12 pb-2">
         <div className="flex items-center gap-2">
           <span className="text-[9.5px] tracking-[0.22em] text-[#9a886f]">{r.logSerial}</span>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            const next = !plan.emergency.active;
-            audio.poke("journal");
-            patch((cur) => ({ ...cur, emergency: { ...cur.emergency, active: next } }));
-          }}
-          aria-pressed={plan.emergency.active}
-          className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] tracking-[0.06em] transition ${
-            plan.emergency.active
-              ? "border-[#8fb0c9]/55 bg-[#8fb0c9]/18 text-[#d4eafb]"
-              : "border-[#d8b27f]/20 bg-white/[0.02] text-[#9b8d7a] hover:border-[#8fb0c9]/40 hover:text-[#c7dff0]"
-          }`}
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              plan.emergency.active ? "bg-[#9bc5e0] shadow-[0_0_6px_#9bc5e0]" : "bg-[#6c7985]"
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleGuide}
+            aria-pressed={showGuide}
+            aria-label={r.guideBtn}
+            title={r.guideBtn}
+            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border font-mono text-[11px] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/60 ${
+              showGuide
+                ? "border-[#e2c28f]/55 bg-[#d8b27f]/18 text-[#f2d9ac]"
+                : "border-[#d8b27f]/20 bg-white/[0.02] text-[#9b8d7a] hover:border-[#d8b27f]/45 hover:text-[#e5cfa7]"
             }`}
-          />
-          <span>{plan.emergency.active ? r.emergencyBtnActive : r.emergencyBtn}</span>
-        </button>
-      </div>
-
-      {/* 黄铜书签式日期索引 */}
-      <div className="mb-3 flex items-center justify-between border-b border-white/[0.06]">
-        {([-1, 0, 1] as const).map((offset) => {
-          const active = dayOffset === offset;
-          const label = offset === -1 ? r.dayYesterday : offset === 0 ? r.dayToday : r.dayTomorrow;
-          return (
+          >
+            ?
+          </button>
+          {!showGuide && (
             <button
-              key={offset}
               type="button"
-              onClick={() => switchDay(offset)}
-              aria-pressed={active}
-              className={`relative flex flex-1 flex-wrap items-baseline justify-center gap-x-1 px-1 pb-2 pt-0.5 text-center text-[11.5px] transition ${
-                active ? "text-[#edd4aa]" : "text-[#788592] hover:text-[#b7c2cd]"
+              onClick={() => {
+                const next = !plan.emergency.active;
+                audio.poke("journal");
+                patch((cur) => ({ ...cur, emergency: { ...cur.emergency, active: next } }));
+              }}
+              aria-pressed={plan.emergency.active}
+              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10.5px] tracking-[0.06em] transition ${
+                plan.emergency.active
+                  ? "border-[#8fb0c9]/55 bg-[#8fb0c9]/18 text-[#d4eafb]"
+                  : "border-[#d8b27f]/20 bg-white/[0.02] text-[#9b8d7a] hover:border-[#8fb0c9]/40 hover:text-[#c7dff0]"
               }`}
             >
-              <span className="tracking-[0.04em]">{label}</span>
-              <span className="text-[10px] tabular-nums opacity-60">{formatShortDate(offset, lang)}</span>
-              {active && (
-                <span className="absolute inset-x-4 bottom-0 h-[1.5px] rounded-full bg-gradient-to-r from-transparent via-[#e2c28e] to-transparent" />
-              )}
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  plan.emergency.active ? "bg-[#9bc5e0] shadow-[0_0_6px_#9bc5e0]" : "bg-[#6c7985]"
+                }`}
+              />
+              <span>{plan.emergency.active ? r.emergencyBtnActive : r.emergencyBtn}</span>
             </button>
-          );
-        })}
+          )}
+        </div>
       </div>
 
-      {/* ===== 失控日急救模式（备用航道遥测卡） ===== */}
-      {plan.emergency.active ? (
+      {showGuide ? (
+        <JournalOverview lang={lang} isFirstTime={!seenJournalGuide} onContinue={dismissGuide} />
+      ) : (
+        <>
+          {/* 黄铜书签式日期索引 */}
+          <div className="mb-3 flex items-center justify-between border-b border-white/[0.06]">
+            {([-1, 0, 1] as const).map((offset) => {
+              const active = dayOffset === offset;
+              const label = offset === -1 ? r.dayYesterday : offset === 0 ? r.dayToday : r.dayTomorrow;
+              return (
+                <button
+                  key={offset}
+                  type="button"
+                  onClick={() => switchDay(offset)}
+                  aria-pressed={active}
+                  className={`relative flex flex-1 flex-wrap items-baseline justify-center gap-x-1 px-1 pb-2 pt-0.5 text-center text-[11.5px] transition ${
+                    active ? "text-[#edd4aa]" : "text-[#788592] hover:text-[#b7c2cd]"
+                  }`}
+                >
+                  <span className="tracking-[0.04em]">{label}</span>
+                  <span className="text-[10px] tabular-nums opacity-60">{formatShortDate(offset, lang)}</span>
+                  {active && (
+                    <span className="absolute inset-x-4 bottom-0 h-[1.5px] rounded-full bg-gradient-to-r from-transparent via-[#e2c28e] to-transparent" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* ===== 失控日急救模式（备用航道遥测卡） ===== */}
+          {plan.emergency.active ? (
         <div className="journal-page-in relative space-y-4 overflow-hidden rounded-xl border border-[#8fb0c9]/30 bg-gradient-to-b from-[#0d1924]/90 to-[#091119]/95 p-4 shadow-[inset_0_1px_0_rgba(155,197,224,0.12)]">
           <span className="pointer-events-none absolute left-2 top-2 h-2.5 w-2.5 border-l border-t border-[#8fb0c9]/45" />
           <span className="pointer-events-none absolute right-2 top-2 h-2.5 w-2.5 border-r border-t border-[#8fb0c9]/45" />
@@ -1997,6 +2336,8 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
             </button>
           </footer>
         </div>
+      )}
+        </>
       )}
     </Drawer>
   );

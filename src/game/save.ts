@@ -54,6 +54,8 @@ export interface SaveData {
   lampOn: boolean;
   todos: Todo[];
   seenCards: number;
+  /** 是否已看过舰长手账首次功能导览 */
+  seenJournalGuide: boolean;
   /** 按日期存储的 24 小时航行规程（保留最近 30 天 + 明天） */
   dailyPlans: Record<string, DailyPlan>;
 }
@@ -83,6 +85,7 @@ function fresh(): SaveData {
     lampOn: true,
     todos: [],
     seenCards: 1,
+    seenJournalGuide: false,
     dailyPlans: {},
   };
 }
@@ -158,6 +161,7 @@ function load(): SaveData {
             .map((t) => ({ id: String(t.id), text: t.text, done: !!t.done }))
         : [],
       seenCards: Math.round(num(p.seenCards, 1, 0)),
+      seenJournalGuide: typeof p.seenJournalGuide === "boolean" ? p.seenJournalGuide : base.seenJournalGuide,
       dailyPlans: sanitizeDailyPlans(p.dailyPlans),
     };
   } catch {
