@@ -44,7 +44,6 @@ interface Star {
   a: number;
 }
 
-const STAR_SOLID = ["rgb(186,208,255)", "rgb(226,236,255)", "rgb(255,238,212)", "rgb(255,196,158)"];
 const STAR_RGB_TUPLE: [number, number, number][] = [
   [186, 208, 255],
   [226, 236, 255],
@@ -85,6 +84,62 @@ const GALAXIES = (() => {
   }));
 })();
 
+/** 银河带原生分辨率精细星点（在 backdropCanvas 上直接按物理 DPR 绘制，彻底消除低分贴图放大旋转产生的模糊尘埃方块） */
+const MILKY_STARS = (() => {
+  const R = rng(43);
+  const out: { u: number; v: number; size: number; c: number; a: number }[] = [];
+  for (let i = 0; i < 720; i++) {
+    const t = R();
+    const u = -0.47 + 0.94 * t;
+    const core = Math.max(0, 1 - Math.abs(t - 0.5) * 1.55);
+    const v = ((R() + R() + R() - 1.5) / 1.5) * 0.42 * (0.48 + core * 0.72);
+    // 沿银河中心暗尘带自然减光，让暗裂谷呈现真实星际尘埃遮挡纵深
+    const riftY = Math.sin(t * 9) * 0.045;
+    const riftDist = Math.abs(v - riftY);
+    const riftOcc = riftDist < 0.065 ? 0.32 + 0.68 * (riftDist / 0.065) : 1;
+    // 天文星等幂律分布：绝大多数为针尖细星，少量为点睛亮星
+    const mag = Math.pow(R(), 2.6);
+    const edgeFade = smooth(clamp(Math.min(t, 1 - t) / 0.16, 0, 1)) * smooth(clamp((0.46 - Math.abs(v)) / 0.18, 0, 1));
+    const a = (0.24 + mag * 0.68) * (0.55 + 0.45 * core) * edgeFade * riftOcc;
+    if (a < 0.06) continue;
+    const cr = R();
+    const warmBias = 0.22 * core;
+    const c = cr < 0.38 - warmBias * 0.5 ? 0 : cr < 0.72 - warmBias * 0.3 ? 1 : cr < 0.93 ? 2 : 3;
+    out.push({ u, v, size: 1.05 + mag * 2.35, c, a });
+  }
+  return out;
+})();
+
+/** 遥远深空星团规格：各自拥有独立的色调、尺度与不同频率的非同步脉动滤镜辉光 */
+interface ClusterSpec {
+  x: number;
+  y: number;
+  size: number;
+  rot: number;
+  flat: number;
+  col: [number, number, number];
+  accent: [number, number, number];
+  seed: number;
+  f1: number;
+  f2: number;
+  ph1: number;
+  ph2: number;
+  minA: number;
+  maxA: number;
+  coreA: number;
+  starCount: number;
+}
+
+const CLUSTER_SPECS: ClusterSpec[] = [
+  { x: 0.14, y: 0.24, size: 118, rot: -0.35, flat: 0.78, col: [122, 174, 248], accent: [204, 228, 255], seed: 101, f1: TAU / 14.3, f2: TAU / 29.7, ph1: 0.4, ph2: 1.9, minA: 0.065, maxA: 0.185, coreA: 0.78, starCount: 34 },
+  { x: 0.84, y: 0.18, size: 104, rot: 0.52, flat: 0.72, col: [168, 138, 228], accent: [224, 206, 255], seed: 207, f1: TAU / 19.7, f2: TAU / 41.3, ph1: 2.1, ph2: 0.5, minA: 0.055, maxA: 0.165, coreA: 0.72, starCount: 28 },
+  { x: 0.36, y: 0.64, size: 132, rot: -0.48, flat: 0.68, col: [238, 194, 136], accent: [255, 236, 204], seed: 313, f1: TAU / 11.7, f2: TAU / 25.1, ph1: 4.3, ph2: 2.8, minA: 0.06, maxA: 0.17, coreA: 0.76, starCount: 36 },
+  { x: 0.68, y: 0.28, size: 112, rot: -0.22, flat: 0.82, col: [112, 198, 206], accent: [198, 242, 244], seed: 419, f1: TAU / 23.3, f2: TAU / 47.9, ph1: 1.2, ph2: 5.1, minA: 0.055, maxA: 0.165, coreA: 0.74, starCount: 30 },
+  { x: 0.89, y: 0.66, size: 108, rot: 0.78, flat: 0.74, col: [216, 146, 142], accent: [255, 218, 208], seed: 523, f1: TAU / 16.9, f2: TAU / 34.7, ph1: 3.6, ph2: 1.1, minA: 0.05, maxA: 0.15, coreA: 0.7, starCount: 26 },
+  { x: 0.23, y: 0.82, size: 124, rot: 0.18, flat: 0.76, col: [148, 174, 236], accent: [218, 232, 255], seed: 631, f1: TAU / 27.1, f2: TAU / 53.3, ph1: 5.4, ph2: 3.7, minA: 0.055, maxA: 0.16, coreA: 0.72, starCount: 30 },
+  { x: 0.54, y: 0.13, size: 96, rot: -0.62, flat: 0.8, col: [152, 206, 224], accent: [232, 246, 255], seed: 739, f1: TAU / 13.1, f2: TAU / 31.3, ph1: 2.9, ph2: 4.4, minA: 0.055, maxA: 0.175, coreA: 0.75, starCount: 26 },
+];
+
 function makeNebula(color: [number, number, number], seed: number): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = c.height = 384;
@@ -120,11 +175,17 @@ function makeNebula(color: [number, number, number], seed: number): HTMLCanvasEl
       g.fillRect(x - r, y - r, r * 2, r * 2);
     }
   }
-  for (let i = 0; i < 700; i++) {
-    const x = 192 + (R() - 0.5) * 300;
-    const y = 192 + (R() - 0.5) * 300;
-    g.fillStyle = `rgba(${Math.min(255, color[0] + 80)},${Math.min(255, color[1] + 80)},${Math.min(255, color[2] + 80)},${0.05 + R() * 0.12})`;
-    g.fillRect(x, y, 1, 1);
+  // 柔和微云结替代原 700 个 1x1 fillRect，避免星云放大 5 倍后产生块状尘点
+  for (let i = 0; i < 22; i++) {
+    const x = 192 + (R() - 0.5) * 240;
+    const y = 192 + (R() - 0.5) * 240;
+    const r = 5 + R() * 12;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    const a = 0.025 + R() * 0.045;
+    gr.addColorStop(0, `rgba(${Math.min(255, color[0] + 75)},${Math.min(255, color[1] + 75)},${Math.min(255, color[2] + 75)},${a})`);
+    gr.addColorStop(1, `rgba(${color[0]},${color[1]},${color[2]},0)`);
+    g.fillStyle = gr;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
   }
   g.globalCompositeOperation = "destination-in";
   const m = g.createRadialGradient(192, 192, 40, 192, 192, 192);
@@ -144,38 +205,52 @@ function makeMilkyWay(): HTMLCanvasElement {
   const g = c.getContext("2d")!;
   const R = rng(21);
   g.globalCompositeOperation = "lighter";
-  for (let i = 0; i < 420; i++) {
+  // 丝滑体积银盘星云带（纯平滑径向渐变，避免任何 1px 像素点在放大旋转后变成模糊倾斜方块）
+  for (let i = 0; i < 380; i++) {
     const t = R();
     const x = w * (0.03 + 0.94 * t);
-    const core = 1 - Math.abs(t - 0.5) * 1.4;
+    const core = Math.max(0, 1 - Math.abs(t - 0.5) * 1.4);
     const spread = h * (0.1 + 0.2 * core);
     const y = h / 2 + (R() + R() + R() - 1.5) * spread * 1.4;
-    const r = 16 + R() * 60;
-    const warm = R() < 0.5 * core + 0.1;
-    const col = warm ? "206,182,156" : "128,156,208";
-    const a = (0.01 + R() * 0.03) * (0.4 + core);
+    const r = 18 + R() * 64;
+    const roll = R();
+    const col =
+      roll < 0.48 * core + 0.08
+        ? "214,186,154"
+        : roll < 0.82
+          ? "128,158,214"
+          : "152,140,204";
+    const a = (0.011 + R() * 0.028) * (0.42 + core);
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(${col},${a})`);
+    gr.addColorStop(0.55, `rgba(${col},${a * 0.35})`);
+    gr.addColorStop(1, `rgba(${col},0)`);
+    g.fillStyle = gr;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // 银心脊线上的细密柔和星云光结（平滑渐变，无锯齿）
+  for (let i = 0; i < 95; i++) {
+    const t = 0.08 + R() * 0.84;
+    const core = Math.max(0, 1 - Math.abs(t - 0.5) * 1.6);
+    const x = w * t;
+    const y = h / 2 + (R() + R() - 1) * h * 0.16 * (0.45 + core);
+    const r = 8 + R() * 18;
+    const col = R() < 0.45 * core + 0.15 ? "244,224,196" : "188,212,252";
+    const a = (0.02 + R() * 0.035) * (0.5 + 0.5 * core);
     const gr = g.createRadialGradient(x, y, 0, x, y, r);
     gr.addColorStop(0, `rgba(${col},${a})`);
     gr.addColorStop(1, `rgba(${col},0)`);
     g.fillStyle = gr;
     g.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  for (let i = 0; i < 3200; i++) {
-    const t = R();
-    const core = 1 - Math.abs(t - 0.5) * 1.5;
-    const x = w * (0.03 + 0.94 * t);
-    const y = h / 2 + (R() + R() + R() - 1.5) * h * 0.2 * (0.5 + core);
-    g.fillStyle = `rgba(${R() < 0.3 ? "255,232,205" : "205,222,255"},${0.18 + R() * 0.5})`;
-    g.fillRect(x, y, R() < 0.12 ? 1.6 : 1, R() < 0.12 ? 1.6 : 1);
-  }
   g.globalCompositeOperation = "destination-out";
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 74; i++) {
     const t = 0.08 + R() * 0.84;
     const x = w * t;
-    const y = h / 2 + (R() - 0.5) * h * 0.2 + Math.sin(t * 9) * h * 0.04;
-    const rx = 18 + R() * 60;
+    const y = h / 2 + (R() - 0.5) * h * 0.19 + Math.sin(t * 9) * h * 0.045;
+    const rx = 18 + R() * 62;
     const gr = g.createRadialGradient(x, y, 0, x, y, rx);
-    gr.addColorStop(0, `rgba(0,0,0,${0.12 + R() * 0.2})`);
+    gr.addColorStop(0, `rgba(0,0,0,${0.13 + R() * 0.22})`);
     gr.addColorStop(1, "rgba(0,0,0,0)");
     g.fillStyle = gr;
     g.fillRect(x - rx, y - rx, rx * 2, rx * 2);
@@ -211,15 +286,147 @@ function makeGlow(c: [number, number, number]): HTMLCanvasElement {
   return cv;
 }
 
+/** 光学点扩散函数星点贴图（炽白星核 + 光谱色晕 + 干净利落的边缘衰减，消除平板圆点与方尘感） */
 function makeStarDot(c: [number, number, number]): HTMLCanvasElement {
   const cv = document.createElement("canvas");
-  cv.width = cv.height = 12;
+  cv.width = cv.height = 24;
   const g = cv.getContext("2d")!;
-  g.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
-  g.beginPath();
-  g.arc(6, 6, 4.5, 0, TAU);
-  g.fill();
+  const rMid = Math.round(255 - (255 - c[0]) * 0.35);
+  const gMid = Math.round(255 - (255 - c[1]) * 0.35);
+  const bMid = Math.round(255 - (255 - c[2]) * 0.35);
+  const gr = g.createRadialGradient(12, 12, 0, 12, 12, 11.5);
+  gr.addColorStop(0, "rgba(255,255,255,1)");
+  gr.addColorStop(0.22, `rgba(${rMid},${gMid},${bMid},0.96)`);
+  gr.addColorStop(0.45, `rgba(${c[0]},${c[1]},${c[2]},0.72)`);
+  gr.addColorStop(0.7, `rgba(${c[0]},${c[1]},${c[2]},0.16)`);
+  gr.addColorStop(1, `rgba(${c[0]},${c[1]},${c[2]},0)`);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 24, 24);
   return cv;
+}
+
+/** 预渲染 4 向渐细光学十字星芒（替代 NEAR 亮星每帧逐星 stroke，更快且光线两端自然渐隐） */
+function makeStarSpike(c: [number, number, number]): HTMLCanvasElement {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 64;
+  const g = cv.getContext("2d")!;
+  const mid = 32;
+
+  const hGrad = g.createLinearGradient(2, mid, 62, mid);
+  hGrad.addColorStop(0, `rgba(${c[0]},${c[1]},${c[2]},0)`);
+  hGrad.addColorStop(0.38, `rgba(${c[0]},${c[1]},${c[2]},0.36)`);
+  hGrad.addColorStop(0.5, "rgba(255,255,255,0.95)");
+  hGrad.addColorStop(0.62, `rgba(${c[0]},${c[1]},${c[2]},0.36)`);
+  hGrad.addColorStop(1, `rgba(${c[0]},${c[1]},${c[2]},0)`);
+  g.fillStyle = hGrad;
+  g.fillRect(2, mid - 0.75, 60, 1.5);
+
+  const vGrad = g.createLinearGradient(mid, 6, mid, 58);
+  vGrad.addColorStop(0, `rgba(${c[0]},${c[1]},${c[2]},0)`);
+  vGrad.addColorStop(0.38, `rgba(${c[0]},${c[1]},${c[2]},0.34)`);
+  vGrad.addColorStop(0.5, "rgba(255,255,255,0.92)");
+  vGrad.addColorStop(0.62, `rgba(${c[0]},${c[1]},${c[2]},0.34)`);
+  vGrad.addColorStop(1, `rgba(${c[0]},${c[1]},${c[2]},0)`);
+  g.fillStyle = vGrad;
+  g.fillRect(mid - 0.75, 6, 1.5, 52);
+
+  return cv;
+}
+
+/**
+ * 离屏预烘焙遥远星团（核心星群 + Canvas 滤镜辉光贴图）
+ * 滤镜 blur/saturate/brightness 仅在初始化分帧阶段运行一次，运行时每帧零滤镜开销！
+ */
+function makeStarCluster(
+  spec: ClusterSpec,
+  starDots: HTMLCanvasElement[]
+): { core: HTMLCanvasElement; glow: HTMLCanvasElement } {
+  const S = 144;
+  const half = S / 2;
+  const R = rng(spec.seed);
+
+  const core = document.createElement("canvas");
+  core.width = core.height = S;
+  const cg = core.getContext("2d")!;
+
+  const stars: { x: number; y: number; sz: number; a: number; tint: boolean }[] = [];
+  const cosR = Math.cos(spec.rot);
+  const sinR = Math.sin(spec.rot);
+
+  for (let i = 0; i < spec.starCount; i++) {
+    // 球状/疏散星团径向分布（中心紧密、外缘疏散）
+    const dist = Math.pow(R(), 1.85) * (half * 0.56);
+    const ang = R() * TAU;
+    const lx = Math.cos(ang) * dist;
+    const ly = Math.sin(ang) * dist * spec.flat;
+    const x = half + lx * cosR - ly * sinR;
+    const y = half + lx * sinR + ly * cosR;
+    const mag = Math.pow(R(), 2.2);
+    const sz = 1.45 + mag * 3.1;
+    const a = 0.28 + mag * 0.68;
+    const tint = R() < 0.58;
+    stars.push({ x, y, sz, a, tint });
+
+    const cIdx = tint ? (spec.col[0] > spec.col[2] ? (R() < 0.7 ? 2 : 3) : R() < 0.7 ? 0 : 1) : 1;
+    cg.globalAlpha = a;
+    cg.drawImage(starDots[cIdx], x - sz * 0.5, y - sz * 0.5, sz, sz);
+  }
+  cg.globalAlpha = 1;
+
+  // 基于滤镜的有机团簇辉光贴图（单次离屏烘焙，每帧直接 blit，0 实时滤镜负担）
+  const glow = document.createElement("canvas");
+  glow.width = glow.height = S;
+  const gg = glow.getContext("2d")!;
+  const [r, g, b] = spec.col;
+  const [ar, ag, ab] = spec.accent;
+
+  // 柔和底层径向光晕（同时确保在不支持 ctx.filter 的极少数浏览器上也具备细腻光晕）
+  gg.save();
+  gg.translate(half, half);
+  gg.rotate(spec.rot);
+  gg.scale(1, spec.flat);
+  const baseGr = gg.createRadialGradient(0, 0, 0, 0, 0, half * 0.82);
+  baseGr.addColorStop(0, `rgba(${ar},${ag},${ab},0.34)`);
+  baseGr.addColorStop(0.38, `rgba(${r},${g},${b},0.22)`);
+  baseGr.addColorStop(0.75, `rgba(${r},${g},${b},0.06)`);
+  baseGr.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  gg.fillStyle = baseGr;
+  gg.fillRect(-half, -half, S, S);
+  gg.restore();
+
+  // 使用离屏 Canvas 滤镜对星团真实星群分布施加双层模糊与饱和辉光，形成贴合星团轮廓的自然有机光芒
+  if ("filter" in gg) {
+    gg.save();
+    gg.globalCompositeOperation = "lighter";
+    gg.filter = "blur(13px) saturate(1.35) brightness(1.1)";
+    for (let i = 0; i < stars.length; i++) {
+      const st = stars[i];
+      const rad = 4.2 + st.sz * 2.1;
+      gg.fillStyle = st.tint
+        ? `rgba(${r},${g},${b},${0.16 + st.a * 0.24})`
+        : `rgba(${ar},${ag},${ab},${0.14 + st.a * 0.22})`;
+      gg.beginPath();
+      gg.arc(st.x, st.y, rad, 0, TAU);
+      gg.fill();
+    }
+    gg.filter = "blur(5px) brightness(1.2)";
+    gg.globalAlpha = 0.52;
+    gg.drawImage(core, 0, 0);
+    gg.restore();
+    gg.filter = "none";
+  }
+
+  // 平滑圆形羽化裁边，确保绝不出现任何贴图边界硬边
+  gg.globalCompositeOperation = "destination-in";
+  const mask = gg.createRadialGradient(half, half, half * 0.16, half, half, half * 0.96);
+  mask.addColorStop(0, "rgba(0,0,0,1)");
+  mask.addColorStop(0.65, "rgba(0,0,0,0.68)");
+  mask.addColorStop(1, "rgba(0,0,0,0)");
+  gg.fillStyle = mask;
+  gg.fillRect(0, 0, S, S);
+  gg.globalCompositeOperation = "source-over";
+
+  return { core, glow };
 }
 
 interface Hit {
@@ -398,6 +605,13 @@ export default function SpaceCanvas({
     let lastBackdropT = -999;
     let lastVrChange = -999;
 
+    const glowCool = makeGlow([205, 224, 255]);
+    const glowWarm = makeGlow([255, 214, 160]);
+    const glowTeal = makeGlow([130, 212, 200]);
+    const glowRed = makeGlow([226, 132, 112]);
+    const starDots = STAR_RGB_TUPLE.map(makeStarDot);
+    const starSpikes = STAR_RGB_TUPLE.map(makeStarSpike);
+
     const buildFarStarLayers = () => {
       if (!W || !H) return;
       const cw = canvas.width;
@@ -413,27 +627,21 @@ export default function SpaceCanvas({
 
       const k = clamp((W * H) / (1280 * 700), 0.4, 1.3);
       const farN = Math.min(FAR.length, Math.floor(900 * k));
-      let colorA = -1;
-      let colorB = -1;
       for (let i = 0; i < farN; i++) {
         const s = FAR[i];
         const x = s.x * W;
         const y = s.y * H;
-        if ((i & 1) === 0) {
-          if (s.c !== colorA) {
-            colorA = s.c;
-            farCtxA.fillStyle = STAR_SOLID[colorA];
-          }
-          farCtxA.globalAlpha = s.a;
-          farCtxA.fillRect(x, y, s.size, s.size);
-        } else {
-          if (s.c !== colorB) {
-            colorB = s.c;
-            farCtxB.fillStyle = STAR_SOLID[colorB];
-          }
-          farCtxB.globalAlpha = s.a;
-          farCtxB.fillRect(x, y, s.size, s.size);
+        const fc = (i & 1) === 0 ? farCtxA : farCtxB;
+        // 使用光学星点贴图替代平涂方块，呈现真实清晰的远空星芒与自然明暗层级
+        const bright = s.a > 0.72 && s.size > 0.98;
+        const dsz = s.size * (bright ? 2.55 : 2.05);
+        if (bright) {
+          const halo = dsz * 2.5;
+          fc.globalAlpha = s.a * 0.2;
+          fc.drawImage(s.warm ? glowWarm : glowCool, x - halo * 0.5, y - halo * 0.5, halo, halo);
         }
+        fc.globalAlpha = clamp(s.a * (bright ? 1.08 : 0.92), 0, 1);
+        fc.drawImage(starDots[s.c], x - dsz * 0.5, y - dsz * 0.5, dsz, dsz);
       }
       farCtxA.globalAlpha = 1;
       farCtxB.globalAlpha = 1;
@@ -556,15 +764,15 @@ export default function SpaceCanvas({
     ro.observe(canvas);
     if (windowRef.current) ro.observe(windowRef.current);
 
-    const glowCool = makeGlow([205, 224, 255]);
-    const glowWarm = makeGlow([255, 214, 160]);
-    const glowTeal = makeGlow([130, 212, 200]);
-    const glowRed = makeGlow([226, 132, 112]);
-    const starDots = STAR_RGB_TUPLE.map(makeStarDot);
-
-    // 延后分帧构建银河与 5 层星云离屏贴图，避免首屏挂载卡顿
+    // 延后分帧构建银河、5 层星云与 7 个遥远星团（含离屏滤镜辉光），避免首屏挂载卡顿
     let milky: HTMLCanvasElement | null = null;
     const nebulae: (typeof NEBULA_SPECS[number] & { img: HTMLCanvasElement | null })[] = NEBULA_SPECS.map((s) => ({ ...s, img: null }));
+    const clusters: (ClusterSpec & { core: HTMLCanvasElement | null; glow: HTMLCanvasElement | null })[] = CLUSTER_SPECS.map((s) => ({
+      ...s,
+      core: null,
+      glow: null,
+    }));
+    const totalBgSteps = 1 + nebulae.length + clusters.length;
     let bgBuildStep = 0;
     const buildNextBgLayer = () => {
       if (bgBuildStep === 0) {
@@ -572,6 +780,13 @@ export default function SpaceCanvas({
       } else if (bgBuildStep <= nebulae.length) {
         const n = nebulae[bgBuildStep - 1];
         n.img = makeNebula(n.col, n.seed);
+      } else {
+        const ci = bgBuildStep - 1 - nebulae.length;
+        if (ci >= 0 && ci < clusters.length) {
+          const built = makeStarCluster(clusters[ci], starDots);
+          clusters[ci].core = built.core;
+          clusters[ci].glow = built.glow;
+        }
       }
       bgBuildStep++;
       backdropValid = false;
@@ -696,7 +911,7 @@ export default function SpaceCanvas({
         maxY
       );
 
-      // MID：使用预渲染圆点贴图替代 320 次 arc/fill 路径重建
+      // MID：光学星点贴图，带柔和闪烁与真实明暗对比
       const midOx = -drift * 0.0011 - par.x * 0.03;
       const midOy = drift * 0.000275 - par.y * 0.03;
       for (let i = 0; i < MID.length; i++) {
@@ -705,11 +920,11 @@ export default function SpaceCanvas({
         const y = frac(s.y + midOy) * H;
         if (x < minX || x > maxX || y < minY || y > maxY) continue;
         ctx.globalAlpha = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
-        const dsz = s.size * 1.6;
+        const dsz = s.size * 2.15;
         ctx.drawImage(starDots[s.c], x - dsz * 0.5, y - dsz * 0.5, dsz, dsz);
       }
 
-      // NEAR：光晕 + 核心 + 十字星芒
+      // NEAR：光晕 + 炽白核心 + 预渲染渐细十字星芒（单次 drawImage 替代逐星路径描边）
       const nearOx = -drift * 0.0026 - par.x * 0.052;
       const nearOy = drift * 0.00065 - par.y * 0.048;
       for (let i = 0; i < NEAR.length; i++) {
@@ -718,23 +933,16 @@ export default function SpaceCanvas({
         const y = frac(s.y + nearOy) * H;
         if (x < minX || x > maxX || y < minY || y > maxY) continue;
         const a = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
-        ctx.globalAlpha = a * 0.55;
-        const gs = s.size * 9;
+        ctx.globalAlpha = a * 0.48;
+        const gs = s.size * 8.5;
         ctx.drawImage(s.warm ? glowWarm : glowCool, x - gs / 2, y - gs / 2, gs, gs);
-        ctx.globalAlpha = Math.min(1, a * 1.2);
-        const dsz = s.size * 1.35;
+        ctx.globalAlpha = Math.min(1, a * 1.15);
+        const dsz = s.size * 1.95;
         ctx.drawImage(starDots[s.c], x - dsz * 0.5, y - dsz * 0.5, dsz, dsz);
         if (s.size > 2.1) {
-          const L = s.size * 6.5;
-          ctx.globalAlpha = a * 0.4;
-          ctx.strokeStyle = STAR_SOLID[s.c];
-          ctx.lineWidth = 0.7;
-          ctx.beginPath();
-          ctx.moveTo(x - L, y);
-          ctx.lineTo(x + L, y);
-          ctx.moveTo(x, y - L * 0.8);
-          ctx.lineTo(x, y + L * 0.8);
-          ctx.stroke();
+          const spSz = s.size * 13.5;
+          ctx.globalAlpha = a * 0.46;
+          ctx.drawImage(starSpikes[s.c], x - spSz * 0.5, y - spSz * 0.5, spSz, spSz);
         }
       }
       ctx.globalAlpha = 1;
@@ -838,8 +1046,8 @@ export default function SpaceCanvas({
             bc.globalAlpha = clamp((0.16 + s.mag * 0.24) * glintBoost, 0, 0.55);
             bc.drawImage(useWarm ? glowWarm : glowCool, s.x - haloSize * 0.5, s.y - haloSize * 0.5, haloSize, haloSize);
 
-            const dotSz = 1.9 + s.mag * 2.1;
-            bc.globalAlpha = clamp(0.64 + s.mag * 0.34, 0, 0.98);
+            const dotSz = 2.6 + s.mag * 2.8;
+            bc.globalAlpha = clamp(0.68 + s.mag * 0.32, 0, 0.98);
             bc.drawImage(starDots[s.c], s.x - dotSz * 0.5, s.y - dotSz * 0.5, dotSz, dotSz);
 
             if (s.alpha && s.mag >= 0.88) {
@@ -852,8 +1060,8 @@ export default function SpaceCanvas({
             }
           } else {
             // 未点亮的星座星辰仅作为极柔和的深空背景星融入银河，不制造线框杂讯
-            const dotSz = 1.25 + s.mag * 1.1;
-            bc.globalAlpha = prog.state === "kindling" ? 0.22 + s.mag * 0.16 : 0.15 + s.mag * 0.14;
+            const dotSz = 1.7 + s.mag * 1.45;
+            bc.globalAlpha = prog.state === "kindling" ? 0.24 + s.mag * 0.16 : 0.16 + s.mag * 0.14;
             bc.drawImage(starDots[s.c], s.x - dotSz * 0.5, s.y - dotSz * 0.5, dotSz, dotSz);
           }
         }
@@ -950,8 +1158,8 @@ export default function SpaceCanvas({
           haloSz
         );
 
-        const dotSz = (isLit ? 2.4 : 1.7) + s.mag * 2.1 + ripple * 0.8;
-        ctx.globalAlpha = clamp((isLit ? 0.82 : 0.42) * strength + ripple * 0.4, 0, 1);
+        const dotSz = (isLit ? 3.2 : 2.3) + s.mag * 2.8 + ripple * 1.0;
+        ctx.globalAlpha = clamp((isLit ? 0.85 : 0.44) * strength + ripple * 0.4, 0, 1);
         ctx.drawImage(starDots[s.c], s.x - dotSz * 0.5, s.y - dotSz * 0.5, dotSz, dotSz);
 
         // 点击/解锁时的细微星环涟漪
@@ -1045,6 +1253,16 @@ export default function SpaceCanvas({
         bc.globalCompositeOperation = "lighter";
         bc.globalAlpha = 0.9;
         bc.drawImage(milky, -mwW / 2, -mwH / 2, mwW, mwH);
+        // 在银河坐标系内以物理 DPR 原生分辨率绘制清晰星点（仅随 backdrop 每 2 秒重绘一次，零逐帧负担）
+        bc.globalCompositeOperation = "source-over";
+        for (let i = 0; i < MILKY_STARS.length; i++) {
+          const ms = MILKY_STARS[i];
+          const sx = ms.u * mwW;
+          const sy = ms.v * mwH;
+          const sz = ms.size * 1.65;
+          bc.globalAlpha = ms.a;
+          bc.drawImage(starDots[ms.c], sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+        }
         bc.restore();
         bc.globalAlpha = 1;
       }
@@ -1058,6 +1276,19 @@ export default function SpaceCanvas({
       }
       bc.globalAlpha = 1;
 
+      // 遥远星团静态星群核心（直接烘焙进 backdropCanvas，零逐帧额外开销）
+      const clusterScale = clamp(big / 1280, 0.72, 1.25);
+      for (let i = 0; i < clusters.length; i++) {
+        const cl = clusters[i];
+        if (!cl.core) continue;
+        const x = cl.x * W;
+        const y = cl.y * H;
+        const sz = cl.size * clusterScale;
+        bc.globalAlpha = cl.coreA;
+        bc.drawImage(cl.core, x - sz * 0.5, y - sz * 0.5, sz, sz);
+      }
+      bc.globalAlpha = 1;
+
       for (const gx of GALAXIES) {
         const x = frac(gx.x) * W;
         const y = frac(gx.y) * H;
@@ -1066,9 +1297,9 @@ export default function SpaceCanvas({
         bc.translate(x, y);
         bc.rotate(gx.rot);
         bc.scale(1, gx.flat);
-        bc.globalAlpha = 0.22;
+        bc.globalAlpha = 0.2;
         bc.drawImage(gx.warm ? glowWarm : glowCool, -sz / 2, -sz / 2, sz, sz);
-        bc.globalAlpha = 0.5;
+        bc.globalAlpha = 0.52;
         bc.drawImage(gx.warm ? glowWarm : glowCool, -sz / 6, -sz / 6, sz / 3, sz / 3);
         bc.restore();
       }
@@ -1079,14 +1310,47 @@ export default function SpaceCanvas({
       lastBackdropT = tt;
     };
 
+    /**
+     * 遥远星团独立脉动滤镜辉光：
+     * 仅以加色混合叠加 7 张极小的预烘焙滤镜贴图（运行时 0 滤镜计算），
+     * 各自以互不同步的缓慢节律轻微呼吸，为深空增添层次且绝不喧宾夺主。
+     */
+    const drawClusterGlows = (vr: VR, fullViewport: boolean, offX: number, offY: number, isReduced: boolean) => {
+      const minX = fullViewport ? -160 : vr.x - 160;
+      const maxX = fullViewport ? W + 160 : vr.x + vr.w + 160;
+      const minY = fullViewport ? -160 : vr.y - 160;
+      const maxY = fullViewport ? H + 160 : vr.y + vr.h + 160;
+      const clusterScale = clamp(Math.max(W, H) / 1280, 0.72, 1.25);
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < clusters.length; i++) {
+        const cl = clusters[i];
+        if (!cl.glow) continue;
+        const x = cl.x * W - offX;
+        const y = cl.y * H - offY;
+        const baseSz = cl.size * clusterScale;
+        if (x + baseSz < minX || x - baseSz > maxX || y + baseSz < minY || y - baseSz > maxY) continue;
+        const w1 = Math.sin(tt * cl.f1 + cl.ph1);
+        const w2 = Math.sin(tt * cl.f2 + cl.ph2);
+        const rawPulse = 0.5 + 0.34 * w1 + 0.16 * w2;
+        const pulse = isReduced ? 0.5 + (rawPulse - 0.5) * 0.35 : rawPulse;
+        const alpha = cl.minA + (cl.maxA - cl.minA) * pulse;
+        const sz = baseSz * (1.14 + 0.08 * (pulse - 0.5));
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(cl.glow, x - sz * 0.5, y - sz * 0.5, sz, sz);
+      }
+      ctx.restore();
+    };
+
     const drawDust = (vr: VR) => {
       const dustOx = -drift * 0.0075 - par.x * 0.082;
       const dustOy = drift * 0.0016 - par.y * 0.072;
       for (const s of DUST) {
         const x = vr.x + frac(s.x + dustOx) * vr.w;
         const y = vr.y + frac(s.y + dustOy) * vr.h;
-        const a = s.a * 0.16 * (0.6 + 0.4 * Math.sin(tt * s.tw * 0.7 + s.ph));
-        const gs = s.size * 5;
+        const a = s.a * 0.095 * (0.6 + 0.4 * Math.sin(tt * s.tw * 0.7 + s.ph));
+        const gs = s.size * 3.6;
         ctx.globalAlpha = a;
         ctx.drawImage(glowCool, x - gs / 2, y - gs / 2, gs, gs);
       }
@@ -1533,7 +1797,7 @@ export default function SpaceCanvas({
       tt += dt * speed;
       if (!W || !H) return;
 
-      if (bgBuildStep <= nebulae.length) buildNextBgLayer();
+      if (bgBuildStep < totalBgSteps) buildNextBgLayer();
       if (isTransitioning) updateVr();
 
       const live = voyage.getLive();
@@ -1628,6 +1892,9 @@ export default function SpaceCanvas({
         const sy = clamp(backdropPadPx + offPxY, 0, backdropCanvas.height - canvas.height);
         ctx.drawImage(backdropCanvas, sx, sy, canvas.width, canvas.height, 0, 0, W, H);
       }
+
+      // 遥远星团微弱独立脉动辉光（与背景视差严格对齐，位于前景星辰与星图高亮之后）
+      drawClusterGlows(vr, !clipped, lastBackdropOffX, lastBackdropOffY, red);
 
       // 交互态单星座高亮（仅在悬停/选中/脉冲时绘制，稳态 0 开销；位于行星与空间站之后，保持深空纵深）
       const selId = propsRef.current.selectedConstellationId;

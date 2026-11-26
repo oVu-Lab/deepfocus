@@ -104,6 +104,128 @@ button:disabled {
   opacity: 0;
 }
 
+/* ============ 罕见随机流星与漫游星云光带（纯合成层 transform/opacity，零 filter 负担） ============ */
+.cosmic-events {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  contain: strict;
+}
+
+.shooting-star-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  transform: rotate(var(--ss-ang, 25deg));
+  pointer-events: none;
+}
+
+.shooting-star {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--ss-tail) 32%,
+    var(--ss-mid) 78%,
+    var(--ss-head) 100%
+  );
+  opacity: 0;
+  transform-origin: 100% 50%;
+  will-change: transform, opacity;
+  animation: shooting-star-flight var(--ss-dur, 1s) cubic-bezier(0.14, 0.46, 0.24, 1) forwards;
+}
+
+/* 电离尾迹柔光晕（纯径向渐变，无 CSS filter） */
+.shooting-star::before {
+  content: "";
+  position: absolute;
+  left: -6%;
+  right: -8px;
+  top: 50%;
+  height: 16px;
+  transform: translateY(-50%);
+  background: radial-gradient(ellipse 68% 48% at 84% 50%, var(--ss-glow) 0%, transparent 74%);
+  pointer-events: none;
+}
+
+/* 炽白流星头部与微弱十字星芒 */
+.shooting-star::after {
+  content: "";
+  position: absolute;
+  right: -7px;
+  top: 50%;
+  width: 15px;
+  height: 15px;
+  transform: translateY(-50%);
+  background:
+    radial-gradient(circle at 50% 50%, #ffffff 0%, var(--ss-mid) 28%, transparent 66%),
+    linear-gradient(90deg, transparent 15%, rgba(255, 255, 255, 0.72) 50%, transparent 85%),
+    linear-gradient(0deg, transparent 15%, rgba(255, 255, 255, 0.65) 50%, transparent 85%);
+  background-size: 100% 100%, 100% 1px, 1px 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+/* 偶发碎屑余烬 */
+.shooting-star-spark {
+  position: absolute;
+  right: 22px;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, var(--ss-mid) 45%, transparent 100%);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: shooting-star-spark var(--ss-dur, 1s) ease-out forwards;
+}
+
+/* 罕见漫游星云光带（多层软渐变丝带 + 叠加混合，零 filter 模糊开销） */
+.nebula-trail {
+  position: absolute;
+  border-radius: 50%;
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(ellipse 56% 36% at 52% 48%, var(--nt-c1) 0%, var(--nt-c3) 44%, transparent 72%),
+    radial-gradient(ellipse 40% 24% at 32% 54%, var(--nt-c2) 0%, transparent 68%);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: nebula-trail-glide var(--nt-dur, 17s) cubic-bezier(0.32, 0.04, 0.68, 0.96) forwards;
+}
+
+.nebula-trail-veil {
+  position: absolute;
+  inset: -16% -8%;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 52% 28% at 62% 44%, var(--nt-c2) 0%, transparent 68%),
+    radial-gradient(ellipse 36% 22% at 28% 58%, var(--nt-c1) 0%, transparent 66%);
+  opacity: 0.78;
+  will-change: transform, opacity;
+  animation: nebula-veil-drift var(--nt-dur, 17s) ease-in-out forwards;
+}
+
+.nebula-trail-spine {
+  position: absolute;
+  inset: 24% 8%;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 46% 18% at 50% 50%, var(--nt-spine) 0%, transparent 72%),
+    radial-gradient(1.5px 1.5px at 26% 52%, rgba(255, 255, 255, 0.75), transparent),
+    radial-gradient(1.5px 1.5px at 44% 46%, rgba(255, 255, 255, 0.85), transparent),
+    radial-gradient(1.2px 1.2px at 61% 54%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(1.4px 1.4px at 74% 48%, rgba(255, 255, 255, 0.65), transparent);
+  opacity: 0.55;
+  will-change: transform, opacity;
+  animation: nebula-spine-glimmer var(--nt-dur, 17s) ease-in-out forwards;
+}
+
 /* ============ 顶栏 ============ */
 .top-bar {
   position: absolute;
@@ -1148,6 +1270,101 @@ button:disabled {
   }
 }
 
+@keyframes shooting-star-flight {
+  0% {
+    transform: translate3d(-100%, -50%, 0) scaleX(0.45);
+    opacity: 0;
+  }
+  9% {
+    opacity: 0.96;
+  }
+  58% {
+    transform: translate3d(calc(var(--ss-travel, 125vmax) * 0.62), -50%, 0) scaleX(1.05);
+    opacity: 0.92;
+  }
+  84% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(var(--ss-travel, 125vmax), -50%, 0) scaleX(0.75);
+    opacity: 0;
+  }
+}
+
+@keyframes shooting-star-spark {
+  0%,
+  14% {
+    transform: translate3d(0, -50%, 0) scale(0.5);
+    opacity: 0;
+  }
+  30% {
+    transform: translate3d(-12px, calc(-50% + 2px), 0) scale(1);
+    opacity: 0.82;
+  }
+  68% {
+    transform: translate3d(-34px, calc(-50% + 5px), 0) scale(0.45);
+    opacity: 0.25;
+  }
+  100% {
+    transform: translate3d(-48px, calc(-50% + 7px), 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes nebula-trail-glide {
+  0% {
+    transform: translate3d(-50%, -50%, 0) rotate(var(--nt-ang, -12deg)) scale(0.88, 0.8);
+    opacity: 0;
+  }
+  24% {
+    opacity: var(--nt-peak, 0.3);
+  }
+  54% {
+    transform: translate3d(calc(-50% + var(--nt-dx, 32vw) * 0.54), calc(-50% + var(--nt-dy, 6vh) * 0.54), 0)
+      rotate(calc(var(--nt-ang, -12deg) + 2.5deg)) scale(1.06, 1.02);
+    opacity: calc(var(--nt-peak, 0.3) * 0.94);
+  }
+  80% {
+    opacity: calc(var(--nt-peak, 0.3) * 0.46);
+  }
+  100% {
+    transform: translate3d(calc(-50% + var(--nt-dx, 32vw)), calc(-50% + var(--nt-dy, 6vh)), 0)
+      rotate(calc(var(--nt-ang, -12deg) + 5deg)) scale(1.16, 0.92);
+    opacity: 0;
+  }
+}
+
+@keyframes nebula-veil-drift {
+  0% {
+    transform: translate3d(-4%, 4%, 0) rotate(-3deg) scale(0.95);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(4%, -5%, 0) rotate(3deg) scale(1.05);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(8%, 3%, 0) rotate(-1deg) scale(1.08);
+    opacity: 0.45;
+  }
+}
+
+@keyframes nebula-spine-glimmer {
+  0%,
+  100% {
+    transform: translate3d(-3%, 0, 0) scaleX(0.92);
+    opacity: 0.25;
+  }
+  45% {
+    transform: translate3d(2%, -2%, 0) scaleX(1.05);
+    opacity: 0.72;
+  }
+  72% {
+    transform: translate3d(4%, 1%, 0) scaleX(0.98);
+    opacity: 0.48;
+  }
+}
+
 /* ============ 减少动态效果 ============ */
 .app[data-reduced="true"] .steam {
   animation-duration: 30s;
@@ -1174,7 +1391,12 @@ button:disabled {
 .app[data-reduced="true"] .atlas-beacon,
 .app[data-reduced="true"] .atlas-star-twinkle,
 .app[data-reduced="true"] .postcard-twinkle,
-.app[data-reduced="true"] .postcard-beacon {
+.app[data-reduced="true"] .postcard-beacon,
+.app[data-reduced="true"] .shooting-star,
+.app[data-reduced="true"] .shooting-star-spark,
+.app[data-reduced="true"] .nebula-trail,
+.app[data-reduced="true"] .nebula-trail-veil,
+.app[data-reduced="true"] .nebula-trail-spine {
   animation: none;
 }
 .app[data-reduced="true"] .leaf {

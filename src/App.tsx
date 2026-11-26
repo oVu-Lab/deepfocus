@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { audio } from "./audio/engine";
 import { AlbumPanel } from "./components/AlbumPanel";
 import { ConstellationCard } from "./components/ConstellationCard";
+import { CosmicEvents } from "./components/CosmicEvents";
 import { Hud, LangSwitch, Toolbar, type PanelId } from "./components/Hud";
 import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { PhaseChronometer } from "./components/PhaseChronometer";
@@ -334,8 +335,9 @@ export default function App() {
           />
         )}
 
-        {/* 舷窗：窗外为 canvas，窗内叠加计时与操作 */}
+        {/* 舷窗：窗外为 canvas，窗内叠加罕见流星/星云光带与计时操作 */}
         <div ref={windowRef} className="scene-window">
+          <CosmicEvents active={started} reduced={reduced} />
           <Hud dnd={dnd} whisper={whisper} onOpenJournal={() => setPanel("ritual")} />
         </div>
 

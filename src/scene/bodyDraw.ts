@@ -42,11 +42,11 @@ interface Pal {
 const PAL: Record<PlanetKind, Pal> = {
   earth: { light: [112, 154, 186], mid: [54, 96, 132], dark: [22, 44, 72], glow: [110, 160, 205] },
   moon: { light: [216, 222, 234], mid: [148, 156, 172], dark: [52, 62, 78], glow: [194, 212, 238] },
-  mars: { light: [192, 130, 102], mid: [140, 88, 68], dark: [76, 44, 40], glow: [190, 130, 100] },
-  jupiter: { light: [206, 184, 152], mid: [168, 138, 108], dark: [92, 72, 60] },
-  saturn: { light: [212, 192, 152], mid: [176, 150, 114], dark: [96, 78, 62] },
-  neptune: { light: [112, 150, 198], mid: [62, 98, 156], dark: [28, 44, 88], glow: [100, 140, 200] },
-  pluto: { light: [202, 186, 166], mid: [150, 128, 110], dark: [78, 64, 58] },
+  mars: { light: [222, 152, 114], mid: [164, 94, 68], dark: [72, 38, 38], glow: [224, 158, 118] },
+  jupiter: { light: [232, 206, 170], mid: [184, 142, 106], dark: [88, 62, 52], glow: [226, 198, 158] },
+  saturn: { light: [236, 216, 174], mid: [194, 166, 124], dark: [94, 76, 58], glow: [232, 212, 168] },
+  neptune: { light: [118, 178, 240], mid: [54, 112, 198], dark: [22, 46, 112], glow: [110, 178, 244] },
+  pluto: { light: [230, 212, 192], mid: [168, 138, 120], dark: [76, 52, 54], glow: [148, 194, 246] },
 };
 
 interface Cfg {
@@ -76,11 +76,11 @@ interface Cfg {
 const CFG: Record<PlanetKind, Cfg> = {
   earth: { spin: 0.05, roll: 0.41, pitch: 0.16, limbQ: 0.14, soft: 0.2, gain: 1.1, amb: [0.012, 0.018, 0.034], tint: [0.34, 0.11, -0.05], relK: 0.42, glow: [118, 166, 214], rim: 0.6, rimPow: 3.4, halo: 0.55, haloH: 0.05, cloud: true, cloudSpin: 1.22, shear: 0.006, shearW: 0.4, shearK: 0.045, shearOn: "cloud" },
   moon: { spin: 0.02, roll: 0.08, pitch: 0.08, limbQ: 0.16, soft: 0.09, gain: 1.14, amb: [0.036, 0.052, 0.082], tint: [-0.02, 0.03, 0.12], relK: 0.52, glow: [196, 214, 240], rim: 0.22, rimPow: 3.4, halo: 0.24, haloH: 0.04 },
-  mars: { spin: 0.04, roll: 0.44, pitch: 0.12, limbQ: 0.15, soft: 0.05, gain: 1.05, amb: [0.016, 0.013, 0.014], tint: [-0.03, 0.01, 0.1], relK: 0.85, glow: [200, 154, 122], rim: 0.4, rimPow: 3.6, halo: 0.22, haloH: 0.04 },
-  jupiter: { spin: 0.08, roll: 0.04, pitch: 0.04, limbQ: 0.3, soft: 0.1, gain: 1.12, amb: [0.02, 0.018, 0.02], relK: 0, glow: [214, 190, 156], rim: 0.1, rimPow: 3, halo: 0.1, haloH: 0.03, shear: 0.012, shearW: 0.5, shearK: 0.11, shearOn: "ground" },
-  saturn: { spin: 0.06, roll: 0.32, pitch: 0.3, limbQ: 0.28, soft: 0.1, gain: 1.1, amb: [0.02, 0.018, 0.018], relK: 0, glow: [216, 198, 158], rim: 0.1, rimPow: 3, halo: 0.08, haloH: 0.03, shear: 0.006, shearW: 0.5, shearK: 0.09, shearOn: "ground", ring: true },
-  neptune: { spin: 0.04, roll: 0.2, pitch: 0.1, limbQ: 0.22, soft: 0.12, gain: 1.15, amb: [0.012, 0.018, 0.04], relK: 0, glow: [104, 150, 216], rim: 0.55, rimPow: 3, halo: 0.38, haloH: 0.06, shear: 0.008, shearW: 0.5, shearK: 0.1, shearOn: "ground" },
-  pluto: { spin: 0.025, roll: 0.2, pitch: 0.1, limbQ: 0.08, soft: 0.04, gain: 1.12, amb: [0.012, 0.011, 0.014], relK: 0.9, glow: [150, 170, 214], rim: 0.12, rimPow: 3.2, halo: 0.1, haloH: 0.07 },
+  mars: { spin: 0.04, roll: 0.44, pitch: 0.14, limbQ: 0.18, soft: 0.11, gain: 1.12, amb: [0.024, 0.018, 0.026], tint: [0.22, 0.06, -0.02], relK: 0.58, glow: [224, 158, 118], rim: 0.48, rimPow: 3.2, halo: 0.32, haloH: 0.048 },
+  jupiter: { spin: 0.08, roll: 0.05, pitch: 0.06, limbQ: 0.28, soft: 0.14, gain: 1.16, amb: [0.024, 0.02, 0.024], tint: [0.18, 0.08, -0.02], relK: 0, glow: [226, 198, 158], rim: 0.24, rimPow: 3.4, halo: 0.2, haloH: 0.04, shear: 0.012, shearW: 0.5, shearK: 0.11, shearOn: "ground" },
+  saturn: { spin: 0.06, roll: 0.32, pitch: 0.3, limbQ: 0.26, soft: 0.14, gain: 1.15, amb: [0.024, 0.022, 0.026], tint: [0.16, 0.1, 0.0], relK: 0, glow: [232, 212, 168], rim: 0.26, rimPow: 3.3, halo: 0.18, haloH: 0.038, shear: 0.006, shearW: 0.5, shearK: 0.09, shearOn: "ground", ring: true },
+  neptune: { spin: 0.04, roll: 0.22, pitch: 0.12, limbQ: 0.2, soft: 0.15, gain: 1.18, amb: [0.016, 0.028, 0.062], tint: [-0.04, 0.08, 0.24], relK: 0, glow: [110, 178, 244], rim: 0.62, rimPow: 2.9, halo: 0.44, haloH: 0.058, shear: 0.008, shearW: 0.5, shearK: 0.1, shearOn: "ground" },
+  pluto: { spin: 0.025, roll: 0.22, pitch: 0.12, limbQ: 0.14, soft: 0.1, gain: 1.16, amb: [0.022, 0.024, 0.038], tint: [-0.02, 0.06, 0.16], relK: 0.54, glow: [148, 194, 246], rim: 0.34, rimPow: 3.0, halo: 0.28, haloH: 0.068 },
 };
 
 /** 光源方向（视图空间：x 右、y 上、z 朝向观察者），光在左上前方 */
@@ -124,27 +124,29 @@ function getRingProfile(): RingProfile {
   const band = (rho: number, a: number, b: number, w = 0.012) => sstep(a - w, a + w, rho) * sstep(b + w, b - w, rho);
   for (let i = 0; i < RING_N; i++) {
     const rho = RING_IN + ((RING_OUT - RING_IN) * (i + 0.5)) / RING_N;
-    // 各环的基础厚度（C 环淡、B 环浓、卡西尼缝稀薄、A 环中等）
-    let tau = 0.04 * band(rho, 1.2, 1.26);
-    tau += (0.1 + 0.07 * vn(rho * 40)) * band(rho, 1.26, 1.52);
-    const bring = 0.55 + 0.5 * (vn(rho * 55) * 0.5 + 0.5) + 0.35 * Math.max(0, vn(rho * 130));
-    tau += bring * band(rho, 1.52, 1.95) * (0.6 + 0.5 * sstep(1.52, 1.7, rho));
-    tau += (0.06 + 0.04 * vn(rho * 90)) * band(rho, 1.95, 2.03, 0.006);
-    let a = (0.4 + 0.18 * vn(rho * 70)) * band(rho, 2.03, 2.27, 0.008);
-    a *= 1 - 0.95 * band(rho, 2.214, 2.222, 0.002) - 0.9 * band(rho, 2.262, 2.268, 0.0015);
+    // 各环的基础厚度（C 环薄纱、B 环璀璨浓密、卡西尼缝清冽分明、A 环温润、F 环纤细冰丝）
+    let tau = 0.045 * band(rho, 1.2, 1.26);
+    tau += (0.11 + 0.07 * vn(rho * 42)) * band(rho, 1.26, 1.52);
+    const bring = 0.62 + 0.52 * (vn(rho * 55) * 0.5 + 0.5) + 0.38 * Math.max(0, vn(rho * 130));
+    tau += bring * band(rho, 1.52, 1.945) * (0.65 + 0.45 * sstep(1.52, 1.68, rho));
+    tau += (0.018 + 0.016 * vn(rho * 90)) * band(rho, 1.945, 2.025, 0.004);
+    let a = (0.44 + 0.18 * vn(rho * 70)) * band(rho, 2.025, 2.27, 0.006);
+    a *= 1 - 0.97 * band(rho, 2.214, 2.223, 0.002) - 0.92 * band(rho, 2.262, 2.268, 0.0015);
     tau += a;
-    tau += 0.16 * Math.exp(-(((rho - 2.325) / 0.004) ** 2)); // F 环
+    tau += 0.22 * Math.exp(-(((rho - 2.325) / 0.0042) ** 2)); // F 环
     // 细密的小环缝：多尺度噪声调制
-    const fine = 1 + 0.4 * vn(rho * 190 + 7) + 0.28 * vn(rho * 520 + 3) + 0.18 * vn(rho * 1300 + 11);
-    tau *= Math.max(0.05, fine);
+    const fine = 1 + 0.38 * vn(rho * 190 + 7) + 0.28 * vn(rho * 520 + 3) + 0.18 * vn(rho * 1300 + 11);
+    tau *= Math.max(0.04, fine);
     tau0[i] = tau;
-    // 颜色：C 环偏灰褐，B 环米白，A 环偏暖
-    const kB = band(rho, 1.52, 1.95, 0.03);
-    const kA = band(rho, 2.03, 2.27, 0.03);
-    const br = 0.9 + 0.14 * vn(rho * 150 + 5);
-    r0[i] = (150 + 78 * kB + 52 * kA) * br;
-    g0[i] = (138 + 66 * kB + 46 * kA) * br;
-    b0[i] = (122 + 46 * kB + 32 * kA) * br;
+    // 颜色：C 环清冷蓝灰纱、B 环珠光香槟金白与细微暖金环纹、A 环象牙淡金
+    const kC = band(rho, 1.24, 1.52, 0.03);
+    const kB = band(rho, 1.52, 1.95, 0.025);
+    const kA = band(rho, 2.025, 2.27, 0.025);
+    const warmRinglet = 0.5 + 0.5 * vn(rho * 48 + 2);
+    const br = 0.94 + 0.14 * vn(rho * 150 + 5);
+    r0[i] = clamp((156 + 88 * kB + 66 * kA - 12 * kC + warmRinglet * 12 * kB) * br, 0, 255);
+    g0[i] = clamp((150 + 80 * kB + 60 * kA - 4 * kC + warmRinglet * 4 * kB) * br, 0, 255);
+    b0[i] = clamp((146 + 56 * kB + 46 * kA + 16 * kC - warmRinglet * 10 * kB) * br, 0, 255);
   }
   const mips = (a0: Float32Array) => {
     const out = [a0];
