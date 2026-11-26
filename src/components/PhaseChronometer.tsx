@@ -1,4 +1,13 @@
-import { useId, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { fmtClock } from "../data/bodies";
 import {
   emptyDailyPlan,
@@ -76,6 +85,47 @@ const BREAK_PALETTE = {
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
+const POS_STORAGE_KEY = "dsf_chrono_pos_v1";
+const VIEWPORT_PAD = 6;
+const DRAG_THRESHOLD = 3;
+
+interface DragPos {
+  x: number;
+  y: number;
+}
+
+function loadSavedPos(): DragPos | null {
+  try {
+    const raw = localStorage.getItem(POS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DragPos>;
+    if (typeof parsed.x === "number" && Number.isFinite(parsed.x) && typeof parsed.y === "number" && Number.isFinite(parsed.y)) {
+      return { x: parsed.x, y: parsed.y };
+    }
+  } catch {
+    // ignore storage errors in restricted iframes
+  }
+  return null;
+}
+
+function persistPos(pos: DragPos | null): void {
+  try {
+    if (pos) localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(pos));
+    else localStorage.removeItem(POS_STORAGE_KEY);
+  } catch {
+    // ignore storage errors in restricted iframes
+  }
+}
+
+function clampToViewport(x: number, y: number, w: number, h: number): DragPos {
+  const maxX = Math.max(VIEWPORT_PAD, window.innerWidth - w - VIEWPORT_PAD);
+  const maxY = Math.max(VIEWPORT_PAD, window.innerHeight - h - VIEWPORT_PAD);
+  return {
+    x: Math.min(Math.max(VIEWPORT_PAD, x), maxX),
+    y: Math.min(Math.max(VIEWPORT_PAD, y), maxY),
+  };
+}
+
 export function PhaseChronometer({
   dnd,
   lampOn,
@@ -85,6 +135,23 @@ export function PhaseChronometer({
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [idleMode, setIdleMode] = useState<"focus" | "break">("focus");
   const [collapsed, setCollapsed] = useState(false);
+  const [pos, setPos] = useState<DragPos | null>(loadSavedPos);
+  const shellRef = useRef<HTMLElement>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    offsetX: number;
+    offsetY: number;
+    w: number;
+    h: number;
+    x: number;
+    y: number;
+    active: boolean;
+    rafId: number;
+    cleanup: (() => void) | null;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
 
   const phase = useVoyage((s) => s.phase);
   const running = useVoyage((s) => s.running);
@@ -193,7 +260,184 @@ export function PhaseChronometer({
     voyage.stop();
   };
 
+  /* Keep dragged chronometer inside viewport bounds on resize or size change */
+  useLayoutEffect(() => {
+    if (!pos || dragRef.current?.active) return;
+    const el = shellRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const clamped = clampToViewport(pos.x, pos.y, rect.width, rect.height);
+    if (Math.abs(clamped.x - pos.x) > 0.5 || Math.abs(clamped.y - pos.y) > 0.5) {
+      setPos(clamped);
+      persistPos(clamped);
+    }
+  }, [pos, collapsed, phase, dnd]);
+
+  const hasPos = pos !== null;
+  useEffect(() => {
+    if (!hasPos) return;
+    const onResize = () => {
+      if (dragRef.current?.active) return;
+      const el = shellRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      setPos((cur) => {
+        if (!cur) return cur;
+        const clamped = clampToViewport(cur.x, cur.y, rect.width, rect.height);
+        if (Math.abs(clamped.x - cur.x) <= 0.5 && Math.abs(clamped.y - cur.y) <= 0.5) return cur;
+        persistPos(clamped);
+        return clamped;
+      });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [hasPos]);
+
+  /* Clean up any in-flight drag listeners if unmounted or DND hides the chronometer */
+  useEffect(() => {
+    return () => {
+      dragRef.current?.cleanup?.();
+      dragRef.current = null;
+    };
+  }, [dnd]);
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const el = shellRef.current;
+    if (!el) return;
+
+    dragRef.current?.cleanup?.();
+    const rect = el.getBoundingClientRect();
+    const state = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      w: rect.width,
+      h: rect.height,
+      x: rect.left,
+      y: rect.top,
+      active: false,
+      rafId: 0,
+      cleanup: null as (() => void) | null,
+    };
+
+    const applyTransform = () => {
+      state.rafId = 0;
+      const node = shellRef.current;
+      if (!node) return;
+      node.style.transform = `translate3d(${state.x}px, ${state.y}px, 0)`;
+    };
+
+    const onWinMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== state.pointerId) return;
+      const justActivated = !state.active;
+      if (justActivated) {
+        if (Math.hypot(ev.clientX - state.startX, ev.clientY - state.startY) < DRAG_THRESHOLD) return;
+        state.active = true;
+        suppressClickRef.current = true;
+      }
+
+      /* Prevent SpaceCanvas parallax/cursor hit-testing from churning while dragging */
+      ev.stopPropagation();
+
+      const next = clampToViewport(ev.clientX - state.offsetX, ev.clientY - state.offsetY, state.w, state.h);
+      state.x = next.x;
+      state.y = next.y;
+
+      if (justActivated) {
+        const node = shellRef.current;
+        if (node) {
+          node.dataset.dragging = "true";
+          node.style.left = "0px";
+          node.style.top = "0px";
+          node.style.bottom = "auto";
+          node.style.right = "auto";
+          node.style.transform = `translate3d(${state.x}px, ${state.y}px, 0)`;
+        }
+        document.documentElement.style.cursor = "grabbing";
+        document.body.style.userSelect = "none";
+        return;
+      }
+
+      if (!state.rafId) {
+        state.rafId = requestAnimationFrame(applyTransform);
+      }
+    };
+
+    const cleanup = () => {
+      if (state.rafId) {
+        cancelAnimationFrame(state.rafId);
+        state.rafId = 0;
+      }
+      window.removeEventListener("pointermove", onWinMove, true);
+      window.removeEventListener("pointerup", onWinUp, true);
+      window.removeEventListener("pointercancel", onWinUp, true);
+      const node = shellRef.current;
+      if (node) delete node.dataset.dragging;
+      document.documentElement.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+
+    const onWinUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== state.pointerId) return;
+      const wasActive = state.active;
+      const finalPos = { x: Math.round(state.x), y: Math.round(state.y) };
+      cleanup();
+      dragRef.current = null;
+      if (wasActive) {
+        const node = shellRef.current;
+        if (node) {
+          node.style.transform = `translate3d(${finalPos.x}px, ${finalPos.y}px, 0)`;
+        }
+        setPos(finalPos);
+        persistPos(finalPos);
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      }
+    };
+
+    state.cleanup = cleanup;
+    dragRef.current = state;
+    window.addEventListener("pointermove", onWinMove, true);
+    window.addEventListener("pointerup", onWinUp, true);
+    window.addEventListener("pointercancel", onWinUp, true);
+  };
+
+  const handleClickCapture = (e: ReactMouseEvent<HTMLElement>) => {
+    if (!suppressClickRef.current) return;
+    suppressClickRef.current = false;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleDockHome = () => {
+    const el = shellRef.current;
+    if (el) {
+      el.style.left = "";
+      el.style.top = "";
+      el.style.bottom = "";
+      el.style.right = "";
+      el.style.transform = "";
+    }
+    setPos(null);
+    persistPos(null);
+  };
+
   if (dnd) return null;
+
+  const activeDrag = dragRef.current?.active ? dragRef.current : null;
+  const anchorPos = activeDrag ?? pos;
+  const floatingStyle = anchorPos
+    ? {
+        left: 0,
+        top: 0,
+        bottom: "auto",
+        transform: `translate3d(${anchorPos.x}px, ${anchorPos.y}px, 0)`,
+      }
+    : undefined;
 
   /* ---------- Folded Pocket Brass Nixie Capsule ---------- */
   if (collapsed) {
@@ -201,9 +445,31 @@ export function PhaseChronometer({
     const miniCirc = 2 * Math.PI * miniR;
     return (
       <section
+        ref={shellRef}
         aria-label={t.timerAria}
-        className="absolute bottom-2.5 left-3 z-20 flex items-center gap-2 rounded-full border border-[#615241]/80 bg-gradient-to-b from-[#332c24] to-[#1e1a15] py-1 pl-1.5 pr-2 shadow-[0_6px_16px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,232,196,0.14)] md:bottom-3.5 md:left-4"
+        onPointerDown={handlePointerDown}
+        onClickCapture={handleClickCapture}
+        style={floatingStyle}
+        className={`chrono-shell chrono-chassis fixed z-20 flex cursor-grab select-none touch-none items-center gap-1.5 rounded-full border border-[#615241]/80 bg-gradient-to-b from-[#332c24] to-[#1e1a15] py-1 pl-2 pr-2 shadow-[0_6px_16px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,232,196,0.14)] ${
+          anchorPos ? "" : "bottom-2.5 left-3 md:bottom-3.5 md:left-4"
+        }`}
       >
+        {/* Knurled brass drag grip */}
+        <span
+          aria-hidden="true"
+          title={t.timerDragHint}
+          className="flex shrink-0 items-center text-[#94826b]/80"
+        >
+          <svg viewBox="0 0 8 14" className="h-3 w-2" fill="currentColor">
+            <circle cx="2" cy="3" r="1" />
+            <circle cx="6" cy="3" r="1" />
+            <circle cx="2" cy="7" r="1" />
+            <circle cx="6" cy="7" r="1" />
+            <circle cx="2" cy="11" r="1" />
+            <circle cx="6" cy="11" r="1" />
+          </svg>
+        </span>
+
         <button
           type="button"
           onClick={() => setCollapsed(false)}
@@ -244,6 +510,20 @@ export function PhaseChronometer({
         >
           {running ? t.timerStop : isPaused ? t.timerResume : t.timerStart}
         </button>
+
+        {pos && (
+          <button
+            type="button"
+            onClick={handleDockHome}
+            aria-label={t.timerDockHome}
+            title={t.timerDockHome}
+            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[#9d8c75] transition hover:bg-white/[0.08] hover:text-[#f0dbb8] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e2c28f]/60"
+          >
+            <svg viewBox="0 0 14 14" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M10.5 3.5L3.5 10.5M3.5 6.5v4h4" />
+            </svg>
+          </button>
+        )}
       </section>
     );
   }
@@ -251,18 +531,18 @@ export function PhaseChronometer({
   /* ---------- Handcrafted Brass & Bakelite Ship's Orrery Chronometer ---------- */
   return (
     <section
+      ref={shellRef}
       aria-label={t.timerAria}
-      className="absolute bottom-2 left-2.5 z-20 select-none md:bottom-3 md:left-4"
+      onPointerDown={handlePointerDown}
+      onClickCapture={handleClickCapture}
+      style={floatingStyle}
+      className={`chrono-shell fixed z-20 cursor-grab select-none touch-none ${
+        anchorPos ? "" : "bottom-2 left-2.5 md:bottom-3 md:left-4"
+      }`}
     >
-      {/* Cast desk shadow matching radio & coffee mug grounding */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-1.5 left-2 right-2 h-3 rounded-full bg-black/65 blur-[4px]"
-      />
-
       {/* Sculpted Bakelite & Aged-Brass Desk Instrument Chassis (compact ~224–238px wide) */}
       <div
-        className="relative w-[224px] overflow-hidden rounded-[14px] border bg-gradient-to-br from-[#3b332a] via-[#28231d] to-[#191613] p-[7px] shadow-[inset_0_1px_0_rgba(255,234,200,0.16),inset_0_-2px_6px_rgba(0,0,0,0.65),0_8px_22px_rgba(0,0,0,0.6)] transition-colors duration-500 md:w-[238px]"
+        className="chrono-chassis relative w-[224px] overflow-hidden rounded-[14px] border bg-gradient-to-br from-[#3b332a] via-[#28231d] to-[#191613] p-[7px] shadow-[inset_0_1px_0_rgba(255,234,200,0.16),inset_0_-2px_6px_rgba(0,0,0,0.65),0_10px_24px_rgba(0,0,0,0.68)] transition-colors duration-300 md:w-[238px]"
         style={{
           borderColor: highUrgency
             ? `rgba(246, 198, 126, ${(0.45 + urgency * 0.35).toFixed(2)})`
@@ -277,25 +557,52 @@ export function PhaseChronometer({
           />
         )}
 
-        {/* Top Machined Brass Crown Strip — Engraved Captain's Log Phase Nameplate */}
-        <div className="mb-1.5 flex items-center justify-between gap-1 px-0.5">
-          <button
-            type="button"
-            onClick={onOpenJournal}
-            title={`${phaseMeta.title} (${phaseMeta.window}) · ${t.timerOpenPlan}`}
-            className="group flex min-w-0 flex-1 items-center gap-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e2c28f]/60"
-          >
-            {/* Tiny engraved brass compass diamond */}
-            <svg viewBox="0 0 10 10" className="h-2.5 w-2.5 shrink-0" aria-hidden="true">
-              <path d="M5 0.5 L6.4 3.6 L9.5 5 L6.4 6.4 L5 9.5 L3.6 6.4 L0.5 5 L3.6 3.6 Z" fill={palette.accent} opacity="0.88" />
-            </svg>
-            <span className="truncate text-[10.5px] font-medium tracking-[0.04em] text-[#ead7b7] transition-colors group-hover:text-[#fff0d4]">
-              {phaseMeta.num} · {phaseMeta.title}
+        {/* Top Machined Brass Crown Strip — Grip + Engraved Captain's Log Phase Nameplate */}
+        <div className="mb-1.5 flex items-center justify-between gap-1 px-0.5" title={t.timerDragHint}>
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            {/* Subtle knurled brass drag grip */}
+            <span aria-hidden="true" className="flex shrink-0 items-center text-[#8c7b65]/80">
+              <svg viewBox="0 0 8 12" className="h-2.5 w-1.5" fill="currentColor">
+                <circle cx="2" cy="2.5" r="0.95" />
+                <circle cx="6" cy="2.5" r="0.95" />
+                <circle cx="2" cy="6" r="0.95" />
+                <circle cx="6" cy="6" r="0.95" />
+                <circle cx="2" cy="9.5" r="0.95" />
+                <circle cx="6" cy="9.5" r="0.95" />
+              </svg>
             </span>
-          </button>
 
-          {/* Engraved 6-phase micro-jewel bar + brass settings/fold screws */}
+            <button
+              type="button"
+              onClick={onOpenJournal}
+              title={`${phaseMeta.title} (${phaseMeta.window}) · ${t.timerOpenPlan}`}
+              className="group flex min-w-0 flex-1 items-center gap-1 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e2c28f]/60"
+            >
+              {/* Tiny engraved brass compass diamond */}
+              <svg viewBox="0 0 10 10" className="h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                <path d="M5 0.5 L6.4 3.6 L9.5 5 L6.4 6.4 L5 9.5 L3.6 6.4 L0.5 5 L3.6 3.6 Z" fill={palette.accent} opacity="0.88" />
+              </svg>
+              <span className="truncate text-[10.5px] font-medium tracking-[0.04em] text-[#ead7b7] transition-colors group-hover:text-[#fff0d4]">
+                {phaseMeta.num} · {phaseMeta.title}
+              </span>
+            </button>
+          </div>
+
+          {/* Brass utility screws: dock-home (when moved), settings, fold */}
           <div className="flex shrink-0 items-center gap-0.5">
+            {pos && (
+              <button
+                type="button"
+                onClick={handleDockHome}
+                aria-label={t.timerDockHome}
+                title={t.timerDockHome}
+                className="flex h-4 w-4 items-center justify-center rounded text-[#9d8c75] transition hover:bg-white/[0.06] hover:text-[#f0dbb8] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e2c28f]/60"
+              >
+                <svg viewBox="0 0 14 14" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M10.5 3.5L3.5 10.5M3.5 6.5v4h4" />
+                </svg>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenSettings}

@@ -264,6 +264,8 @@ export const UI = {
     timerOpenSettings: "Adjust durations in Voyage Log",
     timerCollapse: "Minimize clock",
     timerExpand: "Expand clock",
+    timerDragHint: "Drag anywhere on screen",
+    timerDockHome: "Return to bottom-left desk",
     timerRescueBadge: "Rescue",
     // Toolbar
     toolbarAria: "Toolbar",
@@ -439,6 +441,8 @@ export const UI = {
     timerOpenSettings: "在航行日志中调整时长",
     timerCollapse: "收起计时表",
     timerExpand: "展开计时表",
+    timerDragHint: "按住可拖到屏幕任意位置",
+    timerDockHome: "放回左下角操作台",
     timerRescueBadge: "急救",
     // Toolbar
     toolbarAria: "工具栏",

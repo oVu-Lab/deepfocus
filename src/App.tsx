@@ -317,13 +317,14 @@ export default function App() {
             onCup={onCup}
             onJournal={onJournal}
           />
-          <PhaseChronometer
-            dnd={dnd}
-            lampOn={lampOn}
-            onOpenJournal={() => setPanel("ritual")}
-            onOpenSettings={() => setPanel("log")}
-          />
         </section>
+
+        <PhaseChronometer
+          dnd={dnd}
+          lampOn={lampOn}
+          onOpenJournal={() => setPanel("ritual")}
+          onOpenSettings={() => setPanel("log")}
+        />
 
         {panel === "sound" && <SoundPanel onChannel={onChannel} onClose={() => setPanel(null)} />}
         {panel === "ritual" && <RitualPanel onClose={() => setPanel(null)} onWhisper={say} onSealReward={onSealReward} />}
