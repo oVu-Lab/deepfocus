@@ -156,12 +156,13 @@ export function Hud({ dnd, whisper, onOpenJournal }: HudProps) {
 
 /* ================= 顶部工具栏 ================= */
 
-export type PanelId = "sound" | "ritual" | "todo" | "album" | "log" | null;
+export type PanelId = "sound" | "ritual" | "todo" | "chart" | "album" | "log" | null;
 
 interface ToolbarProps {
   panel: PanelId;
   muted: boolean;
   newCards: boolean;
+  newConstellations?: boolean;
   journalPulse?: boolean;
   onPanel: (p: PanelId) => void;
   onDnd: () => void;
@@ -177,7 +178,7 @@ const icon = {
   strokeLinejoin: "round" as const,
 };
 
-export function Toolbar({ panel, muted, newCards, journalPulse, onPanel, onDnd }: ToolbarProps) {
+export function Toolbar({ panel, muted, newCards, newConstellations, journalPulse, onPanel, onDnd }: ToolbarProps) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
   const toggle = (p: Exclude<PanelId, null>) => onPanel(panel === p ? null : p);
@@ -219,6 +220,16 @@ export function Toolbar({ panel, muted, newCards, journalPulse, onPanel, onDnd }
           <path d="M9 6.5h11M9 12h11M9 17.5h11" />
           <path d="M3.8 6.5l1.1 1.1 2-2.2M3.8 12l1.1 1.1 2-2.2M3.8 17.5l1.1 1.1 2-2.2" />
         </svg>
+      </button>
+      <button className="tb relative" aria-label={t.tbChart} title={t.tbChart} aria-pressed={panel === "chart"} onClick={() => toggle("chart")}>
+        <svg {...icon}>
+          <path d="M5 16.5l4.2-6.2 5.4 2.2 4.4-6" />
+          <circle cx="5" cy="16.5" r="1.15" fill="currentColor" stroke="none" />
+          <circle cx="9.2" cy="10.3" r="1.25" fill="currentColor" stroke="none" />
+          <circle cx="14.6" cy="12.5" r="1.15" fill="currentColor" stroke="none" />
+          <circle cx="19" cy="6.5" r="1.4" fill="currentColor" stroke="none" />
+        </svg>
+        {newConstellations && <span className="dot" />}
       </button>
       <button className="tb relative" aria-label={t.tbAlbum} title={t.tbAlbum} aria-pressed={panel === "album"} onClick={() => toggle("album")}>
         <svg {...icon}>

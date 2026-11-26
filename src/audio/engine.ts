@@ -831,6 +831,27 @@ class AmbientEngine {
     }
   }
 
+  /** 轻触背景星图星座时的一段柔和星光琶音（复用现有 D 利底亚音阶，零额外常驻节点） */
+  constellation(idx: number, lit: boolean) {
+    if (!this.ready || this.muted) return;
+    const now = this.ctx.currentTime + 0.02;
+    if (!lit) {
+      this.bellNote(SPARK_NOTES[idx % SPARK_NOTES.length], 0.36, now);
+      return;
+    }
+    const base = idx % (SPARK_NOTES.length - 2);
+    const notes = [SPARK_NOTES[base], SPARK_NOTES[base + 1], SPARK_NOTES[base + 2]];
+    notes.forEach((n, i) => this.bellNote(n, 0.52 - i * 0.08, now + i * 0.16));
+  }
+
+  /** 在星图观测盘中轻触单颗星辰时的清脆星光单音 */
+  starNote(starIdx: number, lit: boolean) {
+    if (!this.ready || this.muted) return;
+    const now = this.ctx.currentTime + 0.015;
+    const note = SPARK_NOTES[starIdx % SPARK_NOTES.length];
+    this.bellNote(note, lit ? 0.56 : 0.28, now);
+  }
+
   private pageTurn(t: number) {
     const s = this.ctx.createBufferSource();
     s.buffer = this.tuneBuf;

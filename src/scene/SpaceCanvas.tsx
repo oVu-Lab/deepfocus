@@ -1,7 +1,14 @@
 import { useEffect, useRef } from "react";
 import { BODIES, originIdx, targetIdx } from "../data/bodies";
+import {
+  CONSTELLATIONS,
+  getConsistencyStats,
+  getConstellationProgress,
+  type StarChartMode,
+} from "../data/constellations";
 import { getSave } from "../game/save";
 import { voyage } from "../game/voyage";
+import { UI } from "../i18n";
 import { drawRock, drawSphere, makeRocks, rng } from "./bodyDraw";
 
 const TAU = Math.PI * 2;
@@ -10,10 +17,20 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const frac = (v: number) => v - Math.floor(v);
 
+export interface ConstellationPulseReq {
+  id: string;
+  key: number;
+  celebration?: boolean;
+}
+
 interface Props {
   windowRef: React.RefObject<HTMLDivElement | null>;
   reduced: boolean;
+  dnd: boolean;
+  selectedConstellationId: string | null;
+  pulseConstellation: ConstellationPulseReq | null;
   onPoke: (kind: "rock" | "station") => void;
+  onSelectConstellation: (id: string | null) => void;
 }
 
 interface Star {
@@ -237,12 +254,101 @@ const NEBULA_SPECS: { col: [number, number, number]; seed: number; cx: number; c
   { col: [134, 104, 70], seed: 34, cx: 0.9, cy: 0.2, size: 0.8, ax: 0.04, ay: 0.05, fx: 1 / 139, fy: 1 / 173, ph: 5, a: 0.3 },
 ];
 
-export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
+interface PreChartStar {
+  x: number;
+  y: number;
+  mag: number;
+  c: 0 | 1 | 2 | 3;
+  alpha: boolean;
+}
+
+interface PreChartEdge {
+  a: number;
+  b: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+interface ChartLayoutItem {
+  idx: number;
+  id: string;
+  stars: PreChartStar[];
+  edges: PreChartEdge[];
+  cx: number;
+  cy: number;
+  alphaIdx: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/** 连续专注天数共鸣色调（0 银白星辉 → 3 天顶暖金） */
+const RESONANCE_LINE_RGB: readonly [number, number, number][] = [
+  [192, 212, 238],
+  [212, 214, 224],
+  [230, 208, 170],
+  [242, 216, 162],
+];
+
+function distToSegSq(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-4) {
+    const ex = px - x1;
+    const ey = py - y1;
+    return ex * ex + ey * ey;
+  }
+  const t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+  const projX = x1 + t * dx;
+  const projY = y1 + t * dy;
+  const ex = px - projX;
+  const ey = py - projY;
+  return ex * ex + ey * ey;
+}
+
+export default function SpaceCanvas({
+  windowRef,
+  reduced,
+  dnd,
+  selectedConstellationId,
+  pulseConstellation,
+  onPoke,
+  onSelectConstellation,
+}: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const propsRef = useRef({ reduced, onPoke });
-  useEffect(() => {
-    propsRef.current = { reduced, onPoke };
+  const propsRef = useRef({
+    reduced,
+    dnd,
+    selectedConstellationId,
+    onPoke,
+    onSelectConstellation,
   });
+  useEffect(() => {
+    propsRef.current = {
+      reduced,
+      dnd,
+      selectedConstellationId,
+      onPoke,
+      onSelectConstellation,
+    };
+  });
+
+  const externalPulseRef = useRef<{ idx: number; key: number; celebration: boolean } | null>(null);
+  useEffect(() => {
+    if (!pulseConstellation) return;
+    const idx = CONSTELLATIONS.findIndex((c) => c.id === pulseConstellation.id);
+    if (idx >= 0) {
+      externalPulseRef.current = {
+        idx,
+        key: pulseConstellation.key,
+        celebration: !!pulseConstellation.celebration,
+      };
+    }
+  }, [pulseConstellation]);
 
   useEffect(() => {
     const canvas = ref.current!;
@@ -333,6 +439,82 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       farCtxB.globalAlpha = 1;
     };
 
+    let chartLayout: ChartLayoutItem[] = [];
+    const buildChartLayout = () => {
+      if (!W || !H) {
+        chartLayout = [];
+        return;
+      }
+      const unit = Math.min(W * 0.92, H * 1.38);
+      const padX = Math.max(22, W * 0.025);
+      const topLimit = Math.max(54, H * 0.085);
+      const bottomLimit = Math.max(topLimit + 80, H * 0.65);
+
+      chartLayout = CONSTELLATIONS.map((c, idx) => {
+        const ax = c.ax * W;
+        const ay = c.ay * H;
+        const rad = c.scale * unit;
+        let sumX = 0;
+        let sumY = 0;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        let alphaIdx = 0;
+
+        const stars: PreChartStar[] = c.stars.map((s, si) => {
+          const x = clamp(ax + s.x * rad, padX, W - padX);
+          const y = clamp(ay + s.y * rad, topLimit, bottomLimit);
+          sumX += x;
+          sumY += y;
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+          if (s.alpha) alphaIdx = si;
+          return { x, y, mag: s.mag, c: s.c, alpha: !!s.alpha };
+        });
+
+        const edges: PreChartEdge[] = [];
+        for (let ei = 0; ei < c.edges.length; ei++) {
+          const [a, b] = c.edges[ei];
+          const sa = stars[a];
+          const sb = stars[b];
+          const dx = sb.x - sa.x;
+          const dy = sb.y - sa.y;
+          const len = Math.hypot(dx, dy);
+          if (len < 1) continue;
+          const gapA = 4.5 + sa.mag * 2.4;
+          const gapB = 4.5 + sb.mag * 2.4;
+          if (len <= gapA + gapB + 2) continue;
+          const inv = 1 / len;
+          edges.push({
+            a,
+            b,
+            x1: sa.x + dx * inv * gapA,
+            y1: sa.y + dy * inv * gapA,
+            x2: sb.x - dx * inv * gapB,
+            y2: sb.y - dy * inv * gapB,
+          });
+        }
+
+        const n = Math.max(1, stars.length);
+        return {
+          idx,
+          id: c.id,
+          stars,
+          edges,
+          cx: sumX / n,
+          cy: sumY / n,
+          alphaIdx,
+          minX: minX - 28,
+          minY: minY - 28,
+          maxX: maxX + 28,
+          maxY: maxY + 28,
+        };
+      });
+    };
+
     const resizeCanvas = () => {
       const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const nextW = canvas.clientWidth;
@@ -356,6 +538,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       bg.addColorStop(1, "#0a1019");
       bgGrad = bg;
       buildFarStarLayers();
+      buildChartLayout();
     };
     resizeCanvas();
     updateVr();
@@ -415,6 +598,22 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     let hits: Hit[] = [];
     let hitEnabled = false;
     let hoverHit = false;
+
+    // 星座星图缓存状态（零每帧额外绘制开销；仅在 sessions/mode/focusHistory 变化时随背景重绘一次）
+    let lastChartSessions = -1;
+    let lastChartMode: StarChartMode | "" = "";
+    let lastChartHistRef: Record<string, number> | null = null;
+    let lastChartTodaySessions = -1;
+    let cachedResonanceTier: 0 | 1 | 2 | 3 = 0;
+
+    // 交互高亮状态（仅在悬停、选中或刚点亮脉冲时绘制单个目标星座）
+    let hoveredChartIdx = -1;
+    let lastDrawnHoverIdx = -1;
+    let hoverFade = 0;
+    let lastHandledPulseKey = -1;
+    let activePulse: { idx: number; t0: number; dur: number; celebration: boolean } | null = null;
+    let lastBackdropOffX = 0;
+    let lastBackdropOffY = 0;
 
     // 当勿扰模式触发舷窗尺寸过渡时，仅追踪舷窗自身的布局属性过渡并同步刷新 vr
     const winEl = windowRef.current;
@@ -541,7 +740,295 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       ctx.globalAlpha = 1;
     };
 
-    const renderBackdrop = () => {
+    /**
+     * 静态星图层：直接烘焙到 backdropCanvas（每 2 秒最多重绘一次或脏标记触发），
+     * 正常专注帧中 0 额外 GPU 填充率与 0 额外 draw call。
+     */
+    const drawConstellationBase = (bc: CanvasRenderingContext2D, sessions: number, mode: StarChartMode, tier: 0 | 1 | 2 | 3) => {
+      if (!chartLayout.length) return;
+      const [lr, lg, lb] = RESONANCE_LINE_RGB[tier];
+      const showLines = mode !== "stars";
+      const litLineAlpha = mode === "clear" ? 0.3 : 0.165;
+      const kindlingLineAlpha = mode === "clear" ? 0.18 : 0.105;
+
+      // 1. 批量绘制所有已点亮星座的留白星线（单次 stroke）
+      if (showLines) {
+        bc.save();
+        bc.lineCap = "round";
+        bc.lineWidth = mode === "clear" ? 0.9 : 0.72;
+        bc.strokeStyle = `rgba(${lr},${lg},${lb},${litLineAlpha})`;
+        bc.beginPath();
+        let hasLitSeg = false;
+        for (let i = 0; i < chartLayout.length; i++) {
+          const item = chartLayout[i];
+          const prog = getConstellationProgress(i, sessions);
+          if (prog.state !== "lit") continue;
+          for (let ei = 0; ei < item.edges.length; ei++) {
+            const e = item.edges[ei];
+            bc.moveTo(e.x1, e.y1);
+            bc.lineTo(e.x2, e.y2);
+            hasLitSeg = true;
+          }
+        }
+        if (hasLitSeg) bc.stroke();
+
+        // 2. 批量绘制当前正在点亮中的前沿星座已连通线段（单次 stroke）
+        bc.strokeStyle = `rgba(${lr},${lg},${lb},${kindlingLineAlpha})`;
+        bc.lineWidth = 0.65;
+        bc.beginPath();
+        let hasKindlingSeg = false;
+        for (let i = 0; i < chartLayout.length; i++) {
+          const item = chartLayout[i];
+          const prog = getConstellationProgress(i, sessions);
+          if (prog.state !== "kindling" || prog.litStars < 2) continue;
+          for (let ei = 0; ei < item.edges.length; ei++) {
+            const e = item.edges[ei];
+            if (e.a < prog.litStars && e.b < prog.litStars) {
+              bc.moveTo(e.x1, e.y1);
+              bc.lineTo(e.x2, e.y2);
+              hasKindlingSeg = true;
+            }
+          }
+        }
+        if (hasKindlingSeg) bc.stroke();
+
+        // 清晰模式下为前沿星座未点亮部分绘制极淡虚线星轨，保持柔和不抢戏
+        if (mode === "clear") {
+          bc.setLineDash([2.5, 5]);
+          bc.strokeStyle = `rgba(${lr},${lg},${lb},0.075)`;
+          bc.lineWidth = 0.6;
+          bc.beginPath();
+          let hasPreview = false;
+          for (let i = 0; i < chartLayout.length; i++) {
+            const item = chartLayout[i];
+            const prog = getConstellationProgress(i, sessions);
+            if (prog.state !== "kindling") continue;
+            for (let ei = 0; ei < item.edges.length; ei++) {
+              const e = item.edges[ei];
+              if (e.a >= prog.litStars || e.b >= prog.litStars) {
+                bc.moveTo(e.x1, e.y1);
+                bc.lineTo(e.x2, e.y2);
+                hasPreview = true;
+              }
+            }
+          }
+          if (hasPreview) bc.stroke();
+          bc.setLineDash([]);
+        }
+        bc.restore();
+      }
+
+      // 3. 使用预渲染星点与光晕贴图绘制星座星辰（零渐变分配）
+      const glintBoost = mode === "clear" ? 1.15 : 1;
+      bc.save();
+      bc.strokeStyle = `rgba(${lr},${lg},${lb},0.22)`;
+      bc.lineWidth = 0.65;
+      bc.beginPath();
+      let hasCross = false;
+
+      for (let i = 0; i < chartLayout.length; i++) {
+        const item = chartLayout[i];
+        const prog = getConstellationProgress(i, sessions);
+        for (let si = 0; si < item.stars.length; si++) {
+          const s = item.stars[si];
+          const isLit = si < prog.litStars;
+          if (isLit) {
+            const haloSize = (7.5 + s.mag * 13.5) * glintBoost;
+            const useWarm = s.c >= 2 || (tier >= 2 && s.alpha);
+            bc.globalAlpha = clamp((0.16 + s.mag * 0.24) * glintBoost, 0, 0.55);
+            bc.drawImage(useWarm ? glowWarm : glowCool, s.x - haloSize * 0.5, s.y - haloSize * 0.5, haloSize, haloSize);
+
+            const dotSz = 1.9 + s.mag * 2.1;
+            bc.globalAlpha = clamp(0.64 + s.mag * 0.34, 0, 0.98);
+            bc.drawImage(starDots[s.c], s.x - dotSz * 0.5, s.y - dotSz * 0.5, dotSz, dotSz);
+
+            if (s.alpha && s.mag >= 0.88) {
+              const L = 4.2 + s.mag * 4.4;
+              bc.moveTo(s.x - L, s.y);
+              bc.lineTo(s.x + L, s.y);
+              bc.moveTo(s.x, s.y - L * 0.82);
+              bc.lineTo(s.x, s.y + L * 0.82);
+              hasCross = true;
+            }
+          } else {
+            // 未点亮的星座星辰仅作为极柔和的深空背景星融入银河，不制造线框杂讯
+            const dotSz = 1.25 + s.mag * 1.1;
+            bc.globalAlpha = prog.state === "kindling" ? 0.22 + s.mag * 0.16 : 0.15 + s.mag * 0.14;
+            bc.drawImage(starDots[s.c], s.x - dotSz * 0.5, s.y - dotSz * 0.5, dotSz, dotSz);
+          }
+        }
+      }
+      if (hasCross) {
+        bc.globalAlpha = 0.32;
+        bc.stroke();
+      }
+      bc.globalAlpha = 1;
+      bc.restore();
+    };
+
+    /**
+     * 交互式单星座高亮层：仅在悬停、选中或短暂点亮脉冲时绘制目标星座（≤10 条线 + ≤10 个贴图）。
+     * 无交互且无脉冲时直接首行返回，稳态每帧开销严格为 0。
+     */
+    const drawConstellationHighlight = (
+      idx: number,
+      strength: number,
+      pulseElapsed: number | null,
+      pulseDur: number,
+      celebration: boolean,
+      sessions: number,
+      tier: 0 | 1 | 2 | 3,
+      offX: number,
+      offY: number
+    ) => {
+      const item = chartLayout[idx];
+      if (!item || strength <= 0.005) return;
+      const prog = getConstellationProgress(idx, sessions);
+      const [lr, lg, lb] = RESONANCE_LINE_RGB[tier];
+      const useGold = celebration || tier >= 2;
+      const ar = useGold ? 238 : lr;
+      const ag = useGold ? 212 : lg;
+      const ab = useGold ? 166 : lb;
+      const starN = item.stars.length;
+      const waveT = pulseElapsed !== null ? clamp(pulseElapsed / Math.max(0.01, pulseDur), 0, 1) : -1;
+      const waveHead = waveT >= 0 ? waveT * (starN + 1.4) : -10;
+
+      ctx.save();
+      ctx.translate(-offX, -offY);
+      ctx.lineCap = "round";
+
+      // 已点亮连线柔光加强
+      if (prog.litStars >= 2 || celebration) {
+        ctx.strokeStyle = `rgba(${ar},${ag},${ab},${clamp(0.36 * strength, 0, 0.56)})`;
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        let anyLit = false;
+        for (let ei = 0; ei < item.edges.length; ei++) {
+          const e = item.edges[ei];
+          if (e.a < prog.litStars && e.b < prog.litStars) {
+            ctx.moveTo(e.x1, e.y1);
+            ctx.lineTo(e.x2, e.y2);
+            anyLit = true;
+          }
+        }
+        if (anyLit) ctx.stroke();
+      }
+
+      // 未点亮星轨在悬停/选中时以极细虚线隐约浮现，满足探索与测绘感
+      if (prog.state !== "lit") {
+        ctx.setLineDash([2.5, 4.5]);
+        ctx.strokeStyle = `rgba(${lr},${lg},${lb},${clamp(0.22 * strength, 0, 0.34)})`;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        let anyUnlit = false;
+        for (let ei = 0; ei < item.edges.length; ei++) {
+          const e = item.edges[ei];
+          if (e.a >= prog.litStars || e.b >= prog.litStars) {
+            ctx.moveTo(e.x1, e.y1);
+            ctx.lineTo(e.x2, e.y2);
+            anyUnlit = true;
+          }
+        }
+        if (anyUnlit) ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 星辰柔光与顺序涟漪
+      for (let si = 0; si < starN; si++) {
+        const s = item.stars[si];
+        const isLit = si < prog.litStars;
+        const distWave = waveT >= 0 ? Math.abs(waveHead - si) : 99;
+        const ripple = distWave < 1.35 ? (1 - distWave / 1.35) * (1 - waveT * 0.35) : 0;
+        const glowBoost = strength * (isLit ? 0.36 : 0.16) + ripple * (celebration ? 0.58 : 0.42);
+        const haloSz = (12 + s.mag * 16) * (1 + ripple * 0.55);
+        ctx.globalAlpha = clamp(glowBoost, 0, 0.78);
+        ctx.drawImage(
+          s.c >= 2 || useGold ? glowWarm : glowCool,
+          s.x - haloSz * 0.5,
+          s.y - haloSz * 0.5,
+          haloSz,
+          haloSz
+        );
+
+        const dotSz = (isLit ? 2.4 : 1.7) + s.mag * 2.1 + ripple * 0.8;
+        ctx.globalAlpha = clamp((isLit ? 0.82 : 0.42) * strength + ripple * 0.4, 0, 1);
+        ctx.drawImage(starDots[s.c], s.x - dotSz * 0.5, s.y - dotSz * 0.5, dotSz, dotSz);
+
+        // 点击/解锁时的细微星环涟漪
+        if (ripple > 0.08 && !propsRef.current.reduced) {
+          const ringR = 3.5 + (1 - ripple) * (celebration ? 15 : 11);
+          ctx.globalAlpha = ripple * (celebration ? 0.52 : 0.36);
+          ctx.strokeStyle = `rgba(${ar},${ag},${ab},1)`;
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, ringR, 0, TAU);
+          ctx.stroke();
+        }
+      }
+
+      // 主星周围的精细断续天文测绘角标（与小行星测绘语言统一）
+      const alphaStar = item.stars[item.alphaIdx];
+      if (alphaStar) {
+        const rArc = 9.5 + alphaStar.mag * 2.5;
+        ctx.globalAlpha = clamp(0.32 * strength, 0, 0.45);
+        ctx.strokeStyle = `rgba(${ar},${ag},${ab},1)`;
+        ctx.lineWidth = 0.8;
+        for (let q = 0; q < 4; q++) {
+          const a0 = q * (Math.PI / 2) + 0.32;
+          ctx.beginPath();
+          ctx.arc(alphaStar.x, alphaStar.y, rArc, a0, a0 + 0.44);
+          ctx.stroke();
+        }
+      }
+
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    };
+
+    /** 仅在悬停星座时于其侧旁呈现一行极轻的天文标注（无框、零常驻文字噪音） */
+    const drawConstellationLabel = (
+      idx: number,
+      alpha: number,
+      sessions: number,
+      vr: VR,
+      offX: number,
+      offY: number
+    ) => {
+      const item = chartLayout[idx];
+      if (!item || alpha <= 0.02) return;
+      const def = CONSTELLATIONS[idx];
+      const prog = getConstellationProgress(idx, sessions);
+      const lang = getSave().lang;
+      const ui = UI[lang];
+      const name = def.text[lang].name;
+      const status =
+        prog.state === "lit"
+          ? `${prog.litStars}/${prog.totalStars}`
+          : prog.state === "kindling"
+            ? `${prog.litStars}/${prog.totalStars} · ${ui.chartRemaining(prog.remainingSessions)}`
+            : ui.chartUnlocksAt(def.unlockSessions);
+
+      const labelText = `${name}  ·  ${status}`;
+      ctx.save();
+      ctx.font = '400 11.5px "Noto Sans SC", "PingFang SC", system-ui, -apple-system, sans-serif';
+      const tw = ctx.measureText(labelText).width;
+      const pad = 16;
+      const rawX = item.cx - offX;
+      const rawY = item.maxY - 14 - offY;
+      const lx = clamp(rawX, vr.x + tw * 0.5 + pad, vr.x + vr.w - tw * 0.5 - pad);
+      const ly = clamp(rawY, vr.y + 22, vr.y + vr.h - 22);
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.globalAlpha = clamp(alpha * 0.88, 0, 0.92);
+      ctx.shadowColor = "rgba(4,6,10,0.92)";
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = prog.state === "lit" ? "#e0d2ba" : "#b8c7d8";
+      ctx.fillText(labelText, lx, ly);
+      ctx.restore();
+    };
+
+    const renderBackdrop = (sessions: number, mode: StarChartMode, tier: 0 | 1 | 2 | 3) => {
       const bc = backdropCtx;
       bc.save();
       bc.setTransform(dpr, 0, 0, dpr, backdropPadPx, backdropPadPx);
@@ -585,6 +1072,8 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         bc.drawImage(gx.warm ? glowWarm : glowCool, -sz / 6, -sz / 6, sz / 3, sz / 3);
         bc.restore();
       }
+
+      drawConstellationBase(bc, sessions, mode, tier);
       bc.restore();
       backdropValid = true;
       lastBackdropT = tt;
@@ -1087,11 +1576,43 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         ctx.clip();
       }
 
+      // 检测星图进度或显示模式变化（3 次原始值/引用比较，零分配）
+      if (
+        sv.sessions !== lastChartSessions ||
+        sv.starChartMode !== lastChartMode ||
+        sv.focusHistory !== lastChartHistRef ||
+        sv.today.sessions !== lastChartTodaySessions
+      ) {
+        lastChartSessions = sv.sessions;
+        lastChartMode = sv.starChartMode;
+        lastChartHistRef = sv.focusHistory;
+        lastChartTodaySessions = sv.today.sessions;
+        cachedResonanceTier = getConsistencyStats(sv.focusHistory, sv.today.date, sv.today.sessions).resonanceTier;
+        backdropValid = false;
+      }
+
+      // 接收外部星图定位 / 新星座点亮脉冲请求
+      const extPulse = externalPulseRef.current;
+      if (extPulse && extPulse.key !== lastHandledPulseKey) {
+        lastHandledPulseKey = extPulse.key;
+        activePulse = {
+          idx: extPulse.idx,
+          t0: real,
+          dur: extPulse.celebration ? 4.2 : 2.4,
+          celebration: extPulse.celebration,
+        };
+      }
+      if (activePulse && real - activePulse.t0 >= activePulse.dur) {
+        activePulse = null;
+      }
+
       if (!backdropValid || Math.abs(tt - lastBackdropT) >= 2.0) {
-        renderBackdrop();
+        renderBackdrop(sv.sessions, sv.starChartMode, cachedResonanceTier);
       }
       const offPxX = clamp(Math.round(par.x * W * 0.009 * dpr), -backdropPadPx, backdropPadPx);
       const offPxY = clamp(Math.round(par.y * H * 0.009 * dpr), -backdropPadPx, backdropPadPx);
+      lastBackdropOffX = offPxX / dpr;
+      lastBackdropOffY = offPxY / dpr;
       if (clipped) {
         const dx = Math.max(0, Math.floor(vr.x * dpr));
         const dy = Math.max(0, Math.floor(vr.y * dpr));
@@ -1106,6 +1627,65 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         const sx = clamp(backdropPadPx + offPxX, 0, backdropCanvas.width - canvas.width);
         const sy = clamp(backdropPadPx + offPxY, 0, backdropCanvas.height - canvas.height);
         ctx.drawImage(backdropCanvas, sx, sy, canvas.width, canvas.height, 0, 0, W, H);
+      }
+
+      // 交互态单星座高亮（仅在悬停/选中/脉冲时绘制，稳态 0 开销；位于行星与空间站之后，保持深空纵深）
+      const selId = propsRef.current.selectedConstellationId;
+      const selectedIdx = selId ? CONSTELLATIONS.findIndex((c) => c.id === selId) : -1;
+      if (hoveredChartIdx >= 0) {
+        lastDrawnHoverIdx = hoveredChartIdx;
+        hoverFade = Math.min(1, hoverFade + dt * 6.5);
+      } else if (hoverFade > 0) {
+        hoverFade = Math.max(0, hoverFade - dt * 5.2);
+        if (hoverFade === 0) lastDrawnHoverIdx = -1;
+      }
+
+      const pulseIdx = activePulse ? activePulse.idx : -1;
+      const pulseElapsed = activePulse ? real - activePulse.t0 : null;
+      const pulseDur = activePulse ? activePulse.dur : 2.4;
+      const pulseCel = activePulse ? activePulse.celebration : false;
+
+      if (selectedIdx >= 0) {
+        const isSamePulse = pulseIdx === selectedIdx;
+        drawConstellationHighlight(
+          selectedIdx,
+          1,
+          isSamePulse ? pulseElapsed : null,
+          pulseDur,
+          isSamePulse && pulseCel,
+          sv.sessions,
+          cachedResonanceTier,
+          lastBackdropOffX,
+          lastBackdropOffY
+        );
+      }
+      if (lastDrawnHoverIdx >= 0 && lastDrawnHoverIdx !== selectedIdx && hoverFade > 0.01) {
+        const isSamePulse = pulseIdx === lastDrawnHoverIdx;
+        drawConstellationHighlight(
+          lastDrawnHoverIdx,
+          hoverFade,
+          isSamePulse ? pulseElapsed : null,
+          pulseDur,
+          isSamePulse && pulseCel,
+          sv.sessions,
+          cachedResonanceTier,
+          lastBackdropOffX,
+          lastBackdropOffY
+        );
+      }
+      if (pulseIdx >= 0 && pulseIdx !== selectedIdx && pulseIdx !== lastDrawnHoverIdx) {
+        const env = pulseElapsed !== null ? Math.sin(clamp(pulseElapsed / pulseDur, 0, 1) * Math.PI) : 0;
+        drawConstellationHighlight(
+          pulseIdx,
+          env * 0.9,
+          pulseElapsed,
+          pulseDur,
+          pulseCel,
+          sv.sessions,
+          cachedResonanceTier,
+          lastBackdropOffX,
+          lastBackdropOffY
+        );
       }
 
       drawStars(vr, !clipped);
@@ -1152,6 +1732,11 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       drawHero(vr, e);
       hitEnabled = live.phase !== "focus" && e > 0.85;
 
+      // 悬停星座时的轻声标注（位于前景之上以保持清晰，勿扰模式隐藏）
+      if (lastDrawnHoverIdx >= 0 && lastDrawnHoverIdx !== selectedIdx && hoverFade > 0.02 && !propsRef.current.dnd) {
+        drawConstellationLabel(lastDrawnHoverIdx, hoverFade, sv.sessions, vr, lastBackdropOffX, lastBackdropOffY);
+      }
+
       if (vgGrad) {
         ctx.fillStyle = vgGrad;
         if (clipped) ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
@@ -1184,11 +1769,73 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       }
       return best;
     };
+
+    const findConstellationHit = (px: number, py: number): number => {
+      if (propsRef.current.dnd || !chartLayout.length) return -1;
+      const vr = cachedVr;
+      if (px < vr.x || px > vr.x + vr.w || py < vr.y || py > vr.y + vr.h) return -1;
+      const sx = px + lastBackdropOffX;
+      const sy = py + lastBackdropOffY;
+      let bestIdx = -1;
+      let bestScore = Infinity;
+
+      for (let i = 0; i < chartLayout.length; i++) {
+        const item = chartLayout[i];
+        if (sx < item.minX || sx > item.maxX || sy < item.minY || sy > item.maxY) continue;
+
+        let localMinSq = Infinity;
+        for (let si = 0; si < item.stars.length; si++) {
+          const st = item.stars[si];
+          const dx = sx - st.x;
+          const dy = sy - st.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < localMinSq) localMinSq = dSq;
+        }
+        // 星点附近 24px 直接命中
+        if (localMinSq <= 24 * 24 && localMinSq < bestScore) {
+          bestScore = localMinSq;
+          bestIdx = i;
+          continue;
+        }
+        // 连线附近 14px 命中
+        for (let ei = 0; ei < item.edges.length; ei++) {
+          const e = item.edges[ei];
+          const dSq = distToSegSq(sx, sy, e.x1, e.y1, e.x2, e.y2);
+          if (dSq <= 14 * 14 && dSq < bestScore) {
+            bestScore = dSq;
+            bestIdx = i;
+          }
+        }
+      }
+      return bestIdx;
+    };
+
     const onMove = (ev: PointerEvent) => {
       par.tx = clamp((ev.clientX / Math.max(1, W) - 0.5) * 2, -1, 1);
       par.ty = clamp((ev.clientY / Math.max(1, H) - 0.5) * 2, -1, 1);
+
+      if (ev.target !== canvas) {
+        hoveredChartIdx = -1;
+        if (hoverHit) {
+          hoverHit = false;
+          canvas.style.cursor = "default";
+        }
+        return;
+      }
+
       const h = findHit(ev.clientX, ev.clientY);
-      const over = !!h;
+      if (h) {
+        hoveredChartIdx = -1;
+        if (!hoverHit) {
+          hoverHit = true;
+          canvas.style.cursor = "pointer";
+        }
+        return;
+      }
+
+      const cIdx = findConstellationHit(ev.clientX, ev.clientY);
+      hoveredChartIdx = cIdx;
+      const over = cIdx >= 0;
       if (over !== hoverHit) {
         hoverHit = over;
         canvas.style.cursor = over ? "pointer" : "default";
@@ -1197,6 +1844,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     const onLeave = () => {
       par.tx = 0;
       par.ty = 0;
+      hoveredChartIdx = -1;
     };
     const onWheel = (ev: WheelEvent) => {
       const scale = ev.deltaMode === 1 ? 24 : ev.deltaMode === 2 ? Math.max(200, H) : 1;
@@ -1218,13 +1866,23 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     };
     const onClick = (ev: MouseEvent) => {
       const h = findHit(ev.clientX, ev.clientY);
-      if (!h) return;
-      if (h.kind === "rock") {
-        rockT0[h.idx] = real;
-        propsRef.current.onPoke("rock");
-      } else {
-        stationT0 = real;
-        propsRef.current.onPoke("station");
+      if (h) {
+        if (h.kind === "rock") {
+          rockT0[h.idx] = real;
+          propsRef.current.onPoke("rock");
+        } else {
+          stationT0 = real;
+          propsRef.current.onPoke("station");
+        }
+        return;
+      }
+
+      const cIdx = findConstellationHit(ev.clientX, ev.clientY);
+      if (cIdx >= 0) {
+        activePulse = { idx: cIdx, t0: real, dur: 2.4, celebration: false };
+        propsRef.current.onSelectConstellation(CONSTELLATIONS[cIdx].id);
+      } else if (propsRef.current.selectedConstellationId) {
+        propsRef.current.onSelectConstellation(null);
       }
     };
     window.addEventListener("pointermove", onMove, { passive: true });

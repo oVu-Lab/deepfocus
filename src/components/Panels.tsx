@@ -6,13 +6,22 @@ import { DEBUG, updateSave, useSave, type Volumes } from "../game/save";
 import { BODY_TEXT, CHANNEL_TEXT, UI, fmtDurationLocalized, fmtKmLocalized } from "../i18n";
 import { getRitualUI } from "../ritualI18n";
 
-export function Drawer({ title, onClose, compact = false, wide = false, journal = false, children }: { title: string; onClose: () => void; compact?: boolean; wide?: boolean; journal?: boolean; children: ReactNode }) {
+export function Drawer({ title, onClose, compact = false, wide = false, journal = false, atlas = false, children }: { title: string; onClose: () => void; compact?: boolean; wide?: boolean; journal?: boolean; atlas?: boolean; children: ReactNode }) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
   return (
-    <aside className={`drawer${compact ? " drawer-compact" : ""}${wide ? " drawer-wide" : ""}${journal ? " drawer-journal" : ""}`} role="dialog" aria-label={title}>
-      <header className="flex items-center justify-between gap-2 px-4 pb-2 pt-3.5">
-        <h2 className="text-[13px] font-medium tracking-[0.18em] text-[#b9c3cd]">{title}</h2>
+    <aside className={`drawer${compact ? " drawer-compact" : ""}${wide ? " drawer-wide" : ""}${journal ? " drawer-journal" : ""}${atlas ? " drawer-atlas" : ""}`} role="dialog" aria-label={title}>
+      <header className={`flex items-center justify-between gap-2 px-4 pb-2 pt-3.5${atlas ? " border-b border-[#d8b27f]/12" : ""}`}>
+        <div className="flex items-center gap-2">
+          {atlas && (
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 text-[#d8b27f]/85" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.5" strokeOpacity="0.65" />
+              <path d="M8 1.2v2.1M8 12.7v2.1M1.2 8h2.1M12.7 8h2.1" strokeLinecap="round" />
+              <path d="M8 4.4l1.1 2.5L11.6 8 9.1 9.1 8 11.6 6.9 9.1 4.4 8l2.5-1.1z" fill="currentColor" fillOpacity="0.35" stroke="none" />
+            </svg>
+          )}
+          <h2 className={`text-[13px] font-medium tracking-[0.18em] ${atlas ? "text-[#e5d2b2]" : "text-[#b9c3cd]"}`}>{title}</h2>
+        </div>
         <button
           onClick={onClose}
           aria-label={t.closePanel}
@@ -435,6 +444,12 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
 
       <Toggle label={t.setAutoPause} desc={t.setAutoPauseDesc} on={s.autoPause} onChange={(v) => updateSave({ autoPause: v })} />
       <Toggle label={t.setShowTime} desc={t.setShowTimeDesc} on={s.showTime} onChange={(v) => updateSave({ showTime: v })} />
+      <Toggle
+        label={t.setStarChart}
+        desc={t.setStarChartDesc}
+        on={s.starChartMode !== "stars"}
+        onChange={(v) => updateSave({ starChartMode: v ? "subtle" : "stars" })}
+      />
       {reduced && <p className="mt-2 text-[11px] text-[#667480]">{t.setReducedMotion}</p>}
     </Drawer>
   );

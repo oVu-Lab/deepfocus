@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { StarChartMode } from "../data/constellations";
 import type { Lang } from "../i18n";
 import { emptyDailyPlan, sanitizeDailyPlan, type DailyPlan } from "./ritual";
 
@@ -36,6 +37,8 @@ export interface SaveData {
   breakMin: number;
   autoPause: boolean;
   showTime: boolean;
+  /** 背景星座星图显示档位：subtle（默认柔和连线）/ clear（清晰观测）/ stars（仅星点） */
+  starChartMode: StarChartMode;
   vol: Volumes;
   muted: boolean;
   channel: number;
@@ -47,6 +50,8 @@ export interface SaveData {
   totalFocusSec: number;
   sessions: number;
   today: Today;
+  /** 按日期记录每日完成的专注段数（保留最近 365 天，用于长期连续性与星图共鸣） */
+  focusHistory: Record<string, number>;
   unlockedAt: Record<string, number>;
   /** 浇水次数，决定叶子数量与是否开花 */
   waters: number;
@@ -54,6 +59,8 @@ export interface SaveData {
   lampOn: boolean;
   todos: Todo[];
   seenCards: number;
+  /** 已查看的已点亮星座数 */
+  seenConstellations: number;
   /** 是否已看过舰长手账首次功能导览 */
   seenJournalGuide: boolean;
   /** 按日期存储的 24 小时航行规程（保留最近 30 天 + 明天） */
@@ -71,6 +78,7 @@ function fresh(): SaveData {
     breakMin: 5,
     autoPause: true,
     showTime: true,
+    starChartMode: "subtle",
     vol: { master: 0.75, music: 0.75, engine: 0.08, pad: 0.06, spark: 0.08 },
     muted: false,
     channel: 0,
@@ -80,11 +88,13 @@ function fresh(): SaveData {
     totalFocusSec: 0,
     sessions: 0,
     today: { date: dayKey(), focusSec: 0, km: 0, sessions: 0 },
+    focusHistory: {},
     unlockedAt: { earth: Date.now() },
     waters: 0,
     lampOn: true,
     todos: [],
     seenCards: 1,
+    seenConstellations: 1,
     seenJournalGuide: false,
     dailyPlans: {},
   };
@@ -114,6 +124,21 @@ function sanitizeDailyPlans(raw: unknown): Record<string, DailyPlan> {
   return out;
 }
 
+function sanitizeFocusHistory(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, number> = {};
+  const now = Date.now();
+  const maxAgeMs = 370 * 24 * 60 * 60 * 1000;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const ms = parseDayKeyMs(k);
+    if (ms === null) continue;
+    if (now - ms > maxAgeMs) continue;
+    const n = Math.round(num(v, 0, 0, 500));
+    if (n > 0) out[k] = n;
+  }
+  return out;
+}
+
 function load(): SaveData {
   const base = fresh();
   try {
@@ -122,6 +147,10 @@ function load(): SaveData {
     const p = JSON.parse(raw) as Partial<SaveData>;
     const vol = (p.vol ?? {}) as Partial<Volumes>;
     const today = (p.today ?? {}) as Partial<Today>;
+    const chartMode: StarChartMode =
+      p.starChartMode === "subtle" || p.starChartMode === "clear" || p.starChartMode === "stars"
+        ? p.starChartMode
+        : base.starChartMode;
     return {
       v: 1,
       lang: p.lang === "zh" || p.lang === "en" ? p.lang : base.lang,
@@ -129,6 +158,7 @@ function load(): SaveData {
       breakMin: num(p.breakMin, base.breakMin, 1, 60),
       autoPause: typeof p.autoPause === "boolean" ? p.autoPause : base.autoPause,
       showTime: typeof p.showTime === "boolean" ? p.showTime : base.showTime,
+      starChartMode: chartMode,
       vol: {
         master: num(vol.master, base.vol.master, 0, 1),
         music: num(vol.music, base.vol.music, 0, 1),
@@ -152,6 +182,7 @@ function load(): SaveData {
               sessions: Math.round(num(today.sessions, 0, 0)),
             }
           : base.today,
+      focusHistory: sanitizeFocusHistory(p.focusHistory),
       unlockedAt: { ...base.unlockedAt, ...(p.unlockedAt ?? {}) },
       waters: Math.round(num(p.waters, 0, 0)),
       lampOn: typeof p.lampOn === "boolean" ? p.lampOn : base.lampOn,
@@ -161,6 +192,7 @@ function load(): SaveData {
             .map((t) => ({ id: String(t.id), text: t.text, done: !!t.done }))
         : [],
       seenCards: Math.round(num(p.seenCards, 1, 0)),
+      seenConstellations: Math.round(num(p.seenConstellations, 1, 0)),
       seenJournalGuide: typeof p.seenJournalGuide === "boolean" ? p.seenJournalGuide : base.seenJournalGuide,
       dailyPlans: sanitizeDailyPlans(p.dailyPlans),
     };

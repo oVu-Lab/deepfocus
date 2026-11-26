@@ -472,6 +472,56 @@ button:disabled {
   background: linear-gradient(to bottom, transparent, rgba(216, 178, 127, 0.16) 15%, rgba(216, 178, 127, 0.12) 85%, transparent);
   pointer-events: none;
 }
+.drawer.drawer-atlas {
+  width: min(444px, calc(100vw - 20px));
+  background:
+    radial-gradient(ellipse 90% 42% at 50% 6%, rgba(92, 134, 196, 0.13), transparent 66%),
+    radial-gradient(ellipse 68% 36% at 88% 4%, rgba(216, 178, 127, 0.085), transparent 64%),
+    radial-gradient(ellipse 80% 44% at 15% 100%, rgba(124, 152, 204, 0.07), transparent 72%),
+    linear-gradient(175deg, rgba(11, 16, 28, 0.98) 0%, rgba(8, 12, 21, 0.985) 55%, rgba(6, 9, 16, 0.99) 100%);
+  border-color: rgba(216, 178, 127, 0.18);
+  box-shadow:
+    0 20px 56px rgba(0, 0, 0, 0.64),
+    inset 0 1px 0 rgba(236, 206, 162, 0.11),
+    inset 0 0 28px rgba(72, 108, 168, 0.07);
+}
+.drawer.drawer-atlas::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 9px;
+  width: 1px;
+  background: linear-gradient(to bottom, transparent, rgba(216, 178, 127, 0.2) 18%, rgba(143, 176, 201, 0.14) 82%, transparent);
+  pointer-events: none;
+}
+.atlas-reticle-spin {
+  animation: dial-spin-cw 44s linear infinite;
+}
+.atlas-reticle-ccw {
+  animation: dial-spin-ccw 62s linear infinite;
+}
+.atlas-beacon {
+  animation: atlas-beacon 2.8s ease-in-out infinite;
+}
+.atlas-star-twinkle {
+  animation: dial-twinkle 5.8s ease-in-out infinite;
+}
+.atlas-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: atlas-ping 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.atlas-trace-edge {
+  stroke-dasharray: 240;
+  stroke-dashoffset: 240;
+  animation: atlas-trace-draw 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.atlas-star-bloom {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: atlas-star-bloom 0.62s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
 .journal-input {
   width: 100%;
   background: transparent;
@@ -520,7 +570,8 @@ button:disabled {
   stroke-width: 1;
 }
 @media (max-width: 560px) {
-  .drawer.drawer-wide {
+  .drawer.drawer-wide,
+  .drawer.drawer-atlas {
     width: auto;
   }
 }
@@ -661,6 +712,30 @@ button:disabled {
   backdrop-filter: blur(8px);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
   animation: toast-in 1.4s ease both;
+}
+
+/* 背景星图星座轻浮详情卡（舷窗左上，不遮挡中下 HUD、左下计时仪与右侧抽屉） */
+.constellation-card {
+  position: absolute;
+  z-index: 24;
+  top: calc(var(--top-h) + 14px);
+  left: 22px;
+  width: min(296px, calc(100vw - 44px));
+  padding: 14px 16px;
+  background: rgba(11, 15, 22, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+  animation: page-in 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@media (max-width: 560px) {
+  .constellation-card {
+    left: 14px;
+    right: 14px;
+    width: auto;
+    top: calc(var(--top-h) + 10px);
+  }
 }
 
 .dnd-exit {
@@ -1017,6 +1092,45 @@ button:disabled {
   }
 }
 
+@keyframes atlas-beacon {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+@keyframes atlas-ping {
+  0% {
+    transform: scale(0.42);
+    opacity: 0.92;
+  }
+  100% {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
+@keyframes atlas-trace-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes atlas-star-bloom {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.25;
+  }
+  55% {
+    transform: scale(1.65);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+}
+
 /* ============ 减少动态效果 ============ */
 .app[data-reduced="true"] .steam {
   animation-duration: 30s;
@@ -1036,7 +1150,12 @@ button:disabled {
 .app[data-reduced="true"] .chrono-vernier,
 .app[data-reduced="true"] .chrono-core-breath,
 .app[data-reduced="true"] .chrono-core-urgent,
-.app[data-reduced="true"] .chrono-colon {
+.app[data-reduced="true"] .chrono-colon,
+.app[data-reduced="true"] .constellation-card,
+.app[data-reduced="true"] .atlas-reticle-spin,
+.app[data-reduced="true"] .atlas-reticle-ccw,
+.app[data-reduced="true"] .atlas-beacon,
+.app[data-reduced="true"] .atlas-star-twinkle {
   animation: none;
 }
 .app[data-reduced="true"] .leaf {

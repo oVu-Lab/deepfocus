@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from "react";
 import { BODIES, N, targetIdx } from "../data/bodies";
-import { DEBUG, flushSave, getSave, updateSave } from "./save";
+import { getNewlyUnlockedConstellation } from "../data/constellations";
+import { DEBUG, dayKey, flushSave, getSave, updateSave } from "./save";
 
 export type Phase = "idle" | "focus" | "rest";
 
 export type VoyageEvent =
   | { type: "depart"; auto: boolean }
-  | { type: "arrive"; idx: number; isNew: boolean }
+  | { type: "arrive"; idx: number; isNew: boolean; newConstellationId?: string }
   | { type: "breakStart" }
   | { type: "restEnd" }
   | { type: "pause"; auto: boolean }
@@ -280,11 +281,19 @@ class Voyage {
       const idx = arrived % N;
       const body = BODIES[idx];
       const isNew = arrived <= N - 1 && !s.unlockedAt[body.id];
+      const prevSessions = s.sessions;
+      const nextSessions = prevSessions + 1;
+      const unlockedConstellation = getNewlyUnlockedConstellation(prevSessions, nextSessions);
+      const todayKey = dayKey();
       updateSave((st) => ({
         arrived,
         legFrac: 0,
         sessions: st.sessions + 1,
         today: { ...st.today, sessions: st.today.sessions + 1 },
+        focusHistory: {
+          ...st.focusHistory,
+          [todayKey]: (st.focusHistory[todayKey] ?? 0) + 1,
+        },
         unlockedAt: isNew ? { ...st.unlockedAt, [body.id]: Date.now() } : st.unlockedAt,
       }));
       flushSave();
@@ -297,7 +306,7 @@ class Voyage {
       this.running = true;
       this.autoPaused = false;
       this.publish();
-      this.emit({ type: "arrive", idx, isNew });
+      this.emit({ type: "arrive", idx, isNew, newConstellationId: unlockedConstellation?.id });
     } else if (this.phase === "rest") {
       this.emit({ type: "restEnd" });
       this.phase = "idle";

@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { audio } from "./audio/engine";
 import { AlbumPanel } from "./components/AlbumPanel";
+import { ConstellationCard } from "./components/ConstellationCard";
 import { Hud, Toolbar, type PanelId } from "./components/Hud";
 import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { PhaseChronometer } from "./components/PhaseChronometer";
 import { RitualPanel } from "./components/RitualPanel";
+import { StarChartPanel } from "./components/StarChartPanel";
 import { BODIES, CHANNELS, N, targetIdx } from "./data/bodies";
+import {
+  CONSTELLATIONS,
+  getActiveFrontierIndex,
+  getConstellationProgress,
+  getLitConstellationCount,
+} from "./data/constellations";
 import { emptyDailyPlan, getCurrentPhase, getHudAnchor, getPhaseProgress, shiftDayKey } from "./game/ritual";
 import { DEBUG, getSave, updateSave, useSave } from "./game/save";
 import { voyage } from "./game/voyage";
 import { BODY_TEXT, CHANNEL_TEXT, UI } from "./i18n";
 import { getRitualUI } from "./ritualI18n";
 import Cockpit, { BLOOM_AT } from "./scene/Cockpit";
-import SpaceCanvas from "./scene/SpaceCanvas";
+import SpaceCanvas, { type ConstellationPulseReq } from "./scene/SpaceCanvas";
 
 const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
 
@@ -42,6 +50,8 @@ export default function App() {
   const [whisper, setWhisper] = useState({ text: "", key: 0 });
   const [toast, setToast] = useState<Toast | null>(null);
   const [albumFocus, setAlbumFocus] = useState<string | null>(null);
+  const [selectedConstellationId, setSelectedConstellationId] = useState<string | null>(null);
+  const [pulseConstellation, setPulseConstellation] = useState<ConstellationPulseReq | null>(null);
   const [waterKey, setWaterKey] = useState(0);
   const [radioKey, setRadioKey] = useState(0);
   const [sipKey, setSipKey] = useState(0);
@@ -58,6 +68,8 @@ export default function App() {
   const lampOn = useSave((s) => s.lampOn);
   const cardCount = useSave((s) => Math.min(N, Object.keys(s.unlockedAt).length));
   const seenCards = useSave((s) => s.seenCards);
+  const litConstellations = useSave((s) => getLitConstellationCount(s.sessions));
+  const seenConstellations = useSave((s) => s.seenConstellations);
   const dailyPlans = useSave((s) => s.dailyPlans);
 
   const todayPlan = dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
@@ -111,7 +123,21 @@ export default function App() {
           const bName = BODY_TEXT[b.id][l].name;
           audio.setPhase("rest");
           audio.arrive(b.chord);
-          say(ui.arriveWhisper(bName));
+          if (e.newConstellationId) {
+            const cDef = CONSTELLATIONS.find((c) => c.id === e.newConstellationId);
+            setPulseConstellation({ id: e.newConstellationId, key: Date.now(), celebration: true });
+            if (cDef) {
+              say(ui.chartWhisperUnlocked(cDef.text[l].name));
+            } else {
+              say(ui.arriveWhisper(bName));
+            }
+          } else {
+            const frontier = CONSTELLATIONS[getActiveFrontierIndex(s.sessions)];
+            if (frontier) {
+              setPulseConstellation({ id: frontier.id, key: Date.now(), celebration: false });
+            }
+            say(ui.arriveWhisper(bName));
+          }
           if (e.isNew) setToast({ id: Date.now(), title: ui.arriveToastTitle(bName), sub: ui.arriveToastSub, cardId: b.id });
           break;
         }
@@ -154,6 +180,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (panel) setPanel(null);
+        else if (selectedConstellationId) setSelectedConstellationId(null);
         else if (dnd) setDnd(false);
         return;
       }
@@ -166,7 +193,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [panel, dnd, started]);
+  }, [panel, selectedConstellationId, dnd, started]);
 
   /* ---------- 提示条自动淡出 ---------- */
   useEffect(() => {
@@ -258,15 +285,54 @@ export default function App() {
     setRadioKey((k) => k + 1);
   }, []);
 
+  const onSelectConstellation = useCallback(
+    (id: string | null) => {
+      setSelectedConstellationId(id);
+      if (!id) return;
+      const idx = CONSTELLATIONS.findIndex((c) => c.id === id);
+      if (idx < 0) return;
+      const s = getSave();
+      const ui = UI[s.lang];
+      const def = CONSTELLATIONS[idx];
+      const prog = getConstellationProgress(idx, s.sessions);
+      audio.constellation(idx, prog.litStars > 0);
+      const cText = def.text[s.lang];
+      if (prog.state === "lit") say(ui.chartWhisperLit(cText.name, cText.alphaStar));
+      else if (prog.state === "kindling") say(ui.chartWhisperKindling(cText.name, prog.remainingSessions));
+      else say(ui.chartWhisperUncharted(cText.name, def.unlockSessions));
+    },
+    [say]
+  );
+
+  const onPulseConstellation = useCallback((id: string) => {
+    const idx = CONSTELLATIONS.findIndex((c) => c.id === id);
+    if (idx < 0) return;
+    const s = getSave();
+    const prog = getConstellationProgress(idx, s.sessions);
+    audio.constellation(idx, prog.litStars > 0);
+    setPulseConstellation({ id, key: Date.now() });
+  }, []);
+
   const enterDnd = () => {
     setPanel(null);
+    setSelectedConstellationId(null);
     setDnd(true);
   };
 
   return (
     <div className="app" data-started={started} data-dnd={dnd} data-reduced={reduced} data-lamp={lampOn}>
       <div className="scene-fade">
-        {started && <SpaceCanvas windowRef={windowRef} reduced={reduced} onPoke={onPoke} />}
+        {started && (
+          <SpaceCanvas
+            windowRef={windowRef}
+            reduced={reduced}
+            dnd={dnd}
+            selectedConstellationId={selectedConstellationId}
+            pulseConstellation={pulseConstellation}
+            onPoke={onPoke}
+            onSelectConstellation={onSelectConstellation}
+          />
+        )}
 
         {/* 舷窗：窗外为 canvas，窗内叠加计时与操作 */}
         <div ref={windowRef} className="scene-window">
@@ -287,6 +353,7 @@ export default function App() {
             panel={panel}
             muted={muted}
             newCards={cardCount > seenCards}
+            newConstellations={litConstellations > seenConstellations}
             journalPulse={journalPulse}
             onPanel={(p) => {
               if (p !== "album") setAlbumFocus(null);
@@ -326,9 +393,29 @@ export default function App() {
           onOpenSettings={() => setPanel("log")}
         />
 
+        {selectedConstellationId && !dnd && panel !== "chart" && (
+          <ConstellationCard
+            constellationId={selectedConstellationId}
+            onClose={() => setSelectedConstellationId(null)}
+            onOpenAtlas={() => setPanel("chart")}
+            onPulse={onPulseConstellation}
+          />
+        )}
+
         {panel === "sound" && <SoundPanel onChannel={onChannel} onClose={() => setPanel(null)} />}
         {panel === "ritual" && <RitualPanel onClose={() => setPanel(null)} onWhisper={say} onSealReward={onSealReward} />}
         {panel === "todo" && <TodoPanel onClose={() => setPanel(null)} />}
+        {panel === "chart" && (
+          <StarChartPanel
+            selectedId={selectedConstellationId}
+            onSelect={(id) => setSelectedConstellationId(id)}
+            onPulse={onPulseConstellation}
+            onClose={() => {
+              setPanel(null);
+              setSelectedConstellationId(null);
+            }}
+          />
+        )}
         {panel === "album" && <AlbumPanel focusId={albumFocus} onClose={() => { setPanel(null); setAlbumFocus(null); }} />}
         {panel === "log" && <LogPanel reduced={reduced} onClose={() => setPanel(null)} />}
 
