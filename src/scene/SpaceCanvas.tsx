@@ -280,13 +280,58 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       }
     };
 
+    const BACKDROP_PAD = 24;
     const backdropCanvas = document.createElement("canvas");
     const backdropCtx = backdropCanvas.getContext("2d", { alpha: false })!;
+    const farCanvasA = document.createElement("canvas");
+    const farCtxA = farCanvasA.getContext("2d")!;
+    const farCanvasB = document.createElement("canvas");
+    const farCtxB = farCanvasB.getContext("2d")!;
+    let backdropPadPx = 0;
     let backdropValid = false;
     let lastBackdropT = -999;
-    let lastBackdropPx = -999;
-    let lastBackdropPy = -999;
     let lastVrChange = -999;
+
+    const buildFarStarLayers = () => {
+      if (!W || !H) return;
+      const cw = canvas.width;
+      const ch = canvas.height;
+      farCanvasA.width = cw;
+      farCanvasA.height = ch;
+      farCanvasB.width = cw;
+      farCanvasB.height = ch;
+      farCtxA.setTransform(dpr, 0, 0, dpr, 0, 0);
+      farCtxB.setTransform(dpr, 0, 0, dpr, 0, 0);
+      farCtxA.clearRect(0, 0, W, H);
+      farCtxB.clearRect(0, 0, W, H);
+
+      const k = clamp((W * H) / (1280 * 700), 0.4, 1.3);
+      const farN = Math.min(FAR.length, Math.floor(900 * k));
+      let colorA = -1;
+      let colorB = -1;
+      for (let i = 0; i < farN; i++) {
+        const s = FAR[i];
+        const x = s.x * W;
+        const y = s.y * H;
+        if ((i & 1) === 0) {
+          if (s.c !== colorA) {
+            colorA = s.c;
+            farCtxA.fillStyle = STAR_SOLID[colorA];
+          }
+          farCtxA.globalAlpha = s.a;
+          farCtxA.fillRect(x, y, s.size, s.size);
+        } else {
+          if (s.c !== colorB) {
+            colorB = s.c;
+            farCtxB.fillStyle = STAR_SOLID[colorB];
+          }
+          farCtxB.globalAlpha = s.a;
+          farCtxB.fillRect(x, y, s.size, s.size);
+        }
+      }
+      farCtxA.globalAlpha = 1;
+      farCtxB.globalAlpha = 1;
+    };
 
     const resizeCanvas = () => {
       const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -302,13 +347,15 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       H = nextH;
       canvas.width = nextCw;
       canvas.height = nextCh;
-      backdropCanvas.width = nextCw;
-      backdropCanvas.height = nextCh;
+      backdropPadPx = Math.round(BACKDROP_PAD * dpr);
+      backdropCanvas.width = nextCw + backdropPadPx * 2;
+      backdropCanvas.height = nextCh + backdropPadPx * 2;
       backdropValid = false;
       const bg = backdropCtx.createLinearGradient(0, 0, 0, H);
       bg.addColorStop(0, "#05070b");
       bg.addColorStop(1, "#0a1019");
       bgGrad = bg;
+      buildFarStarLayers();
     };
     resizeCanvas();
     updateVr();
@@ -360,7 +407,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     let d = live0.phase === "focus" ? 0 : 1;
     let prevPhase = live0.phase;
     let oFrom = { x: 0, y: 0, r: 0 };
-    const par = { x: 0, y: 0, tx: 0, ty: 0 };
+    const par = { x: 0, y: 0, tx: 0, ty: 0, sx: 0, sy: 0, scrollBaseY: 0 };
     const meteors: { x: number; y: number; vx: number; vy: number; life: number; max: number; len: number }[] = [];
     let nextMeteor = 7 + Math.random() * 9;
     let stationT0 = -999;
@@ -404,34 +451,59 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     };
 
     /* ---------- 子绘制 ---------- */
+    const drawTiledLayer = (img: HTMLCanvasElement, oxNorm: number, oyNorm: number, alpha: number, minX: number, maxX: number, minY: number, maxY: number) => {
+      const ox = frac(oxNorm) * W;
+      const oy = frac(oyNorm) * H;
+      ctx.globalAlpha = alpha;
+      const xs0 = ox;
+      const xs1 = ox - W;
+      const ys0 = oy;
+      const ys1 = oy - H;
+      if (xs0 < maxX && xs0 + W > minX) {
+        if (ys0 < maxY && ys0 + H > minY) ctx.drawImage(img, xs0, ys0, W, H);
+        if (oy > 0.01 && ys1 < maxY && ys1 + H > minY) ctx.drawImage(img, xs0, ys1, W, H);
+      }
+      if (ox > 0.01 && xs1 < maxX && xs1 + W > minX) {
+        if (ys0 < maxY && ys0 + H > minY) ctx.drawImage(img, xs1, ys0, W, H);
+        if (oy > 0.01 && ys1 < maxY && ys1 + H > minY) ctx.drawImage(img, xs1, ys1, W, H);
+      }
+    };
+
     const drawStars = (vr: VR, fullViewport: boolean) => {
-      const k = clamp(((fullViewport ? W : vr.w) * (fullViewport ? H : vr.h)) / (1280 * 700), 0.4, 1.3);
       const minX = fullViewport ? -16 : vr.x - 16;
       const maxX = fullViewport ? W + 16 : vr.x + vr.w + 16;
       const minY = fullViewport ? -16 : vr.y - 16;
       const maxY = fullViewport ? H + 16 : vr.y + vr.h + 16;
 
-      // FAR：按色温直接复用 solid fillStyle + globalAlpha，零字符串分配
-      const farN = Math.min(FAR.length, Math.floor(900 * k));
-      let curColor = -1;
-      for (let i = 0; i < farN; i++) {
-        const s = FAR[i];
-        const x = frac(s.x - drift * 0.00045 + par.x * 0.004) * W;
-        const y = frac(s.y + drift * 0.0001125 + par.y * 0.0045) * H;
-        if (x < minX || x > maxX || y < minY || y > maxY) continue;
-        if (s.c !== curColor) {
-          curColor = s.c;
-          ctx.fillStyle = STAR_SOLID[curColor];
-        }
-        ctx.globalAlpha = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
-        ctx.fillRect(x, y, s.size, s.size);
-      }
+      // FAR：使用预渲染双层平铺离屏贴图替代每帧 900 次 Math.sin + fillRect，同时提供两档深空视差层次
+      drawTiledLayer(
+        farCanvasA,
+        -drift * 0.00038 - par.x * 0.012,
+        drift * 0.000095 - par.y * 0.012,
+        0.84 + 0.16 * Math.sin(tt * 0.52),
+        minX,
+        maxX,
+        minY,
+        maxY
+      );
+      drawTiledLayer(
+        farCanvasB,
+        -drift * 0.00056 - par.x * 0.018,
+        drift * 0.00014 - par.y * 0.018,
+        0.84 + 0.16 * Math.cos(tt * 0.41 + 0.9),
+        minX,
+        maxX,
+        minY,
+        maxY
+      );
 
       // MID：使用预渲染圆点贴图替代 320 次 arc/fill 路径重建
+      const midOx = -drift * 0.0011 - par.x * 0.03;
+      const midOy = drift * 0.000275 - par.y * 0.03;
       for (let i = 0; i < MID.length; i++) {
         const s = MID[i];
-        const x = frac(s.x - drift * 0.0011 + par.x * 0.01) * W;
-        const y = frac(s.y + drift * 0.000275 + par.y * 0.01) * H;
+        const x = frac(s.x + midOx) * W;
+        const y = frac(s.y + midOy) * H;
         if (x < minX || x > maxX || y < minY || y > maxY) continue;
         ctx.globalAlpha = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
         const dsz = s.size * 1.6;
@@ -439,10 +511,12 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       }
 
       // NEAR：光晕 + 核心 + 十字星芒
+      const nearOx = -drift * 0.0026 - par.x * 0.052;
+      const nearOy = drift * 0.00065 - par.y * 0.048;
       for (let i = 0; i < NEAR.length; i++) {
         const s = NEAR[i];
-        const x = frac(s.x - drift * 0.0026 + par.x * 0.022) * W;
-        const y = frac(s.y + drift * 0.00065 + par.y * 0.02) * H;
+        const x = frac(s.x + nearOx) * W;
+        const y = frac(s.y + nearOy) * H;
         if (x < minX || x > maxX || y < minY || y > maxY) continue;
         const a = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
         ctx.globalAlpha = a * 0.55;
@@ -470,16 +544,16 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     const renderBackdrop = () => {
       const bc = backdropCtx;
       bc.save();
-      bc.setTransform(dpr, 0, 0, dpr, 0, 0);
+      bc.setTransform(dpr, 0, 0, dpr, backdropPadPx, backdropPadPx);
       bc.fillStyle = bgGrad ?? "#05070b";
-      bc.fillRect(0, 0, W, H);
+      bc.fillRect(-BACKDROP_PAD, -BACKDROP_PAD, W + BACKDROP_PAD * 2, H + BACKDROP_PAD * 2);
 
       const big = Math.max(W, H);
       if (milky) {
         const mwW = big * 1.75;
         const mwH = mwW * 0.3;
         bc.save();
-        bc.translate(W * 0.52 + par.x * W * 0.003 + Math.sin(tt / 190) * W * 0.012, H * 0.4 + par.y * H * 0.003);
+        bc.translate(W * 0.52 + Math.sin(tt / 190) * W * 0.012, H * 0.4);
         bc.rotate(-0.44 + Math.sin(tt / 260) * 0.012);
         bc.globalCompositeOperation = "lighter";
         bc.globalAlpha = 0.9;
@@ -490,16 +564,16 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       for (const n of nebulae) {
         if (!n.img) continue;
         const sz = big * n.size;
-        const x = (n.cx + Math.sin(tt * n.fx * TAU + n.ph) * n.ax) * W + par.x * W * 0.004;
-        const y = (n.cy + Math.cos(tt * n.fy * TAU + n.ph) * n.ay) * H + par.y * H * 0.004;
+        const x = (n.cx + Math.sin(tt * n.fx * TAU + n.ph) * n.ax) * W;
+        const y = (n.cy + Math.cos(tt * n.fy * TAU + n.ph) * n.ay) * H;
         bc.globalAlpha = n.a;
         bc.drawImage(n.img, x - sz / 2, y - sz / 2, sz, sz);
       }
       bc.globalAlpha = 1;
 
       for (const gx of GALAXIES) {
-        const x = frac(gx.x + par.x * 0.003) * W;
-        const y = frac(gx.y + par.y * 0.003) * H;
+        const x = frac(gx.x) * W;
+        const y = frac(gx.y) * H;
         const sz = gx.s * 26;
         bc.save();
         bc.translate(x, y);
@@ -514,14 +588,14 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       bc.restore();
       backdropValid = true;
       lastBackdropT = tt;
-      lastBackdropPx = par.x;
-      lastBackdropPy = par.y;
     };
 
     const drawDust = (vr: VR) => {
+      const dustOx = -drift * 0.0075 - par.x * 0.082;
+      const dustOy = drift * 0.0016 - par.y * 0.072;
       for (const s of DUST) {
-        const x = vr.x + frac(s.x - drift * 0.0075 + par.x * 0.05) * vr.w;
-        const y = vr.y + frac(s.y + drift * 0.0016 + par.y * 0.04) * vr.h;
+        const x = vr.x + frac(s.x + dustOx) * vr.w;
+        const y = vr.y + frac(s.y + dustOy) * vr.h;
         const a = s.a * 0.16 * (0.6 + 0.4 * Math.sin(tt * s.tw * 0.7 + s.ph));
         const gs = s.size * 5;
         ctx.globalAlpha = a;
@@ -992,10 +1066,16 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       const e = smooth(d);
 
       drift += dt * speed * lerp(1, 0.4, e);
-      par.tx = red ? 0 : par.tx;
-      par.ty = red ? 0 : par.ty;
-      par.x += (par.tx - par.x) * (1 - Math.exp(-dt * 1.5));
-      par.y += (par.ty - par.y) * (1 - Math.exp(-dt * 1.5));
+      const scrollDecay = Math.exp(-dt * 1.15);
+      par.sx *= scrollDecay;
+      par.sy *= scrollDecay;
+      if (Math.abs(par.sx) < 0.0005) par.sx = 0;
+      if (Math.abs(par.sy) < 0.0005) par.sy = 0;
+      const targetPx = red ? 0 : clamp(par.tx + par.sx, -1.25, 1.25);
+      const targetPy = red ? 0 : clamp(par.ty + par.sy + par.scrollBaseY * 0.65, -1.25, 1.25);
+      const parEase = 1 - Math.exp(-dt * 2.4);
+      par.x += (targetPx - par.x) * parEase;
+      par.y += (targetPy - par.y) * parEase;
 
       hits = [];
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1007,23 +1087,25 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         ctx.clip();
       }
 
-      if (
-        !backdropValid ||
-        Math.abs(tt - lastBackdropT) >= 0.8 ||
-        Math.hypot(par.x - lastBackdropPx, par.y - lastBackdropPy) >= 0.04
-      ) {
+      if (!backdropValid || Math.abs(tt - lastBackdropT) >= 2.0) {
         renderBackdrop();
       }
+      const offPxX = clamp(Math.round(par.x * W * 0.009 * dpr), -backdropPadPx, backdropPadPx);
+      const offPxY = clamp(Math.round(par.y * H * 0.009 * dpr), -backdropPadPx, backdropPadPx);
       if (clipped) {
-        const sx = Math.max(0, Math.floor(vr.x * dpr));
-        const sy = Math.max(0, Math.floor(vr.y * dpr));
-        const sw = Math.min(backdropCanvas.width - sx, Math.ceil(vr.w * dpr));
-        const sh = Math.min(backdropCanvas.height - sy, Math.ceil(vr.h * dpr));
-        if (sw > 0 && sh > 0) {
-          ctx.drawImage(backdropCanvas, sx, sy, sw, sh, sx / dpr, sy / dpr, sw / dpr, sh / dpr);
+        const dx = Math.max(0, Math.floor(vr.x * dpr));
+        const dy = Math.max(0, Math.floor(vr.y * dpr));
+        const dw = Math.min(canvas.width - dx, Math.ceil(vr.w * dpr));
+        const dh = Math.min(canvas.height - dy, Math.ceil(vr.h * dpr));
+        if (dw > 0 && dh > 0) {
+          const sx = clamp(dx + backdropPadPx + offPxX, 0, backdropCanvas.width - dw);
+          const sy = clamp(dy + backdropPadPx + offPxY, 0, backdropCanvas.height - dh);
+          ctx.drawImage(backdropCanvas, sx, sy, dw, dh, dx / dpr, dy / dpr, dw / dpr, dh / dpr);
         }
       } else {
-        ctx.drawImage(backdropCanvas, 0, 0, W, H);
+        const sx = clamp(backdropPadPx + offPxX, 0, backdropCanvas.width - canvas.width);
+        const sy = clamp(backdropPadPx + offPxY, 0, backdropCanvas.height - canvas.height);
+        ctx.drawImage(backdropCanvas, sx, sy, canvas.width, canvas.height, 0, 0, W, H);
       }
 
       drawStars(vr, !clipped);
@@ -1103,13 +1185,35 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       return best;
     };
     const onMove = (ev: PointerEvent) => {
-      par.tx = (ev.clientX / Math.max(1, W) - 0.5) * 2;
-      par.ty = (ev.clientY / Math.max(1, H) - 0.5) * 2;
+      par.tx = clamp((ev.clientX / Math.max(1, W) - 0.5) * 2, -1, 1);
+      par.ty = clamp((ev.clientY / Math.max(1, H) - 0.5) * 2, -1, 1);
       const h = findHit(ev.clientX, ev.clientY);
       const over = !!h;
       if (over !== hoverHit) {
         hoverHit = over;
         canvas.style.cursor = over ? "pointer" : "default";
+      }
+    };
+    const onLeave = () => {
+      par.tx = 0;
+      par.ty = 0;
+    };
+    const onWheel = (ev: WheelEvent) => {
+      const scale = ev.deltaMode === 1 ? 24 : ev.deltaMode === 2 ? Math.max(200, H) : 1;
+      par.sx = clamp(par.sx + (ev.deltaX * scale) / 900, -0.85, 0.85);
+      par.sy = clamp(par.sy + (ev.deltaY * scale) / 900, -0.85, 0.85);
+    };
+    const onScroll = (ev: Event) => {
+      const target = ev.target;
+      if (target === document || target === window || target === document.documentElement || target === document.body) {
+        const doc = document.documentElement;
+        const maxY = doc.scrollHeight - window.innerHeight;
+        par.scrollBaseY = maxY > 16 ? (window.scrollY / maxY - 0.5) * 1.2 : clamp(window.scrollY / Math.max(300, H), -0.6, 0.6);
+      } else if (target instanceof HTMLElement) {
+        const maxY = target.scrollHeight - target.clientHeight;
+        if (maxY > 16) {
+          par.scrollBaseY = (target.scrollTop / maxY - 0.5) * 1.1;
+        }
       }
     };
     const onClick = (ev: MouseEvent) => {
@@ -1124,6 +1228,9 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       }
     };
     window.addEventListener("pointermove", onMove, { passive: true });
+    document.documentElement.addEventListener("pointerleave", onLeave, { passive: true });
+    window.addEventListener("wheel", onWheel, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
     canvas.addEventListener("click", onClick);
 
     return () => {
@@ -1131,6 +1238,9 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pointermove", onMove);
+      document.documentElement.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("scroll", onScroll, true);
       canvas.removeEventListener("click", onClick);
       if (winEl) {
         winEl.removeEventListener("transitionrun", onTransStart);
