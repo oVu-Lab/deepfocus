@@ -224,7 +224,7 @@ class Voyage {
   }
 
   /** 温和地停下：已航行的部分全部保留 */
-  stop() {
+  stop(silent = false) {
     if (this.phase === "idle") return;
     const from = this.phase;
     if (from === "focus") {
@@ -241,7 +241,7 @@ class Voyage {
     this.lastPubLeg = -1;
     this.syncTimer();
     this.publish();
-    this.emit({ type: "stop", from });
+    if (!silent) this.emit({ type: "stop", from });
   }
 
   skipRest() {

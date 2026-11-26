@@ -41,7 +41,7 @@ interface Pal {
 // 低饱和配色，长时间注视不刺眼（也用作贴图生成完成前的占位色）
 const PAL: Record<PlanetKind, Pal> = {
   earth: { light: [112, 154, 186], mid: [54, 96, 132], dark: [22, 44, 72], glow: [110, 160, 205] },
-  moon: { light: [192, 190, 182], mid: [136, 134, 130], dark: [68, 68, 72] },
+  moon: { light: [216, 222, 234], mid: [148, 156, 172], dark: [52, 62, 78], glow: [194, 212, 238] },
   mars: { light: [192, 130, 102], mid: [140, 88, 68], dark: [76, 44, 40], glow: [190, 130, 100] },
   jupiter: { light: [206, 184, 152], mid: [168, 138, 108], dark: [92, 72, 60] },
   saturn: { light: [212, 192, 152], mid: [176, 150, 114], dark: [96, 78, 62] },
@@ -75,7 +75,7 @@ interface Cfg {
 
 const CFG: Record<PlanetKind, Cfg> = {
   earth: { spin: 0.05, roll: 0.41, pitch: 0.16, limbQ: 0.14, soft: 0.2, gain: 1.1, amb: [0.012, 0.018, 0.034], tint: [0.34, 0.11, -0.05], relK: 0.42, glow: [118, 166, 214], rim: 0.6, rimPow: 3.4, halo: 0.55, haloH: 0.05, cloud: true, cloudSpin: 1.22, shear: 0.006, shearW: 0.4, shearK: 0.045, shearOn: "cloud" },
-  moon: { spin: 0.02, roll: 0.05, pitch: 0.06, limbQ: 0.06, soft: 0.015, gain: 1.0, amb: [0.01, 0.01, 0.012], relK: 1.0, rim: 0, rimPow: 3, halo: 0, haloH: 0.03 },
+  moon: { spin: 0.02, roll: 0.08, pitch: 0.08, limbQ: 0.16, soft: 0.09, gain: 1.14, amb: [0.036, 0.052, 0.082], tint: [-0.02, 0.03, 0.12], relK: 0.52, glow: [196, 214, 240], rim: 0.22, rimPow: 3.4, halo: 0.24, haloH: 0.04 },
   mars: { spin: 0.04, roll: 0.44, pitch: 0.12, limbQ: 0.15, soft: 0.05, gain: 1.05, amb: [0.016, 0.013, 0.014], tint: [-0.03, 0.01, 0.1], relK: 0.85, glow: [200, 154, 122], rim: 0.4, rimPow: 3.6, halo: 0.22, haloH: 0.04 },
   jupiter: { spin: 0.08, roll: 0.04, pitch: 0.04, limbQ: 0.3, soft: 0.1, gain: 1.12, amb: [0.02, 0.018, 0.02], relK: 0, glow: [214, 190, 156], rim: 0.1, rimPow: 3, halo: 0.1, haloH: 0.03, shear: 0.012, shearW: 0.5, shearK: 0.11, shearOn: "ground" },
   saturn: { spin: 0.06, roll: 0.32, pitch: 0.3, limbQ: 0.28, soft: 0.1, gain: 1.1, amb: [0.02, 0.018, 0.018], relK: 0, glow: [216, 198, 158], rim: 0.1, rimPow: 3, halo: 0.08, haloH: 0.03, shear: 0.006, shearW: 0.5, shearK: 0.09, shearOn: "ground", ring: true },

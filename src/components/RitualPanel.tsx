@@ -14,7 +14,7 @@ import {
   type DeepRound,
   type RitualPhaseId,
 } from "../game/ritual";
-import { updateDailyPlan, updateSave, useSave } from "../game/save";
+import { DEBUG, updateDailyPlan, updateSave, useSave } from "../game/save";
 import { useVoyage, voyage } from "../game/voyage";
 import { fmtDurationLocalized } from "../i18n";
 import { getRitualUI } from "../ritualI18n";
@@ -1317,6 +1317,7 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
   const todayStats = useSave((s) => s.today);
   const seenJournalGuide = useSave((s) => s.seenJournalGuide);
   const voyagePhase = useVoyage((s) => s.phase);
+  const voyageRunning = useVoyage((s) => s.running);
   const clock = useSyncExternalStore(subscribeClock, getClockSnap);
   const r = getRitualUI(lang);
 
@@ -1408,18 +1409,40 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
       ...cur,
       emergency: { ...cur.emergency, tenMinCut: true },
     }));
-    if (voyagePhase === "idle") {
+    const snap = voyage.getSnap();
+    const rescueMs = DEBUG ? 10_000 : 10 * 60_000;
+    if (snap.phase === "idle") {
       voyage.startFocus(false, 10);
-    } else if (voyagePhase === "rest") {
-      voyage.stop();
+    } else if (snap.phase === "focus" && snap.durationMs === rescueMs) {
+      if (!snap.running) voyage.resume();
+    } else {
+      voyage.stop(true);
       voyage.startFocus(false, 10);
     }
     onWhisper(r.rescueLaunchWhisper);
+    onClose();
   };
 
   const launchNormalLeg = () => {
-    if (voyagePhase === "idle") voyage.startFocus(false);
-    else if (voyagePhase === "rest") voyage.skipRest();
+    if (activePhase === "morning" && plan.morning.mit.trim() && !plan.morning.mitLocked) {
+      patch((cur) => ({
+        ...cur,
+        morning: { ...cur.morning, mitLocked: true },
+      }));
+    }
+    const snap = voyage.getSnap();
+    if (snap.phase === "idle") {
+      voyage.startFocus(false);
+    } else if (snap.phase === "rest") {
+      voyage.skipRest();
+    } else if (snap.phase === "focus") {
+      if (!snap.running) {
+        voyage.resume();
+      } else {
+        onWhisper(r.alreadyInFlightWhisper);
+      }
+    }
+    onClose();
   };
 
   const autoFillMorningDone = () => {
@@ -1924,7 +1947,11 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
                     </button>
                     {isToday && plan.morning.mit.trim() && (
                       <button type="button" onClick={launchNormalLeg} className={`${bluePill} ml-auto`}>
-                        {r.mornStartFirstLeg}
+                        {voyagePhase === "focus"
+                          ? voyageRunning
+                            ? r.inFlightBtn
+                            : r.resumeLegBtn
+                          : r.mornStartFirstLeg}
                       </button>
                     )}
                   </div>
@@ -2077,7 +2104,11 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
                   )}
                   {isToday && (
                     <button type="button" onClick={launchNormalLeg} className={bluePill}>
-                      {r.deepLaunchRound}
+                      {voyagePhase === "focus"
+                        ? voyageRunning
+                          ? r.inFlightBtn
+                          : r.resumeLegBtn
+                        : r.deepLaunchRound}
                     </button>
                   )}
                 </div>

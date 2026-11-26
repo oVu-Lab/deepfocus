@@ -131,6 +131,8 @@ export const RITUAL_UI = {
     mornLockMit: "Lock MIT",
     mornLockedMit: "MIT Locked",
     mornStartFirstLeg: "Launch First Leg →",
+    resumeLegBtn: "Resume Leg →",
+    inFlightBtn: "In Flight · View Cockpit →",
     // Phase 3: Morning Deep Work
     deepOutputFirst: "Output before editing (ship ugly first, polish later)",
     deepRoundsLabel: "Focus rounds & deliverable commitments",
@@ -210,6 +212,7 @@ export const RITUAL_UI = {
     rescueLaunchWhisper: "Backup orbit engaged · 10-minute rescue leg. Just ship one tiny thing.",
     syncTomorrowWhisper: "Launch anchor synced to tomorrow's Night Prep.",
     departWithAnchor: (target: string, anchor: string) => `Departing · Bound for ${target} — ${anchor}`,
+    alreadyInFlightWhisper: "Leg already underway—stay on track.",
   },
   zh: {
     drawerTitle: "舰长手账 · 24h 航程",
@@ -332,6 +335,8 @@ export const RITUAL_UI = {
     mornLockMit: "锁定 MIT",
     mornLockedMit: "已锁定 MIT",
     mornStartFirstLeg: "开启首段航行 →",
+    resumeLegBtn: "继续当前航段 →",
+    inFlightBtn: "航行中 · 查看舷窗 →",
     // Phase 3: Morning Deep Work
     deepOutputFirst: "先产出再修改（目标是做出来，不是一开始就做好）",
     deepRoundsLabel: "番茄钟轮次与交付承诺",
@@ -411,6 +416,7 @@ export const RITUAL_UI = {
     rescueLaunchWhisper: "已切入备用航道 · 10 分钟急救航行，做出一个极小交付就好。",
     syncTomorrowWhisper: "明日启动锚点已写入明天的「前夜清障」。",
     departWithAnchor: (target: string, anchor: string) => `出发 · 前往 ${target} — ${anchor}`,
+    alreadyInFlightWhisper: "当前航段正在航行中，稳稳推进就好。",
   },
 } as const;
 

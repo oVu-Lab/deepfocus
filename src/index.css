@@ -691,7 +691,16 @@ button:disabled {
 }
 .flip-back {
   transform: rotateY(180deg);
-  background: linear-gradient(135deg, #2d2823, #211d19);
+  background:
+    radial-gradient(ellipse 85% 70% at 15% 10%, rgba(216, 178, 127, 0.08), transparent 65%),
+    linear-gradient(140deg, #2e2822 0%, #231e19 56%, #1c1814 100%);
+  border-color: rgba(216, 184, 140, 0.22);
+}
+.postcard-twinkle {
+  animation: dial-twinkle 4.4s ease-in-out infinite;
+}
+.postcard-beacon {
+  animation: atlas-beacon 2.6s ease-in-out infinite;
 }
 
 /* 提示条 */
@@ -1163,7 +1172,9 @@ button:disabled {
 .app[data-reduced="true"] .atlas-reticle-spin,
 .app[data-reduced="true"] .atlas-reticle-ccw,
 .app[data-reduced="true"] .atlas-beacon,
-.app[data-reduced="true"] .atlas-star-twinkle {
+.app[data-reduced="true"] .atlas-star-twinkle,
+.app[data-reduced="true"] .postcard-twinkle,
+.app[data-reduced="true"] .postcard-beacon {
   animation: none;
 }
 .app[data-reduced="true"] .leaf {

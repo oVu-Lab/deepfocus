@@ -330,27 +330,89 @@ export function kernelFactory() {
   }
 
   /* ---------- 月球 ---------- */
-  const MOON_CR = [2.2, 0.3, 0.42, 0.34, 1, 5, 0.22, 0.4, 0.5, 2, 11, 0.2, 0.4, 0.5, 3, 24, 0.2, 0.4, 0.5, 4, 48, 0.2, 0.4, 0.55, 5];
+  // 4 档精选陨石坑尺度（比原 5 档少一整层采样，更快且避免密集泥点感）
+  const MOON_CR = [2.8, 0.18, 0.3, 0.22, 11, 6.2, 0.18, 0.33, 0.32, 23, 14, 0.18, 0.33, 0.36, 37, 30, 0.18, 0.33, 0.38, 53];
+  // 7 个经典环形月海盆地：[nx, ny, nz, cos角半径, 权重]（单位球面点积，远快于多层 fbm）
+  const MOON_BASINS = [
+    -0.28, 0.34, 0.898, 0.875, 1.0, // 雨海型主盆地
+    0.22, 0.26, 0.94, 0.918, 0.92, // 澄海型圆盆
+    0.46, 0.08, 0.884, 0.905, 0.95, // 静海型平滑玄武平原
+    0.72, 0.24, 0.651, 0.955, 0.88, // 危海型独立小圆海
+    -0.62, 0.05, 0.783, 0.86, 0.84, // 风暴洋型西侧广海
+    -0.12, -0.26, 0.958, 0.925, 0.82, // 云海型南侧月海
+    0.28, -0.22, -0.934, 0.915, 0.78, // 背面盆地（自转时同样优雅）
+  ];
+  // 两座标志性亮辐射纹撞击坑中心（类第谷 / 哥白尼）
+  const MOON_RAYS = [
+    -0.16, -0.58, 0.799, 0.62, 0.0, // 南高地星芒辐射坑
+    -0.36, 0.12, 0.925, 0.72, 2.1, // 西侧亮环坑
+  ];
   function mareAt(x: number, y: number, z: number): number {
-    const wx = fbm(x + 3, y + 1, z + 8, 1.3, 2);
-    const wy = fbm(x + 9, y + 4, z + 2, 1.3, 2);
-    const wz = fbm(x + 5, y + 7, z + 6, 1.3, 2);
-    return ss(0.1, 0.2, fbm(x + 0.25 * wx + 1.3, y + 0.25 * wy + 6.2, z + 0.25 * wz + 2.4, 0.95, 4) - 0.02 + z * 0.12);
+    // 单次 3 八度海岸扰动（比旧版 4 次 fbm 共 10 八度省约 70% 算力）
+    const w = fbm(x + 2.4, y + 5.7, z + 1.9, 2.3, 3) * 0.055;
+    let best = 0;
+    for (let i = 0; i < MOON_BASINS.length; i += 5) {
+      const dot = x * MOON_BASINS[i] + y * MOON_BASINS[i + 1] + z * MOON_BASINS[i + 2] + w;
+      const c0 = MOON_BASINS[i + 3];
+      if (dot > c0 - 0.09) {
+        const m = ss(c0 - 0.085, c0 + 0.045, dot) * MOON_BASINS[i + 4];
+        if (m > best) best = m;
+      }
+    }
+    return best;
   }
   let lastAux = 0;
   function moonHeight(x: number, y: number, z: number): number {
     const mare = mareAt(x, y, z);
     lastAux = mare;
-    const t = fbm(x + 4, y + 2, z + 9, 3, 7, 0.52);
-    return t * 0.03 * (1 - 0.6 * mare) + craters(x, y, z, MOON_CR, mare);
+    // 月海边缘微微隆起的环形山脉带（如亚平宁山脉），月海内部平滑静谧
+    const mareRim = mare * (1 - mare) * 4;
+    const t = fbm(x + 4, y + 2, z + 9, 3.2, 5, 0.5);
+    const cr = craters(x, y, z, MOON_CR, mare) * 0.62;
+    return t * 0.022 * (1 - 0.74 * mare) + mareRim * 0.0085 + cr;
   }
   function moonColor(x: number, y: number, z: number, h: number, mare: number) {
-    const mott = fbm(x + 8, y + 3, z + 1, 6, 5);
-    let g = 166 + mott * 30;
-    g *= 1 - 0.46 * mare;
-    g += crBright * 16;
-    g += clamp(h * 120, -22, 14); // 低洼处略暗
-    setC(g * 1.01, g, g * 0.965);
+    const mott = fbm(x + 8, y + 3, z + 1, 4.8, 4);
+    const fine = noise(x * 18 + 3.1, y * 18 + 6.7, z * 18 + 1.4);
+    const mareRim = mare * (1 - mare) * 4;
+
+    // 珠玉银白高地（抵消光照表暖黄偏色，呈现澄澈月华感）
+    const hiBase = 212 + mott * 18 + fine * 5 + mareRim * 14;
+    const hR = hiBase * 0.985;
+    const hG = hiBase * 1.0;
+    const hB = hiBase * 1.045;
+
+    // 静海玄武岩：柔和靛灰蓝调（非脏褐黑斑），内部带细微熔岩流明暗变化
+    const lava = 114 + mott * 16 + fine * 4;
+    const mR = lava * 0.94;
+    const mG = lava * 0.99;
+    const mB = lava * 1.13;
+
+    setC(hR + (mR - hR) * mare, hG + (mG - hG) * mare, hB + (mB - hB) * mare);
+
+    // 标志性羽状银白辐射纹（仅在坑周小锥角内计算，开销极低）
+    let ray = 0;
+    for (let i = 0; i < MOON_RAYS.length; i += 5) {
+      const rx = MOON_RAYS[i];
+      const ry = MOON_RAYS[i + 1];
+      const rz = MOON_RAYS[i + 2];
+      const d = x * rx + y * ry + z * rz;
+      const minD = MOON_RAYS[i + 3];
+      if (d > minD) {
+        const core = ss(0.992, 0.9992, d);
+        const fall = ss(minD, 0.995, d);
+        const ang = Math.atan2(y - ry * d, x - rx * d) + MOON_RAYS[i + 4];
+        const streaks = 0.5 + 0.28 * Math.cos(ang * 7) + 0.22 * Math.cos(ang * 13 + 1.1) + 0.16 * Math.sin(ang * 5 - 0.7);
+        ray += core * 0.65 + fall * fall * ss(0.45, 0.92, streaks) * 0.36;
+      }
+    }
+
+    // 柔和地形微调 + 新鲜陨石坑银亮坑缘
+    const hShift = clamp(h * 82, -12, 14);
+    const bright = clamp(crBright * 18 + ray * 36, 0, 44);
+    cr += hShift + bright * 0.96;
+    cg += hShift + bright * 0.99;
+    cb += hShift + bright * 1.05;
   }
 
   /* ---------- 火星 ---------- */
@@ -581,7 +643,7 @@ export function kernelFactory() {
   const c8 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0);
 
   // 浮雕强度（坡度 → [-1,1] 的编码系数）与"坡度计算时的最低高度"
-  const RS: Record<string, number> = { earth: 0.22, moon: 1.2, mars: 3.2, pluto: 1.8 };
+  const RS: Record<string, number> = { earth: 0.22, moon: 0.78, mars: 3.2, pluto: 1.8 };
 
   function render(kind: string, W: number, H: number, y0: number, y1: number) {
     curW = W;
