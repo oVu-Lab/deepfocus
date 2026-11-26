@@ -70,27 +70,73 @@ function Ship() {
   );
 }
 
-function Belt() {
+function Belt({ uid }: { uid: string }) {
   const R = rng(5);
   const rocks = Array.from({ length: 34 }, (_, i) => {
     const t = R();
     const x = 14 + t * 212;
     const y = 112 - t * 74 + (R() - 0.5) * 46;
-    const s = 1.4 + R() * (i % 7 === 0 ? 7 : 3.6);
-    const pts = Array.from({ length: 8 }, (_, k) => {
-      const a = (k / 8) * TAU;
-      const rr = s * (0.68 + R() * 0.5);
-      return `${(x + Math.cos(a) * rr).toFixed(1)},${(y + Math.sin(a) * rr * 0.86).toFixed(1)}`;
+    const isHero = i % 6 === 0;
+    const s = isHero ? 5.2 + R() * 5.8 : 1.5 + R() * 3.2;
+    const n = isHero ? 14 : 10;
+    const ax = 0.85 + R() * 0.35;
+    const ay = 0.68 + R() * 0.25;
+    const rot = R() * TAU;
+    const cosR = Math.cos(rot);
+    const sinR = Math.sin(rot);
+    const pts = Array.from({ length: n }, (_, k) => {
+      const a = (k / n) * TAU;
+      const mod = 0.72 + 0.16 * Math.cos(2 * a + i) + 0.12 * Math.sin(3 * a + rot) + R() * 0.18;
+      const lx = Math.cos(a) * s * ax * mod;
+      const ly = Math.sin(a) * s * ay * mod;
+      const px = x + lx * cosR - ly * sinR;
+      const py = y + lx * sinR + ly * cosR;
+      return `${px.toFixed(1)},${py.toFixed(1)}`;
     }).join(" ");
-    const w = 82 + Math.round(R() * 40);
-    return { pts, fill: `rgb(${w + 8},${w},${w - 8})`, key: i };
+    const w = 78 + Math.round(R() * 44);
+    const warm = i % 3 !== 0;
+    const craters = isHero
+      ? Array.from({ length: 2 + (i % 2) }, () => ({
+          cx: x + (R() - 0.5) * s * 0.85,
+          cy: y + (R() - 0.5) * s * 0.65,
+          cr: s * (0.14 + R() * 0.12),
+        }))
+      : [];
+    return {
+      key: i,
+      x,
+      y,
+      s,
+      pts,
+      lit: warm ? `rgb(${w + 54},${w + 46},${w + 34})` : `rgb(${w + 40},${w + 44},${w + 52})`,
+      mid: warm ? `rgb(${w + 12},${w + 4},${w - 4})` : `rgb(${w + 4},${w + 8},${w + 14})`,
+      dark: `rgb(${Math.max(18, w - 42)},${Math.max(20, w - 42)},${Math.max(24, w - 36)})`,
+      craters,
+    };
   });
   return (
     <g>
+      <defs>
+        {rocks.map((r) => (
+          <radialGradient key={r.key} id={`${uid}rk${r.key}`} cx="28%" cy="24%" r="86%">
+            <stop offset="0%" stopColor={r.lit} />
+            <stop offset="52%" stopColor={r.mid} />
+            <stop offset="100%" stopColor={r.dark} />
+          </radialGradient>
+        ))}
+      </defs>
+      <ellipse cx="130" cy="74" rx="122" ry="18" fill="rgba(168,148,124,.065)" transform="rotate(-22 130 74)" />
       {rocks.map((r) => (
-        <polygon key={r.key} points={r.pts} fill={r.fill} opacity=".9" />
+        <g key={r.key} opacity=".95">
+          <polygon points={r.pts} fill={`url(#${uid}rk${r.key})`} stroke="rgba(255,240,218,0.14)" strokeWidth="0.35" />
+          {r.craters.map((c, ci) => (
+            <g key={ci}>
+              <circle cx={c.cx} cy={c.cy} r={c.cr} fill="rgba(14,16,22,0.45)" />
+              <circle cx={c.cx - c.cr * 0.22} cy={c.cy - c.cr * 0.22} r={c.cr * 0.72} fill="none" stroke="rgba(235,224,208,0.22)" strokeWidth="0.4" />
+            </g>
+          ))}
+        </g>
       ))}
-      <ellipse cx="150" cy="70" rx="110" ry="14" fill="rgba(160,140,120,.05)" transform="rotate(-24 150 70)" />
     </g>
   );
 }
@@ -164,7 +210,7 @@ export function PostcardArt({ kind, locked = false }: { kind: BodyKind; locked?:
         );
         break;
       case "belt":
-        body = <Belt />;
+        body = <Belt uid={uid} />;
         break;
       case "jupiter":
         body = (

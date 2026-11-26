@@ -224,6 +224,7 @@ export interface ClockSnap {
   todayKey: string;
   phase: RitualPhaseId;
   hour: number;
+  minute: number;
 }
 
 const clockSubs = new Set<() => void>();
@@ -235,6 +236,7 @@ function makeClockSnap(now = new Date()): ClockSnap {
     todayKey: `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`,
     phase: getCurrentPhase(now),
     hour: now.getHours(),
+    minute: now.getMinutes(),
   };
 }
 
@@ -246,7 +248,8 @@ function subscribeClock(fn: () => void) {
       if (
         next.todayKey !== clockSnap.todayKey ||
         next.phase !== clockSnap.phase ||
-        next.hour !== clockSnap.hour
+        next.hour !== clockSnap.hour ||
+        next.minute !== clockSnap.minute
       ) {
         clockSnap = next;
         clockSubs.forEach((f) => f());

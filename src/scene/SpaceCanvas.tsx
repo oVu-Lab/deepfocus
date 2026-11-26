@@ -348,7 +348,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     };
 
     let belt: ReturnType<typeof makeRocks> | null = null;
-    const hero = makeRocks(HERO_POS.length, 99);
+    const hero = makeRocks(HERO_POS.length, 99, "hero");
 
     let tt = 0;
     let real = 0;
@@ -599,7 +599,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
     const drawBelt = (vr: VR, amount: number, alpha: number) => {
       if (amount <= 0.01 || alpha <= 0.01) return;
-      if (!belt) belt = makeRocks(70, 5);
+      if (!belt) belt = makeRocks(70, 5, "belt");
       const u = Math.min(vr.w * 0.95, vr.h * 1.45);
       const n = belt.length;
       for (let i = 0; i < n; i++) {
@@ -608,8 +608,8 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         const r = belt[i];
         const x = vr.x - 30 + frac(r.x - real * 0.006 * r.z) * (vr.w + 60);
         const y = vr.y + r.y * vr.h;
-        const size = r.size * u * (0.005 + 0.016 * r.z);
-        drawRock(ctx, x, y, size, r.rot + real * r.rs, r.shape, r.tone, alpha * Math.min(1, lim) * (0.5 + 0.5 * r.z), r.sprite);
+        const size = r.size * u * (0.006 + 0.018 * r.z);
+        drawRock(ctx, x, y, size, r.rot + real * r.rs, r, alpha * Math.min(1, lim) * (0.55 + 0.45 * r.z));
       }
     };
 
@@ -896,21 +896,56 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         const sp = 0.004 + (i % 3) * 0.0025;
         const x = vr.x - 40 + frac(fx - (real * sp) / 2) * (vr.w + 80);
         const y = vr.y + fy * vr.h + Math.sin(real * 0.2 + i * 2) * 4;
-        const size = u * (0.012 + 0.011 * r.size);
+        const size = u * (0.015 + 0.014 * r.size);
         const w = real - rockT0[i];
         const pulse = w >= 0 && w < 3 ? w / 3 : -1;
-        const spin = pulse >= 0 ? Math.sin(pulse * Math.PI) * 0.7 : 0;
-        drawRock(ctx, x, y, size, r.rot + real * r.rs + spin, r.shape, r.tone, a, r.sprite);
-        ctx.strokeStyle = `rgba(222,212,190,${a * (0.05 + 0.05 * Math.sin(real * 0.7 + i))})`;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(x, y, size * 1.7, 0, TAU);
-        ctx.stroke();
+        const spin = pulse >= 0 ? Math.sin(pulse * Math.PI) * 0.75 : 0;
+
+        // 伴随主小行星缓慢漂浮的微小碎石子
+        if (r.chips) {
+          for (let c = 0; c < r.chips.length; c++) {
+            const ch = r.chips[c];
+            const ang = ch.ang + real * ch.spd;
+            const cx = x + Math.cos(ang) * size * ch.dist;
+            const cy = y + Math.sin(ang) * size * ch.dist * 0.72;
+            const cr = Math.max(1.1, size * ch.sz);
+            ctx.fillStyle = `rgba(182,174,162,${a * 0.62})`;
+            ctx.beginPath();
+            ctx.arc(cx, cy, cr, 0, TAU);
+            ctx.fill();
+            ctx.fillStyle = `rgba(226,218,204,${a * 0.45})`;
+            ctx.beginPath();
+            ctx.arc(cx - cr * 0.3, cy - cr * 0.3, cr * 0.45, 0, TAU);
+            ctx.fill();
+          }
+        }
+
+        drawRock(ctx, x, y, size, r.rot + real * r.rs + spin, r, a);
+
+        // 精细断续轨道测绘角标（替代生硬整圆）
+        const brR = size * 1.58;
+        const brAlpha = a * (0.06 + 0.055 * Math.sin(real * 0.7 + i));
+        const brRot = real * 0.06 * (i % 2 === 0 ? 1 : -1) + i;
+        ctx.strokeStyle = `rgba(226,212,186,${brAlpha})`;
+        ctx.lineWidth = 0.9;
+        for (let q = 0; q < 4; q++) {
+          const a0 = brRot + q * (Math.PI / 2) - 0.24;
+          ctx.beginPath();
+          ctx.arc(x, y, brR, a0, a0 + 0.48);
+          ctx.stroke();
+        }
+
         if (pulse >= 0) {
-          ctx.strokeStyle = `rgba(230,220,196,${(1 - pulse) * 0.45 * a})`;
+          const ease = 1 - (1 - pulse) * (1 - pulse);
+          ctx.strokeStyle = `rgba(236,218,184,${(1 - pulse) * 0.52 * a})`;
           ctx.lineWidth = 1.3;
           ctx.beginPath();
-          ctx.arc(x, y, size * (1.3 + pulse * 3.2), 0, TAU);
+          ctx.arc(x, y, size * (1.25 + ease * 3.1), 0, TAU);
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(166,204,232,${(1 - pulse) * 0.28 * a})`;
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.arc(x, y, size * (1.1 + ease * 1.9), 0, TAU);
           ctx.stroke();
         }
         if (a > 0.85 && x > vr.x && x < vr.x + vr.w) hits.push({ kind: "rock", idx: i, x, y, r: Math.max(18, size * 2.2) });

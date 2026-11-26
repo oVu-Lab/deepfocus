@@ -892,7 +892,27 @@ export function drawSphere(
   ctx.restore();
 }
 
-/* ---------------- 岩石（离屏预渲染贴图，消除每帧径向渐变分配） ---------------- */
+/* ---------------- 岩石：3D 浮雕法线贴图 + 实时固定太阳光照 ---------------- */
+export interface RockMesh {
+  sz: number;
+  count: number;
+  off: Uint32Array;
+  nx: Float32Array;
+  ny: Float32Array;
+  nz: Float32Array;
+  ar: Uint8Array;
+  ag: Uint8Array;
+  ab: Uint8Array;
+  ao: Float32Array;
+  spec: Float32Array;
+  cov: Uint8Array;
+  img: ImageData;
+  canvas: HTMLCanvasElement | OffscreenCanvas;
+  g2d: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+  lastLitRot: number;
+  reShadeStep: number;
+}
+
 export interface Rock {
   x: number;
   y: number;
@@ -900,52 +920,373 @@ export interface Rock {
   size: number;
   rot: number;
   rs: number;
-  shape: number[];
   tone: number;
-  sprite?: HTMLCanvasElement | OffscreenCanvas;
+  mesh: RockMesh;
+  /** 伴随漂浮的微小碎石子（仅近景小行星） */
+  chips?: { ang: number; dist: number; sz: number; spd: number }[];
 }
 
-const ROCK_SPRITE_SZ = 64;
-function buildRockSprite(shape: number[], tone: number): HTMLCanvasElement | OffscreenCanvas {
-  const { canvas, g2d } = makeCanvas(ROCK_SPRITE_SZ, ROCK_SPRITE_SZ);
-  const c = ROCK_SPRITE_SZ / 2;
-  const r = ROCK_SPRITE_SZ * 0.36;
-  const n = shape.length;
-  g2d.beginPath();
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * TAU;
-    const rr = r * shape[i];
-    const px = c + Math.cos(a) * rr;
-    const py = c + Math.sin(a) * rr * 0.86;
-    if (i === 0) g2d.moveTo(px, py);
-    else g2d.lineTo(px, py);
+interface Crater {
+  x: number;
+  y: number;
+  r: number;
+  depth: number;
+  rim: number;
+  fresh: number;
+}
+
+const ROCK_PALETTES: readonly [RGB, RGB][] = [
+  // C 型碳质小行星：深玄武灰 + 浅尘陨石坑缘
+  [[88, 92, 100], [134, 138, 146]],
+  // S 型硅质小行星：暖灰褐石质 + 浅沙长石斑点
+  [[146, 132, 114], [192, 178, 156]],
+  // M 型铁镍金属小行星：冷枪灰金属 + 亮银切面
+  [[124, 132, 144], [176, 186, 198]],
+  // R 型铁锈风化岩石：低饱和暖赭灰 + 淡矿脉
+  [[138, 114, 100], [184, 162, 144]],
+];
+
+function makeNoise2D(R: () => number) {
+  const N = 64;
+  const tab = new Float32Array(N * N);
+  for (let i = 0; i < tab.length; i++) tab[i] = R() * 2 - 1;
+  const at = (ix: number, iy: number) => tab[((iy & (N - 1)) << 6) | (ix & (N - 1))];
+  return (x: number, y: number) => {
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const fx = x - x0;
+    const fy = y - y0;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const a = at(x0, y0);
+    const b = at(x0 + 1, y0);
+    const c = at(x0, y0 + 1);
+    const d = at(x0 + 1, y0 + 1);
+    return a + (b - a) * sx + (c - a + (a - b - c + d) * sx) * sy;
+  };
+}
+
+function buildRockMesh(R: () => number, sz: number, reShadeStep: number): RockMesh {
+  const n2 = makeNoise2D(R);
+  const fbm = (x: number, y: number) =>
+    n2(x, y) * 0.55 + n2(x * 2.07 + 7.3, y * 2.07 - 4.1) * 0.28 + n2(x * 4.21 - 3.7, y * 4.21 + 9.2) * 0.17;
+  const ridged = (x: number, y: number) => {
+    const a = 1 - Math.abs(n2(x, y));
+    const b = 1 - Math.abs(n2(x * 2.13 + 5.1, y * 2.13 + 2.7));
+    return a * a * 0.65 + b * b * 0.35;
+  };
+
+  // 小行星体形：非对称长短轴 + 轻微马铃薯弯折 + 多阶谐波 + 断裂切面
+  const ax = 0.88 + R() * 0.24;
+  const ay = 0.68 + R() * 0.24;
+  const bend = (R() - 0.5) * 0.22;
+  const harmonics = [
+    { k: 2, a: 0.08 + R() * 0.11, p: R() * TAU },
+    { k: 3, a: 0.07 + R() * 0.11, p: R() * TAU },
+    { k: 4, a: 0.04 + R() * 0.06, p: R() * TAU },
+    { k: 5, a: 0.025 + R() * 0.045, p: R() * TAU },
+    { k: 7, a: 0.015 + R() * 0.028, p: R() * TAU },
+    { k: 11, a: 0.008 + R() * 0.014, p: R() * TAU },
+  ];
+  // 3~5 个地质断裂切面，制造真实棱角与削平岩面
+  const cuts = Array.from({ length: 3 + Math.floor(R() * 3) }, () => {
+    const a = R() * TAU;
+    return { cx: Math.cos(a), cy: Math.sin(a), d: 0.62 + R() * 0.28 };
+  });
+
+  // 6~13 个大小错落的撞击坑
+  const craterCount = sz >= 100 ? 11 + Math.floor(R() * 4) : 6 + Math.floor(R() * 4);
+  const craters: Crater[] = Array.from({ length: craterCount }, (_, i) => {
+    const big = i < 2;
+    const rad = big ? 0.22 + R() * 0.14 : i < 5 ? 0.12 + R() * 0.1 : 0.06 + R() * 0.07;
+    const ang = R() * TAU;
+    const dist = big ? R() * 0.42 : R() * 0.64;
+    return {
+      x: Math.cos(ang) * dist * ax,
+      y: Math.sin(ang) * dist * ay,
+      r: rad,
+      depth: (big ? 0.22 : 0.15) + R() * 0.1,
+      rim: (big ? 0.065 : 0.045) + R() * 0.03,
+      fresh: R() < 0.35 ? 1 : 0,
+    };
+  });
+
+  const palIdx = Math.floor(R() * ROCK_PALETTES.length);
+  const [basePal, hiPal] = ROCK_PALETTES[palIdx];
+  const isMetallic = palIdx === 2;
+  const toneShift = 0.88 + R() * 0.26;
+  const ox = R() * 20;
+  const oy = R() * 20;
+
+  // 在归一化坐标 u, v ∈ [-1.25, 1.25] 上计算符号距离场与 3D 岩石高度场
+  const half = sz * 0.5;
+  const radPx = sz * 0.39; // 匹配 drawRock 中 size / 0.39 的外接比例
+  const invRad = 1 / radPx;
+  const total = sz * sz;
+  const hGrid = new Float32Array(total);
+  const covGrid = new Float32Array(total);
+  const pitGrid = new Float32Array(total);
+  const rimGrid = new Float32Array(total);
+  const ridgeGrid = new Float32Array(total);
+
+  let covered = 0;
+
+  for (let iy = 0; iy < sz; iy++) {
+    const v0 = (iy + 0.5 - half) * invRad;
+    const rowOff = iy * sz;
+    for (let ix = 0; ix < sz; ix++) {
+      const u0 = (ix + 0.5 - half) * invRad;
+      // 轻微马铃薯弯折坐标
+      const u = u0;
+      const v = v0 - bend * (u0 * u0 - 0.35);
+      const ex = u / ax;
+      const ey = v / ay;
+      const d = Math.hypot(ex, ey);
+      const ang = Math.atan2(ey, ex);
+
+      let silR = 0.94;
+      for (let h = 0; h < harmonics.length; h++) {
+        silR += harmonics[h].a * Math.cos(harmonics[h].k * ang + harmonics[h].p);
+      }
+      // 岩石边缘细微锯齿起伏
+      silR += fbm(Math.cos(ang) * 2.6 + ox, Math.sin(ang) * 2.6 + oy) * 0.055;
+
+      // 轮廓归一化半径（< 1 在岩石内）
+      let dn = d / Math.max(0.45, silR);
+
+      // 叠加断裂切面（将圆滑轮廓削出平直岩壁）
+      for (let c = 0; c < cuts.length; c++) {
+        const proj = (ex * cuts[c].cx + ey * cuts[c].cy) / cuts[c].d;
+        if (proj > dn) dn = dn * 0.25 + proj * 0.75;
+      }
+
+      const edgeDistPx = (1 - dn) * radPx;
+      const cov = clamp(edgeDistPx + 0.5, 0, 1);
+      const idx = rowOff + ix;
+      covGrid[idx] = cov;
+      if (cov <= 0) {
+        hGrid[idx] = 0;
+        continue;
+      }
+      covered++;
+
+      // 基础 3D 岩体隆起
+      const dnClamped = Math.min(dn, 0.995);
+      const dome = Math.sqrt(Math.max(0, 1 - dnClamped * dnClamped));
+
+      // 地质脊线、层理与断裂面
+      const rd = ridged(u * 2.3 + ox, v * 2.3 + oy);
+      const strata = fbm(u * 3.6 + ox + rd * 0.5, v * 3.6 + oy);
+      const grit = n2(u * 13.5 + ox, v * 13.5 + oy) * 0.025;
+      ridgeGrid[idx] = rd;
+
+      let height = dome * (0.76 + 0.26 * rd + 0.14 * strata) + grit;
+
+      // 叠加撞击坑凹陷与隆起坑缘
+      let pitAO = 0;
+      let ejecta = 0;
+      for (let c = 0; c < craters.length; c++) {
+        const cr = craters[c];
+        const dx = u - cr.x;
+        const dy = v - cr.y;
+        const cd = Math.hypot(dx, dy) / cr.r;
+        if (cd < 1.55) {
+          if (cd < 1.0) {
+            const bowl = (1 - cd * cd);
+            height -= cr.depth * bowl * (0.65 + 0.35 * dome);
+            pitAO = Math.max(pitAO, bowl * 0.52);
+          }
+          const rimProfile = Math.exp(-(((cd - 1.02) / 0.2) ** 2));
+          height += cr.rim * rimProfile;
+          ejecta = Math.max(ejecta, rimProfile * (0.55 + 0.45 * cr.fresh));
+        }
+      }
+
+      hGrid[idx] = Math.max(0, height);
+      pitGrid[idx] = pitAO;
+      rimGrid[idx] = ejecta;
+    }
   }
-  g2d.closePath();
-  const w = 64 + tone * 26;
-  const g = g2d.createRadialGradient(c - r * 0.4, c - r * 0.4, r * 0.1, c, c, r * 1.15);
-  g.addColorStop(0, `rgb(${w + 70},${w + 62},${w + 52})`);
-  g.addColorStop(0.6, `rgb(${w + 18},${w + 14},${w + 10})`);
-  g.addColorStop(1, `rgb(${w - 30},${w - 32},${w - 34})`);
-  g2d.fillStyle = g;
-  g2d.fill();
-  return canvas;
+
+  // 打包内部像素的法线、基础色、AO、高光系数
+  const off = new Uint32Array(covered);
+  const nxArr = new Float32Array(covered);
+  const nyArr = new Float32Array(covered);
+  const nzArr = new Float32Array(covered);
+  const ar = new Uint8Array(covered);
+  const ag = new Uint8Array(covered);
+  const ab = new Uint8Array(covered);
+  const aoArr = new Float32Array(covered);
+  const specArr = new Float32Array(covered);
+  const covArr = new Uint8Array(covered);
+
+  // 高度梯度转法线的斜率缩放（越大凹凸立体感越锋利）
+  const slopeScale = radPx * 0.52;
+  let k = 0;
+
+  for (let iy = 0; iy < sz; iy++) {
+    const rowOff = iy * sz;
+    const ym = Math.max(0, iy - 1) * sz;
+    const yp = Math.min(sz - 1, iy + 1) * sz;
+    for (let ix = 0; ix < sz; ix++) {
+      const idx = rowOff + ix;
+      const cov = covGrid[idx];
+      if (cov <= 0) continue;
+
+      const xm = Math.max(0, ix - 1);
+      const xp = Math.min(sz - 1, ix + 1);
+      const hL = hGrid[rowOff + xm];
+      const hR = hGrid[rowOff + xp];
+      const hU = hGrid[ym + ix];
+      const hD = hGrid[yp + ix];
+
+      let nx = -(hR - hL) * slopeScale;
+      let ny = -(hD - hU) * slopeScale;
+      let nz = 1.0;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl;
+      ny /= nl;
+      nz /= nl;
+
+      const u = (ix + 0.5 - half) * invRad;
+      const v = (iy + 0.5 - half) * invRad;
+      const grain = n2(u * 18 + ox * 1.7, v * 18 + oy * 1.7);
+      const patch = fbm(u * 2.8 - oy, v * 2.8 + ox);
+      const mixHi = clamp(0.18 + ridgeGrid[idx] * 0.34 + rimGrid[idx] * 0.52 + patch * 0.24 + grain * 0.1, 0, 1);
+
+      const cr = (basePal[0] + (hiPal[0] - basePal[0]) * mixHi) * toneShift;
+      const cg = (basePal[1] + (hiPal[1] - basePal[1]) * mixHi) * toneShift;
+      const cb = (basePal[2] + (hiPal[2] - basePal[2]) * mixHi) * toneShift;
+
+      // 撞击坑内部与山脊沟壑的微弱环境遮蔽
+      const creviceAO = clamp(1 - pitGrid[idx] * 0.62 - (1 - ridgeGrid[idx]) * 0.24, 0.32, 1);
+
+      // 金属小行星或新鲜陨石晶粒在切面处的细微镜面反光
+      const glint = isMetallic
+        ? 0.24 + ridgeGrid[idx] * 0.3 + Math.max(0, grain) * 0.16
+        : rimGrid[idx] * 0.14 + Math.max(0, grain - 0.55) * 0.25;
+
+      off[k] = idx * 4;
+      nxArr[k] = nx;
+      nyArr[k] = ny;
+      nzArr[k] = nz;
+      ar[k] = clamp(cr, 20, 235);
+      ag[k] = clamp(cg, 20, 235);
+      ab[k] = clamp(cb, 20, 235);
+      aoArr[k] = creviceAO;
+      specArr[k] = glint;
+      covArr[k] = Math.round(cov * 255);
+      k++;
+    }
+  }
+
+  const { canvas, g2d } = makeCanvas(sz, sz);
+  const mesh: RockMesh = {
+    sz,
+    count: covered,
+    off,
+    nx: nxArr,
+    ny: nyArr,
+    nz: nzArr,
+    ar,
+    ag,
+    ab,
+    ao: aoArr,
+    spec: specArr,
+    cov: covArr,
+    img: new ImageData(sz, sz),
+    canvas,
+    g2d,
+    lastLitRot: 1e9,
+    reShadeStep,
+  };
+  shadeRockMesh(mesh, 0);
+  return mesh;
 }
 
-export function makeRocks(n: number, seed: number): Rock[] {
+/** 按当前世界自转角把固定左上光源旋转到岩石局部坐标系并重新着色 */
+function shadeRockMesh(m: RockMesh, rot: number) {
+  // 场景太阳方向：canvas Y 向下，故世界光向量为 (LIGHT[0], -LIGHT[1], LIGHT[2])
+  const wLx = LIGHT[0];
+  const wLy = -LIGHT[1];
+  const wLz = LIGHT[2];
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  // 逆旋转到岩石本地空间，使光照永远稳定来自画面左上角
+  const lx = wLx * c + wLy * s;
+  const ly = -wLx * s + wLy * c;
+  const lz = wLz;
+
+  // Blinn-Phong 半角向量（观察方向为 (0, 0, 1)）
+  const hx0 = lx;
+  const hy0 = ly;
+  const hz0 = lz + 1;
+  const hl = Math.hypot(hx0, hy0, hz0) || 1;
+  const hx = hx0 / hl;
+  const hy = hy0 / hl;
+  const hz = hz0 / hl;
+
+  const data = m.img.data;
+  const { count, off, nx, ny, nz, ar, ag, ab, ao, spec, cov } = m;
+
+  for (let i = 0; i < count; i++) {
+    const nxi = nx[i];
+    const nyi = ny[i];
+    const nzi = nz[i];
+    const ndl = nxi * lx + nyi * ly + nzi * lz;
+
+    // 真实岩石粗糙漫反射 + 清晰明暗交界线
+    const raw = clamp((ndl + 0.08) / 1.08, 0, 1);
+    const diff = Math.pow(raw, 0.78) * 1.18;
+
+    // 掠射边缘微弱日照轮廓光（让暗部锯齿岩壁也有立体层次）
+    const rim = (1 - nzi) * (1 - nzi) * clamp(ndl + 0.42, 0, 1) * 0.24;
+
+    // 岩石晶粒 / 金属切面微高光
+    const ndh = Math.max(0, nxi * hx + nyi * hy + nzi * hz);
+    const sp = spec[i] > 0.01 && ndl > 0 ? Math.pow(ndh, 22) * spec[i] * 145 : 0;
+
+    const occ = ao[i];
+    const litR = (0.048 + (diff * 1.06 + rim) * occ);
+    const litG = (0.062 + (diff * 1.01 + rim) * occ);
+    const litB = (0.092 + (diff * 0.94 + rim * 1.05) * occ);
+
+    const o = off[i];
+    data[o] = clamp(ar[i] * litR + sp, 0, 255);
+    data[o + 1] = clamp(ag[i] * litG + sp * 0.98, 0, 255);
+    data[o + 2] = clamp(ab[i] * litB + sp * 0.95, 0, 255);
+    data[o + 3] = cov[i];
+  }
+  m.g2d.putImageData(m.img, 0, 0);
+  m.lastLitRot = rot;
+}
+
+export function makeRocks(n: number, seed: number, quality: "hero" | "belt" = "belt"): Rock[] {
   const R = rng(seed);
   return Array.from({ length: n }, () => {
-    const shape = Array.from({ length: 9 }, () => 0.68 + R() * 0.5);
+    const size = 0.6 + R() * 1.0;
     const tone = R();
+    const sz = quality === "hero" ? 128 : size > 1.15 ? 76 : 52;
+    const step = quality === "hero" ? 0.035 : 0.14;
+    const chips =
+      quality === "hero"
+        ? Array.from({ length: 2 + Math.floor(R() * 2) }, () => ({
+            ang: R() * TAU,
+            dist: 1.25 + R() * 0.55,
+            sz: 0.08 + R() * 0.07,
+            spd: (R() < 0.5 ? 1 : -1) * (0.14 + R() * 0.22),
+          }))
+        : undefined;
     return {
       x: R(),
       y: R(),
       z: 0.25 + R() * 0.75,
-      size: 0.6 + R() * 1.0,
+      size,
       rot: R() * TAU,
-      rs: (R() - 0.5) * 0.25,
-      shape,
+      rs: (R() - 0.5) * 0.22,
       tone,
-      sprite: buildRockSprite(shape, tone),
+      mesh: buildRockMesh(R, sz, step),
+      chips,
     };
   });
 }
@@ -956,39 +1297,20 @@ export function drawRock(
   y: number,
   size: number,
   rot: number,
-  shape: number[],
-  tone: number,
-  alpha: number,
-  sprite?: HTMLCanvasElement | OffscreenCanvas
+  rock: Rock,
+  alpha: number
 ) {
   if (alpha <= 0.01 || size < 0.5) return;
+  const m = rock.mesh;
+  // 角度变化超过阈值时重新计算世界光方向的 3D 浮雕阴影
+  if (Math.abs(rot - m.lastLitRot) >= m.reShadeStep) {
+    shadeRockMesh(m, rot);
+  }
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (sprite) {
-    const drawSz = size / 0.36;
-    ctx.translate(x, y);
-    ctx.rotate(rot);
-    ctx.drawImage(sprite as CanvasImageSource, -drawSz / 2, -drawSz / 2, drawSz, drawSz);
-    ctx.restore();
-    return;
-  }
-  const n = shape.length;
-  ctx.beginPath();
-  for (let i = 0; i < n; i++) {
-    const a = rot + (i / n) * TAU;
-    const rr = size * shape[i];
-    const px = x + Math.cos(a) * rr;
-    const py = y + Math.sin(a) * rr * 0.86;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  const w = 64 + tone * 26;
-  const g = ctx.createRadialGradient(x - size * 0.4, y - size * 0.4, size * 0.1, x, y, size * 1.15);
-  g.addColorStop(0, `rgb(${w + 70},${w + 62},${w + 52})`);
-  g.addColorStop(0.6, `rgb(${w + 18},${w + 14},${w + 10})`);
-  g.addColorStop(1, `rgb(${w - 30},${w - 32},${w - 34})`);
-  ctx.fillStyle = g;
-  ctx.fill();
+  const drawSz = size / 0.39;
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.drawImage(m.canvas as CanvasImageSource, -drawSz / 2, -drawSz / 2, drawSz, drawSz);
   ctx.restore();
 }

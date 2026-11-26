@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { audio } from "../audio/engine";
 import {
   emptyDailyPlan,
@@ -86,33 +86,155 @@ function PhaseIcon({ phase, className = "h-4 w-4" }: { phase: RitualPhaseId; cla
 
 /* ================= 24h 轨道天象仪（星轨导航） ================= */
 
-const DIAL_NODES: Record<RitualPhaseId, { x: number; y: number }> = {
-  prep: { x: 34, y: 74 },
-  morning: { x: 88, y: 46 },
-  deep: { x: 150, y: 28 },
-  reset: { x: 210, y: 28 },
-  afternoon: { x: 272, y: 46 },
-  review: { x: 326, y: 74 },
+const PHASE_T: Record<RitualPhaseId, number> = {
+  prep: 0.03,
+  morning: 0.215,
+  deep: 0.405,
+  reset: 0.595,
+  afternoon: 0.785,
+  review: 0.97,
 };
 
-const DIAL_STARS = [
-  [22, 18, 0.7, 0.4],
-  [54, 14, 0.5, 0.3],
-  [112, 16, 0.8, 0.55],
-  [180, 12, 0.65, 0.45],
-  [244, 15, 0.75, 0.5],
-  [302, 18, 0.55, 0.35],
-  [342, 26, 0.7, 0.4],
-  [66, 68, 0.5, 0.25],
-  [136, 62, 0.55, 0.3],
-  [226, 60, 0.6, 0.28],
-  [292, 70, 0.5, 0.25],
-] as const;
+// 二次贝塞尔星轨：P0=(28,88), P1=(180,-12), P2=(332,88)
+const ARC_P0 = { x: 28, y: 88 };
+const ARC_P1 = { x: 180, y: -12 };
+const ARC_P2 = { x: 332, y: 88 };
+
+function arcPoint(t: number) {
+  const mt = 1 - t;
+  return {
+    x: mt * mt * ARC_P0.x + 2 * mt * t * ARC_P1.x + t * t * ARC_P2.x,
+    y: mt * mt * ARC_P0.y + 2 * mt * t * ARC_P1.y + t * t * ARC_P2.y,
+  };
+}
+
+function arcTangent(t: number) {
+  const dx = 2 * (1 - t) * (ARC_P1.x - ARC_P0.x) + 2 * t * (ARC_P2.x - ARC_P1.x);
+  const dy = 2 * (1 - t) * (ARC_P1.y - ARC_P0.y) + 2 * t * (ARC_P2.y - ARC_P1.y);
+  const len = Math.hypot(dx, dy) || 1;
+  return {
+    dx: dx / len,
+    dy: dy / len,
+    // 向上法线（朝天空外侧）
+    nx: dy / len,
+    ny: -dx / len,
+    deg: (Math.atan2(dy, dx) * 180) / Math.PI,
+  };
+}
+
+/** 用 De Casteljau 极化公式精确截取二次贝塞尔弧段 [t0, t1] */
+function subArcPath(t0: number, t1: number): string {
+  const a = arcPoint(t0);
+  const b = arcPoint(t1);
+  const mt0 = 1 - t0;
+  const mt1 = 1 - t1;
+  const c0 = mt0 * mt1;
+  const c1 = mt0 * t1 + t0 * mt1;
+  const c2 = t0 * t1;
+  const qx = c0 * ARC_P0.x + c1 * ARC_P1.x + c2 * ARC_P2.x;
+  const qy = c0 * ARC_P0.y + c1 * ARC_P1.y + c2 * ARC_P2.y;
+  return `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} Q ${qx.toFixed(2)} ${qy.toFixed(2)} ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+}
+
+const DIAL_NODES: Record<RitualPhaseId, { x: number; y: number }> = {
+  prep: arcPoint(PHASE_T.prep),
+  morning: arcPoint(PHASE_T.morning),
+  deep: arcPoint(PHASE_T.deep),
+  reset: arcPoint(PHASE_T.reset),
+  afternoon: arcPoint(PHASE_T.afternoon),
+  review: arcPoint(PHASE_T.review),
+};
+
+/** 沿黄道弧外侧的精密黄铜刻度线 */
+const ECLIPTIC_TICKS = Array.from({ length: 37 }, (_, i) => {
+  const t = i / 36;
+  const p = arcPoint(t);
+  const tg = arcTangent(t);
+  const major = i % 6 === 0;
+  const r0 = major ? 5.5 : 4;
+  const r1 = major ? 10 : 7;
+  return {
+    x1: p.x + tg.nx * r0,
+    y1: p.y + tg.ny * r0,
+    x2: p.x + tg.nx * r1,
+    y2: p.y + tg.ny * r1,
+    major,
+  };
+});
+
+/** 多星等星野（位置、半径、基础透明度、色调、闪烁延迟、是否带星芒） */
+const DIAL_STARS: readonly [number, number, number, number, string, number, boolean][] = [
+  [18, 20, 0.85, 0.55, "#d8e7ff", 0.2, false],
+  [44, 13, 0.6, 0.38, "#f7e2bc", 1.8, false],
+  [72, 24, 1.05, 0.72, "#e4efff", 0.9, true],
+  [98, 12, 0.55, 0.35, "#cfe2ff", 3.1, false],
+  [124, 20, 0.7, 0.45, "#f5dbb0", 2.4, false],
+  [156, 11, 0.65, 0.42, "#dbe8ff", 4.0, false],
+  [180, 9, 1.1, 0.78, "#ffe7be", 1.2, true],
+  [208, 13, 0.6, 0.38, "#cfe2ff", 3.6, false],
+  [236, 18, 0.8, 0.5, "#e2ecff", 0.5, false],
+  [264, 12, 0.65, 0.4, "#f4d8ab", 2.9, false],
+  [290, 22, 1.0, 0.68, "#ddeaff", 1.7, true],
+  [318, 15, 0.6, 0.38, "#f7e2bc", 4.3, false],
+  [342, 27, 0.8, 0.48, "#d4e4ff", 2.1, false],
+  [28, 48, 0.5, 0.28, "#cddfff", 3.3, false],
+  [60, 44, 0.55, 0.3, "#f0d4a4", 0.8, false],
+  [114, 72, 0.55, 0.26, "#d4e4ff", 2.5, false],
+  [148, 66, 0.65, 0.32, "#f3d9ae", 1.1, false],
+  [180, 62, 0.5, 0.25, "#d8e7ff", 3.9, false],
+  [212, 68, 0.6, 0.3, "#f0d4a4", 0.4, false],
+  [248, 74, 0.55, 0.26, "#d4e4ff", 2.7, false],
+  [302, 46, 0.55, 0.3, "#dce8ff", 1.5, false],
+  [336, 52, 0.5, 0.28, "#f2d6a8", 3.8, false],
+  [84, 84, 0.45, 0.22, "#d8e7ff", 2.0, false],
+  [276, 84, 0.45, 0.22, "#f2d6a8", 0.6, false],
+];
+
+/** 阶段天色氛围：随当前选中阶段柔缓切换 */
+const PHASE_SKY: Record<
+  RitualPhaseId,
+  { core: string; mid: string; rim: string; cx: string; cy: string; coreOp: number }
+> = {
+  prep: { core: "#6f8fb8", mid: "#283956", rim: "#8eb2d8", cx: "16%", cy: "62%", coreOp: 0.22 },
+  morning: { core: "#e6a979", mid: "#5c4d66", rim: "#ebb788", cx: "28%", cy: "56%", coreOp: 0.28 },
+  deep: { core: "#ecd09a", mid: "#3d6282", rim: "#f2d6a0", cx: "45%", cy: "22%", coreOp: 0.3 },
+  reset: { core: "#9ad0cc", mid: "#2c5368", rim: "#a9d9d4", cx: "56%", cy: "24%", coreOp: 0.26 },
+  afternoon: { core: "#e2a266", mid: "#5a3f46", rim: "#eab078", cx: "74%", cy: "48%", coreOp: 0.28 },
+  review: { core: "#c89d72", mid: "#393654", rim: "#d8b27f", cx: "86%", cy: "62%", coreOp: 0.24 },
+};
+
+/** 将实时小时/分钟映射到星轨参数 t */
+function computeLiveT(hour: number, minute: number, livePhase: RitualPhaseId, isTomorrowPast21: boolean): number {
+  if (isTomorrowPast21) {
+    const frac = Math.min(1, Math.max(0, (hour - 21 + minute / 60) / 3));
+    return 0.01 + frac * 0.08;
+  }
+  const mins = hour * 60 + minute;
+  const lerp = (a: number, b: number, k: number) => a + (b - a) * Math.min(1, Math.max(0, k));
+  switch (livePhase) {
+    case "prep": {
+      const m = mins >= 21 * 60 ? mins - 21 * 60 : mins + 3 * 60;
+      return lerp(0.01, PHASE_T.morning - 0.04, m / (8 * 60));
+    }
+    case "morning":
+      return lerp(PHASE_T.morning - 0.03, PHASE_T.deep - 0.03, (mins - 5 * 60) / (4.5 * 60));
+    case "deep":
+      return lerp(PHASE_T.deep - 0.02, PHASE_T.reset - 0.02, (mins - 9.5 * 60) / (2.5 * 60));
+    case "reset":
+      return lerp(PHASE_T.reset - 0.02, PHASE_T.afternoon - 0.02, (mins - 12 * 60) / (2 * 60));
+    case "afternoon":
+      return lerp(PHASE_T.afternoon - 0.02, PHASE_T.review - 0.02, (mins - 14 * 60) / (5 * 60));
+    case "review":
+      return lerp(PHASE_T.review - 0.03, 0.99, (mins - 19 * 60) / (2 * 60));
+  }
+}
 
 function OrbitalDial({
   plan,
   selected,
   livePhase,
+  clockHour,
+  clockMinute,
   isToday,
   isTomorrowPast21,
   onSelect,
@@ -121,204 +243,632 @@ function OrbitalDial({
   plan: DailyPlan;
   selected: RitualPhaseId;
   livePhase: RitualPhaseId;
+  clockHour: number;
+  clockMinute: number;
   isToday: boolean;
   isTomorrowPast21: boolean;
   onSelect: (ph: RitualPhaseId) => void;
   lang: "en" | "zh";
 }) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const r = getRitualUI(lang);
   const totalProg = getTotalProgress(plan);
   const pct = totalProg.total > 0 ? Math.round((totalProg.done / totalProg.total) * 100) : 0;
 
-  return (
-    <div className="relative mb-3.5 overflow-hidden rounded-xl border border-[#d8b27f]/18 bg-[#090c12]/80 px-2 pb-2 pt-1.5 shadow-[inset_0_1px_0_rgba(255,224,180,0.06)]">
-      {/* 四角黄铜刻度线 */}
-      <span className="pointer-events-none absolute left-1.5 top-1.5 h-2 w-2 border-l border-t border-[#d8b27f]/35" />
-      <span className="pointer-events-none absolute right-1.5 top-1.5 h-2 w-2 border-r border-t border-[#d8b27f]/35" />
-      <span className="pointer-events-none absolute bottom-1.5 left-1.5 h-2 w-2 border-b border-l border-[#d8b27f]/35" />
-      <span className="pointer-events-none absolute bottom-1.5 right-1.5 h-2 w-2 border-b border-r border-[#d8b27f]/35" />
+  const [hovered, setHovered] = useState<RitualPhaseId | null>(null);
+  const targetT = PHASE_T[selected];
+  const [shipT, setShipT] = useState(targetT);
+  const shipTRef = useRef(targetT);
 
-      <svg viewBox="0 0 360 102" className="block w-full select-none" role="tablist" aria-label={r.drawerTitle}>
+  // 让微型货运船沿星轨贝塞尔弧平滑巡航到新选中节点
+  useEffect(() => {
+    const startT = shipTRef.current;
+    if (Math.abs(targetT - startT) < 0.001) return;
+    const reduced =
+      typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      shipTRef.current = targetT;
+      setShipT(targetT);
+      return;
+    }
+    const dur = 480;
+    const t0 = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / dur);
+      const ease = 1 - Math.pow(1 - k, 3);
+      const cur = startT + (targetT - startT) * ease;
+      shipTRef.current = cur;
+      setShipT(cur);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [targetT]);
+
+  const sky = PHASE_SKY[hovered ?? selected];
+  const focusPhase = hovered ?? selected;
+  const focusMeta = r.phases[focusPhase];
+
+  // 微型货运船位置（位于星轨弧上方 14.5px，机头沿切线方向）
+  const shipArcPt = arcPoint(shipT);
+  const shipTan = arcTangent(shipT);
+  const shipX = shipArcPt.x + shipTan.nx * 15;
+  const shipY = shipArcPt.y + shipTan.ny * 15;
+  const shipWakeStart = Math.max(0.01, shipT - 0.14);
+
+  // 实时太阳/时钟信标
+  const showLiveBeacon = isToday || isTomorrowPast21;
+  const liveT = showLiveBeacon ? computeLiveT(clockHour, clockMinute, livePhase, isTomorrowPast21) : 0;
+  const livePt = arcPoint(liveT);
+  const timeLabel = `${String(clockHour).padStart(2, "0")}:${String(clockMinute).padStart(2, "0")}`;
+
+  const ringCirc = 2 * Math.PI * 10.2;
+
+  return (
+    <div className="orbital-dial relative mb-3.5 overflow-hidden rounded-xl border border-[#d8b27f]/22 bg-[#070a10]/90 shadow-[inset_0_1px_0_rgba(255,224,180,0.08),0_8px_24px_rgba(0,0,0,0.35)]">
+      {/* 四角黄铜精密刻度角标 */}
+      <span className="pointer-events-none absolute left-1.5 top-1.5 z-10 h-2.5 w-2.5 border-l border-t border-[#d8b27f]/45" />
+      <span className="pointer-events-none absolute right-1.5 top-1.5 z-10 h-2.5 w-2.5 border-r border-t border-[#d8b27f]/45" />
+      <span className="pointer-events-none absolute bottom-1.5 left-1.5 z-10 h-2.5 w-2.5 border-b border-l border-[#d8b27f]/45" />
+      <span className="pointer-events-none absolute bottom-1.5 right-1.5 z-10 h-2.5 w-2.5 border-b border-r border-[#d8b27f]/45" />
+
+      {/* 顶部微弱星盘角注 */}
+      <div className="pointer-events-none absolute inset-x-3 top-1.5 z-10 flex items-center justify-between text-[9px] tracking-[0.16em]">
+        <span className="text-[#9e8e75]/80">
+          {lang === "en" ? "ECLIPTIC · 24H" : "黄道天象 · 24H"}
+        </span>
+        {showLiveBeacon && (
+          <span className="font-mono tabular-nums text-[#9fc4df]/85">{timeLabel}</span>
+        )}
+      </div>
+
+      <svg
+        viewBox="0 0 360 130"
+        className="block w-full select-none"
+        role="tablist"
+        aria-label={r.drawerTitle}
+        onMouseLeave={() => setHovered(null)}
+      >
         <defs>
-          <radialGradient id="dialNeb" cx="50%" cy="15%" r="72%">
-            <stop offset="0%" stopColor="#d8b27f" stopOpacity="0.11" />
-            <stop offset="58%" stopColor="#5c82a3" stopOpacity="0.06" />
-            <stop offset="100%" stopColor="#090c12" stopOpacity="0" />
+          {/* 天空主底色 */}
+          <linearGradient id={`${uid}-sky`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#060911" />
+            <stop offset="68%" stopColor="#0b111c" />
+            <stop offset="100%" stopColor="#090d15" />
+          </linearGradient>
+
+          {/* 随阶段切换的柔光天幕 */}
+          <radialGradient id={`${uid}-atmo`} cx={sky.cx} cy={sky.cy} r="68%">
+            <stop offset="0%" stopColor={sky.core} stopOpacity={sky.coreOp} />
+            <stop offset="48%" stopColor={sky.mid} stopOpacity={0.18} />
+            <stop offset="100%" stopColor="#070a10" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="nodeGlow">
-            <stop offset="0%" stopColor="#f2d59f" stopOpacity="0.55" />
-            <stop offset="100%" stopColor="#f2d59f" stopOpacity="0" />
+
+          {/* 行星地平线大气边缘辉光 */}
+          <linearGradient id={`${uid}-limb`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor={sky.rim} stopOpacity="0.06" />
+            <stop offset="28%" stopColor={sky.rim} stopOpacity="0.45" />
+            <stop offset="50%" stopColor="#f5dfb5" stopOpacity="0.62" />
+            <stop offset="72%" stopColor={sky.rim} stopOpacity="0.45" />
+            <stop offset="100%" stopColor={sky.rim} stopOpacity="0.06" />
+          </linearGradient>
+
+          {/* 行星暗面渐变 */}
+          <linearGradient id={`${uid}-planet`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#121a28" />
+            <stop offset="35%" stopColor="#090d15" />
+            <stop offset="100%" stopColor="#05070c" />
+          </linearGradient>
+
+          {/* 完成态金色日冕光晕 */}
+          <radialGradient id={`${uid}-goldGlow`}>
+            <stop offset="0%" stopColor="#f7dca3" stopOpacity="0.62" />
+            <stop offset="55%" stopColor="#d8b27f" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="#d8b27f" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="nowGlow">
-            <stop offset="0%" stopColor="#8fb0c9" stopOpacity="0.55" />
-            <stop offset="100%" stopColor="#8fb0c9" stopOpacity="0" />
+
+          {/* 当前时段星蓝信标光晕 */}
+          <radialGradient id={`${uid}-nowGlow`}>
+            <stop offset="0%" stopColor="#9cc8e6" stopOpacity="0.65" />
+            <stop offset="55%" stopColor="#6c9cc0" stopOpacity="0.2" />
+            <stop offset="100%" stopColor="#6c9cc0" stopOpacity="0" />
           </radialGradient>
+
+          {/* 选中光晕 */}
+          <radialGradient id={`${uid}-selGlow`}>
+            <stop offset="0%" stopColor="#f2d59f" stopOpacity="0.42" />
+            <stop offset="65%" stopColor="#d8b27f" stopOpacity="0.1" />
+            <stop offset="100%" stopColor="#d8b27f" stopOpacity="0" />
+          </radialGradient>
+
+          {/* 航迹金光渐变 */}
+          <linearGradient id={`${uid}-trail`} x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#b9935f" stopOpacity="0.35" />
+            <stop offset="50%" stopColor="#f3d9a8" stopOpacity="0.95" />
+            <stop offset="100%" stopColor="#ffe8bc" stopOpacity="0.9" />
+          </linearGradient>
+
+          {/* 飞船尾迹 */}
+          <linearGradient id={`${uid}-wake`} x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#8fb0c9" stopOpacity="0" />
+            <stop offset="60%" stopColor="#d8b27f" stopOpacity="0.45" />
+            <stop offset="100%" stopColor="#fae2b6" stopOpacity="0.88" />
+          </linearGradient>
+
+          {/* 流星尾迹渐变 */}
+          <linearGradient id={`${uid}-meteor`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#d8e8ff" stopOpacity="0" />
+            <stop offset="70%" stopColor="#eef5ff" stopOpacity="0.65" />
+            <stop offset="100%" stopColor="#fff6e0" stopOpacity="0.95" />
+          </linearGradient>
+
+          {/* 柔光滤镜 */}
+          <filter id={`${uid}-glow`} x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="2.2" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+
+          <clipPath id={`${uid}-clip`}>
+            <rect x="0" y="0" width="360" height="130" />
+          </clipPath>
         </defs>
 
-        <rect width="360" height="102" fill="url(#dialNeb)" />
+        <g clipPath={`url(#${uid}-clip)`}>
+          {/* 1. 深空与阶段天幕 */}
+          <rect width="360" height="130" fill={`url(#${uid}-sky)`} />
+          <rect width="360" height="130" fill={`url(#${uid}-atmo)`} className="transition-all duration-700" />
 
-        {/* 微星背景 */}
-        {DIAL_STARS.map(([x, y, rad, op], i) => (
-          <circle key={i} cx={x} cy={y} r={rad} fill="#dce8ff" opacity={op} />
-        ))}
+          {/* 2. 精密天象仪经纬刻线 */}
+          <g fill="none" stroke="rgba(216,178,127,0.07)" strokeWidth="0.65">
+            <ellipse cx="180" cy="116" rx="166" ry="96" />
+            <ellipse cx="180" cy="116" rx="124" ry="70" strokeDasharray="2 5" />
+            <ellipse cx="180" cy="116" rx="78" ry="44" />
+            <line x1="180" y1="12" x2="180" y2="112" strokeDasharray="1.5 4" />
+          </g>
 
-        {/* 地平线参考细线 */}
-        <line x1="16" y1="74" x2="344" y2="74" stroke="rgba(216,178,127,0.12)" strokeWidth="0.7" strokeDasharray="2 4" />
+          {/* 3. 微弱星座连线 */}
+          <g stroke="rgba(190,214,244,0.11)" strokeWidth="0.55" fill="none">
+            <polyline points="18,20 44,13 72,24 98,12" />
+            <polyline points="264,12 290,22 318,15 342,27" />
+          </g>
 
-        {/* 24h 轨道弧线 */}
-        <path
-          d="M 34 74 Q 180 -6 326 74"
-          fill="none"
-          stroke="rgba(216,178,127,0.22)"
-          strokeWidth="1"
-          strokeDasharray="3 3"
-        />
-
-        {/* 已点亮段连线 */}
-        {RITUAL_PHASES.slice(0, -1).map((ph, i) => {
-          const nextPh = RITUAL_PHASES[i + 1];
-          const doneA = getPhaseProgress(plan, ph).done > 0;
-          const doneB = getPhaseProgress(plan, nextPh).done > 0;
-          if (!doneA || !doneB) return null;
-          const a = DIAL_NODES[ph];
-          const b = DIAL_NODES[nextPh];
-          return (
-            <line
-              key={ph}
-              x1={a.x}
-              y1={a.y}
-              x2={b.x}
-              y2={b.y}
-              stroke="rgba(232,198,139,0.45)"
-              strokeWidth="1.2"
-            />
-          );
-        })}
-
-        {/* 6 个可点击星轨节点 */}
-        {RITUAL_PHASES.map((ph) => {
-          const pos = DIAL_NODES[ph];
-          const prog = getPhaseProgress(plan, ph);
-          const isSel = selected === ph;
-          const isLive = (isToday && livePhase === ph) || (isTomorrowPast21 && ph === "prep");
-          const meta = r.phases[ph];
-
-          return (
+          {/* 4. 多星等闪烁星野 */}
+          {DIAL_STARS.map(([x, y, rad, op, col, delay, flare], i) => (
             <g
-              key={ph}
-              role="tab"
-              aria-selected={isSel}
-              aria-label={`${meta.title} (${prog.done}/${prog.total})`}
-              tabIndex={0}
-              onClick={() => onSelect(ph)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onSelect(ph);
-                }
-              }}
-              className="cursor-pointer outline-none"
+              key={i}
+              className="dial-star"
+              style={{ animationDelay: `${delay}s`, opacity: op }}
             >
-              <circle cx={pos.x} cy={pos.y} r="17" fill="transparent" />
+              <circle cx={x} cy={y} r={rad} fill={col} />
+              {flare && (
+                <path
+                  d={`M ${x - rad * 3.8} ${y} L ${x + rad * 3.8} ${y} M ${x} ${y - rad * 3.8} L ${x} ${y + rad * 3.8}`}
+                  stroke={col}
+                  strokeWidth="0.45"
+                  opacity="0.55"
+                />
+              )}
+            </g>
+          ))}
 
-              {/* 光晕 */}
-              {prog.complete && <circle cx={pos.x} cy={pos.y} r="13" fill="url(#nodeGlow)" />}
-              {isLive && !prog.complete && <circle cx={pos.x} cy={pos.y} r="13" fill="url(#nowGlow)" className="led" />}
+          {/* 5. 偶发静谧流星 */}
+          <g className="dial-meteor pointer-events-none" opacity="0">
+            <line
+              x1="214"
+              y1="14"
+              x2="246"
+              y2="25"
+              stroke={`url(#${uid}-meteor)`}
+              strokeWidth="1.05"
+              strokeLinecap="round"
+            />
+            <circle cx="246" cy="25" r="1.25" fill="#fff6e0" />
+          </g>
 
-              {/* 选中黄铜外环 */}
-              {isSel && (
-                <>
+          {/* 6. 底部弧形行星地平线与大气辉光 */}
+          <path
+            d="M -16 134 Q 180 80 376 134 Z"
+            fill={`url(#${uid}-planet)`}
+          />
+          <path
+            d="M -16 134 Q 180 80 376 134"
+            fill="none"
+            stroke={`url(#${uid}-limb)`}
+            strokeWidth="1.6"
+            filter={`url(#${uid}-glow)`}
+          />
+          <path
+            d="M -16 134 Q 180 80 376 134"
+            fill="none"
+            stroke="rgba(255,238,208,0.28)"
+            strokeWidth="0.6"
+          />
+
+          {/* 地平线水平参照微线 */}
+          <line
+            x1="14"
+            y1="88"
+            x2="346"
+            y2="88"
+            stroke="rgba(216,178,127,0.11)"
+            strokeWidth="0.65"
+            strokeDasharray="2 5"
+          />
+
+          {/* 7. 黄道轨道外侧精密黄铜刻度 */}
+          <g>
+            {ECLIPTIC_TICKS.map((tk, i) => (
+              <line
+                key={i}
+                x1={tk.x1}
+                y1={tk.y1}
+                x2={tk.x2}
+                y2={tk.y2}
+                stroke={tk.major ? "rgba(229,199,150,0.34)" : "rgba(216,178,127,0.14)"}
+                strokeWidth={tk.major ? "0.85" : "0.55"}
+              />
+            ))}
+          </g>
+
+          {/* 8. 24h 黄道主轨道（底层暗槽 + 虚线星轨） */}
+          <path
+            d={`M ${ARC_P0.x} ${ARC_P0.y} Q ${ARC_P1.x} ${ARC_P1.y} ${ARC_P2.x} ${ARC_P2.y}`}
+            fill="none"
+            stroke="rgba(216,178,127,0.1)"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+          />
+          <path
+            d={`M ${ARC_P0.x} ${ARC_P0.y} Q ${ARC_P1.x} ${ARC_P1.y} ${ARC_P2.x} ${ARC_P2.y}`}
+            fill="none"
+            stroke="rgba(216,178,127,0.28)"
+            strokeWidth="0.95"
+            strokeDasharray="2.5 3.5"
+          />
+
+          {/* 9. 已推进航段的精确贝塞尔金色流光连线 */}
+          {RITUAL_PHASES.slice(0, -1).map((ph, i) => {
+            const nextPh = RITUAL_PHASES[i + 1];
+            const pA = getPhaseProgress(plan, ph);
+            const pB = getPhaseProgress(plan, nextPh);
+            if (pA.done === 0 && pB.done === 0) return null;
+            const bothLit = pA.done > 0 && pB.done > 0;
+            const dPath = subArcPath(PHASE_T[ph], PHASE_T[nextPh]);
+            return (
+              <g key={ph}>
+                <path
+                  d={dPath}
+                  fill="none"
+                  stroke={bothLit ? `url(#${uid}-trail)` : "rgba(229,199,150,0.28)"}
+                  strokeWidth={bothLit ? "2.4" : "1.1"}
+                  strokeLinecap="round"
+                  filter={bothLit ? `url(#${uid}-glow)` : undefined}
+                />
+                {bothLit && (
+                  <path
+                    d={dPath}
+                    fill="none"
+                    stroke="#fff0cf"
+                    strokeWidth="0.7"
+                    opacity="0.75"
+                    strokeLinecap="round"
+                  />
+                )}
+              </g>
+            );
+          })}
+
+          {/* 10. 货运船身后拖出的金色离子航迹 */}
+          {shipT > 0.035 && (
+            <path
+              d={subArcPath(shipWakeStart, shipT)}
+              fill="none"
+              stroke={`url(#${uid}-wake)`}
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              opacity="0.85"
+            />
+          )}
+
+          {/* 11. 实时 24h 时钟星标（今日/21点后明日） */}
+          {showLiveBeacon && (
+            <g className="pointer-events-none">
+              <line
+                x1={livePt.x}
+                y1={livePt.y + 4}
+                x2={livePt.x}
+                y2="112"
+                stroke="rgba(143,176,201,0.26)"
+                strokeWidth="0.75"
+                strokeDasharray="1.5 2.5"
+              />
+              <circle cx={livePt.x} cy={livePt.y} r="6.5" fill={`url(#${uid}-nowGlow)`} className="led" />
+              <path
+                d={`M ${livePt.x} ${livePt.y - 3.2} L ${livePt.x + 2.6} ${livePt.y} L ${livePt.x} ${livePt.y + 3.2} L ${livePt.x - 2.6} ${livePt.y} Z`}
+                fill="#c8e7ff"
+                stroke="#071019"
+                strokeWidth="0.6"
+              />
+            </g>
+          )}
+
+          {/* 12. 沿星轨平稳巡航的微型深空货运船 */}
+          <g
+            transform={`translate(${shipX.toFixed(2)} ${shipY.toFixed(2)}) rotate(${shipTan.deg.toFixed(1)})`}
+            className="pointer-events-none"
+          >
+            {/* 离子推进尾焰 */}
+            <path
+              d="M -7 0 L -15.5 -1.4 L -12.5 0 L -15.5 1.4 Z"
+              fill="#9bc7e6"
+              opacity="0.72"
+              className="dial-thruster"
+            />
+            <circle cx="-7.5" cy="0" r="2.2" fill="#c7e6ff" opacity="0.45" />
+            {/* 船体剪影 */}
+            <path
+              d="M -7 -2.1 L 4.5 -2.6 L 9.5 0 L 4.5 2.6 L -7 2.1 Z"
+              fill="#1b2431"
+              stroke="#d8b27f"
+              strokeWidth="0.65"
+            />
+            {/* 货舱顶脊 */}
+            <rect x="-4.2" y="-3.3" width="5.2" height="1.3" rx="0.4" fill="#293545" stroke="#b99666" strokeWidth="0.4" />
+            {/* 温暖舷窗灯 */}
+            <rect x="2.2" y="-0.75" width="3.1" height="1.5" rx="0.5" fill="#ffe0a3" />
+          </g>
+
+          {/* 13. 6 个可点击精密星轨站台节点 */}
+          {RITUAL_PHASES.map((ph) => {
+            const pos = DIAL_NODES[ph];
+            const prog = getPhaseProgress(plan, ph);
+            const frac = prog.total > 0 ? prog.done / prog.total : 0;
+            const isSel = selected === ph;
+            const isHov = hovered === ph;
+            const isLive = (isToday && livePhase === ph) || (isTomorrowPast21 && ph === "prep");
+            const meta = r.phases[ph];
+            // 该节点下方的行星地平线 Y 坐标（近似用于垂线落点）
+            const dxNorm = (pos.x - 180) / 196;
+            const horizonY = 107 + dxNorm * dxNorm * 27;
+
+            return (
+              <g
+                key={ph}
+                role="tab"
+                aria-selected={isSel}
+                aria-label={`${meta.title} (${prog.done}/${prog.total})`}
+                tabIndex={0}
+                onClick={() => onSelect(ph)}
+                onMouseEnter={() => setHovered(ph)}
+                onFocus={() => setHovered(ph)}
+                onBlur={() => setHovered((cur) => (cur === ph ? null : cur))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelect(ph);
+                  }
+                }}
+                className="dial-node cursor-pointer outline-none"
+              >
+                {/* 充足点击热区 */}
+                <circle cx={pos.x} cy={pos.y} r="20" fill="transparent" />
+
+                {/* 选中态：垂直星盘准星线落向行星地平线 */}
+                {isSel && (
+                  <g className="pointer-events-none">
+                    <line
+                      x1={pos.x}
+                      y1={pos.y + 14.5}
+                      x2={pos.x}
+                      y2={Math.min(124, horizonY)}
+                      stroke="rgba(235,204,151,0.38)"
+                      strokeWidth="0.85"
+                      strokeDasharray="1.8 2"
+                    />
+                    <path
+                      d={`M ${pos.x} ${Math.min(124, horizonY) - 2.5} L ${pos.x + 2.5} ${Math.min(124, horizonY)} L ${pos.x} ${Math.min(124, horizonY) + 2.5} L ${pos.x - 2.5} ${Math.min(124, horizonY)} Z`}
+                      fill="#e8c68b"
+                      opacity="0.82"
+                    />
+                  </g>
+                )}
+
+                {/* 节点背景辉光 */}
+                {prog.complete && <circle cx={pos.x} cy={pos.y} r="17" fill={`url(#${uid}-goldGlow)`} />}
+                {!prog.complete && isLive && (
+                  <circle cx={pos.x} cy={pos.y} r="16" fill={`url(#${uid}-nowGlow)`} className="led" />
+                )}
+                {(isSel || isHov) && !prog.complete && (
+                  <circle cx={pos.x} cy={pos.y} r="16" fill={`url(#${uid}-selGlow)`} />
+                )}
+
+                {/* 选中态：双层缓速反向旋转黄铜星盘游标 */}
+                {isSel && (
+                  <g className="pointer-events-none">
+                    <g
+                      className="dial-reticle-cw"
+                      style={{ transformOrigin: `${pos.x}px ${pos.y}px` }}
+                    >
+                      <circle
+                        cx={pos.x}
+                        cy={pos.y}
+                        r="13.8"
+                        fill="none"
+                        stroke="#e8c791"
+                        strokeWidth="0.85"
+                        strokeDasharray="3.2 2.4"
+                        opacity="0.85"
+                      />
+                    </g>
+                    <g
+                      className="dial-reticle-ccw"
+                      style={{ transformOrigin: `${pos.x}px ${pos.y}px` }}
+                    >
+                      <circle
+                        cx={pos.x}
+                        cy={pos.y}
+                        r="16.4"
+                        fill="none"
+                        stroke="#d8b27f"
+                        strokeWidth="0.6"
+                        strokeDasharray="1.5 11.4"
+                        opacity="0.55"
+                      />
+                    </g>
+                  </g>
+                )}
+
+                {/* 径向进度底环 + 实时鎏金进度弧 */}
+                <circle
+                  cx={pos.x}
+                  cy={pos.y}
+                  r="10.2"
+                  fill="none"
+                  stroke={isSel || isHov ? "rgba(229,199,150,0.22)" : "rgba(255,255,255,0.08)"}
+                  strokeWidth="1.35"
+                />
+                {frac > 0 && (
                   <circle
                     cx={pos.x}
                     cy={pos.y}
-                    r="11.5"
+                    r="10.2"
                     fill="none"
-                    stroke="#e5c796"
-                    strokeWidth="0.95"
-                    strokeDasharray="2.2 2"
+                    stroke={prog.complete ? "#fae1b0" : "#dfb97c"}
+                    strokeWidth="1.55"
+                    strokeLinecap="round"
+                    strokeDasharray={`${(ringCirc * frac).toFixed(2)} ${ringCirc.toFixed(2)}`}
+                    transform={`rotate(-90 ${pos.x} ${pos.y})`}
+                    filter={prog.complete ? `url(#${uid}-glow)` : undefined}
                   />
-                  <line
-                    x1={pos.x}
-                    y1={pos.y + 12.5}
-                    x2={pos.x}
-                    y2="98"
-                    stroke="rgba(229,199,150,0.32)"
-                    strokeWidth="0.8"
-                  />
-                </>
-              )}
+                )}
 
-              {/* 节点主体 */}
-              <circle
-                cx={pos.x}
-                cy={pos.y}
-                r={isSel ? 7.2 : 6}
-                fill={
-                  prog.complete
-                    ? "#e8c68b"
-                    : isSel
-                      ? "#1e242f"
-                      : isLive
-                        ? "#162433"
-                        : "#11161f"
-                }
-                stroke={
-                  prog.complete
-                    ? "#f5dfb5"
-                    : isSel
-                      ? "#e5c796"
-                      : isLive
-                        ? "#8fb0c9"
-                        : "rgba(255,255,255,0.22)"
-                }
-                strokeWidth={isSel ? "1.3" : "1"}
-              />
-
-              {/* 节点中心符文：完成为四角星，否则为序号 */}
-              {prog.complete ? (
-                <path
-                  d={`M${pos.x} ${pos.y - 3.4} L${pos.x + 1.1} ${pos.y - 1.1} L${pos.x + 3.4} ${pos.y} L${pos.x + 1.1} ${pos.y + 1.1} L${pos.x} ${pos.y + 3.4} L${pos.x - 1.1} ${pos.y + 1.1} L${pos.x - 3.4} ${pos.y} L${pos.x - 1.1} ${pos.y - 1.1} Z`}
-                  fill="#181410"
+                {/* 节点实体圆盘 */}
+                <circle
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={isSel ? 7.6 : isHov ? 7.1 : 6.5}
+                  fill={
+                    prog.complete
+                      ? "#e9c68a"
+                      : isSel
+                        ? "#1c2230"
+                        : isLive
+                          ? "#142436"
+                          : "#0e131d"
+                  }
+                  stroke={
+                    prog.complete
+                      ? "#fff0cc"
+                      : isSel
+                        ? "#edd09b"
+                        : isHov
+                          ? "#d5b482"
+                          : isLive
+                            ? "#8fb8d6"
+                            : "rgba(216,178,127,0.28)"
+                  }
+                  strokeWidth={isSel ? "1.25" : "0.95"}
+                  className="transition-all duration-200"
                 />
-              ) : (
+
+                {/* 节点中心徽记：完成为四角亮星，否则为序号 */}
+                {prog.complete ? (
+                  <path
+                    d={`M${pos.x} ${pos.y - 3.8} L${pos.x + 1.15} ${pos.y - 1.15} L${pos.x + 3.8} ${pos.y} L${pos.x + 1.15} ${pos.y + 1.15} L${pos.x} ${pos.y + 3.8} L${pos.x - 1.15} ${pos.y + 1.15} L${pos.x - 3.8} ${pos.y} L${pos.x - 1.15} ${pos.y - 1.15} Z`}
+                    fill="#18130d"
+                  />
+                ) : (
+                  <text
+                    x={pos.x}
+                    y={pos.y + 2.6}
+                    textAnchor="middle"
+                    fontSize="7.4"
+                    fill={isSel ? "#f7e2bc" : isHov ? "#e7cfa5" : isLive ? "#c3e1f7" : "#8e9dab"}
+                    fontWeight={isSel ? "600" : "400"}
+                  >
+                    {meta.num}
+                  </text>
+                )}
+
+                {/* 底部清晰分数标尺 */}
                 <text
                   x={pos.x}
-                  y={pos.y + 2.7}
+                  y={pos.y + 21.5}
                   textAnchor="middle"
                   fontSize="7.4"
-                  fill={isSel ? "#f0d8af" : isLive ? "#b8d7ee" : "#7e8d9c"}
-                  fontWeight={isSel ? "600" : "400"}
+                  className="tabular-nums"
+                  fill={
+                    isSel
+                      ? "#ebd1a2"
+                      : isHov
+                        ? "#d8be92"
+                        : prog.complete
+                          ? "#c8a978"
+                          : isLive
+                            ? "#96b8d1"
+                            : "#6b7b8a"
+                  }
+                  fontWeight={isSel ? "500" : "400"}
                 >
-                  {meta.num}
+                  {prog.done}/{prog.total}
                 </text>
-              )}
-
-              {/* 底部短进度标签 */}
-              <text
-                x={pos.x}
-                y={pos.y + 18.5}
-                textAnchor="middle"
-                fontSize="7.5"
-                fill={isSel ? "#dfc292" : prog.complete ? "#bfa274" : "#5e6d7a"}
-              >
-                {prog.done}/{prog.total}
-              </text>
-            </g>
-          );
-        })}
+              </g>
+            );
+          })}
+        </g>
       </svg>
 
-      {/* 星轨底部细进度条 */}
-      <div className="mt-0.5 flex items-center gap-2 px-2">
-        <div className="h-[2px] flex-1 overflow-hidden rounded-full bg-white/[0.06]">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#b9935f] via-[#e2c28e] to-[#f3dcb0] transition-all duration-500"
-            style={{ width: `${pct}%` }}
-          />
+      {/* 底部仪表面板：悬停/当前阶段信息 + 6段式星轨进度标尺 */}
+      <div className="flex items-center justify-between gap-2.5 border-t border-[#d8b27f]/12 bg-[#080c14]/90 px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-1.5 text-[10.5px]">
+          <span className="shrink-0 text-[#d8b27f]/85">
+            <PhaseIcon phase={focusPhase} className="h-3.5 w-3.5" />
+          </span>
+          <span className="truncate font-medium tracking-[0.04em] text-[#e6d6bc]">
+            {focusMeta.title}
+          </span>
+          <span className="shrink-0 text-[#6e7c8a]" aria-hidden="true">
+            ·
+          </span>
+          <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-[#9b8a72]">
+            {focusMeta.window}
+          </span>
         </div>
-        <span className="tabular-nums text-[10px] tracking-[0.12em] text-[#9b8a72]">
-          {totalProg.done}/{totalProg.total} · {pct}%
-        </span>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {/* 6 阶段分段黄铜能量槽 */}
+          <div className="flex items-center gap-[3px]" aria-hidden="true">
+            {RITUAL_PHASES.map((ph) => {
+              const p = getPhaseProgress(plan, ph);
+              const f = p.total > 0 ? Math.round((p.done / p.total) * 100) : 0;
+              const isAct = ph === selected;
+              return (
+                <button
+                  key={ph}
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => onSelect(ph)}
+                  title={`${r.phases[ph].title} (${p.done}/${p.total})`}
+                  className={`relative h-[5px] w-3.5 overflow-hidden rounded-[2px] transition ${
+                    isAct ? "bg-[#d8b27f]/22 ring-1 ring-[#e5c796]/55" : "bg-white/[0.07] hover:bg-white/[0.12]"
+                  }`}
+                >
+                  <span
+                    className="block h-full bg-gradient-to-r from-[#b9935f] to-[#f3dcb0] transition-all duration-500"
+                    style={{ width: `${f}%` }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <span className="font-mono tabular-nums text-[10px] tracking-[0.06em] text-[#bda684]">
+            {totalProg.done}/{totalProg.total} · {pct}%
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -789,6 +1339,8 @@ export function RitualPanel({ onClose, onWhisper, onSealReward }: RitualPanelPro
             plan={plan}
             selected={activePhase}
             livePhase={nowPhase}
+            clockHour={clock.hour}
+            clockMinute={clock.minute}
             isToday={isToday}
             isTomorrowPast21={dayOffset === 1 && isPast21}
             onSelect={selectPhase}

@@ -419,6 +419,25 @@ button:disabled {
   transform: rotate(-7deg);
   animation: stamp-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+.dial-star {
+  animation: dial-twinkle 4.8s ease-in-out infinite;
+}
+.dial-reticle-cw {
+  animation: dial-spin-cw 28s linear infinite;
+}
+.dial-reticle-ccw {
+  animation: dial-spin-ccw 38s linear infinite;
+}
+.dial-thruster {
+  animation: dial-thruster 1.8s ease-in-out infinite;
+}
+.dial-meteor {
+  animation: dial-meteor 13s ease-in-out infinite;
+}
+.dial-node:focus-visible circle:first-child {
+  stroke: rgba(235, 204, 151, 0.55);
+  stroke-width: 1;
+}
 @media (max-width: 560px) {
   .drawer.drawer-wide {
     width: auto;
@@ -860,6 +879,60 @@ button:disabled {
     box-shadow: 0 0 36px 2px rgba(216, 178, 127, 0.12);
   }
 }
+@keyframes dial-twinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes dial-spin-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes dial-spin-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+@keyframes dial-thruster {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scaleX(0.92);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scaleX(1.12);
+  }
+}
+@keyframes dial-meteor {
+  0%,
+  72% {
+    opacity: 0;
+    transform: translate(-24px, -9px);
+  }
+  76% {
+    opacity: 0.85;
+  }
+  84% {
+    opacity: 0;
+    transform: translate(38px, 13px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(38px, 13px);
+  }
+}
 
 /* ============ 减少动态效果 ============ */
 .app[data-reduced="true"] .steam {
@@ -870,7 +943,12 @@ button:disabled {
 .app[data-reduced="true"] .obj .hint,
 .app[data-reduced="true"] .led,
 .app[data-reduced="true"] .intro-stars,
-.app[data-reduced="true"] .intro-btn {
+.app[data-reduced="true"] .intro-btn,
+.app[data-reduced="true"] .dial-star,
+.app[data-reduced="true"] .dial-reticle-cw,
+.app[data-reduced="true"] .dial-reticle-ccw,
+.app[data-reduced="true"] .dial-thruster,
+.app[data-reduced="true"] .dial-meteor {
   animation: none;
 }
 .app[data-reduced="true"] .leaf {
