@@ -3,10 +3,13 @@ import { audio } from "./audio/engine";
 import { AlbumPanel } from "./components/AlbumPanel";
 import { Hud, Toolbar, type PanelId } from "./components/Hud";
 import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
+import { RitualPanel } from "./components/RitualPanel";
 import { BODIES, CHANNELS, N, targetIdx } from "./data/bodies";
+import { emptyDailyPlan, getCurrentPhase, getHudAnchor, getPhaseProgress, shiftDayKey } from "./game/ritual";
 import { DEBUG, getSave, updateSave, useSave } from "./game/save";
 import { voyage } from "./game/voyage";
 import { BODY_TEXT, CHANNEL_TEXT, UI } from "./i18n";
+import { getRitualUI } from "./ritualI18n";
 import Cockpit, { BLOOM_AT } from "./scene/Cockpit";
 import SpaceCanvas from "./scene/SpaceCanvas";
 
@@ -41,6 +44,7 @@ export default function App() {
   const [waterKey, setWaterKey] = useState(0);
   const [radioKey, setRadioKey] = useState(0);
   const [sipKey, setSipKey] = useState(0);
+  const [journalKey, setJournalKey] = useState(0);
   const windowRef = useRef<HTMLDivElement>(null);
   const lastGrow = useRef(0);
   const reduced = useReducedMotion();
@@ -53,6 +57,10 @@ export default function App() {
   const lampOn = useSave((s) => s.lampOn);
   const cardCount = useSave((s) => Math.min(N, Object.keys(s.unlockedAt).length));
   const seenCards = useSave((s) => s.seenCards);
+  const dailyPlans = useSave((s) => s.dailyPlans);
+
+  const todayPlan = dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
+  const journalPulse = todayPlan.emergency.active;
 
   useEffect(() => {
     document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
@@ -68,7 +76,12 @@ export default function App() {
     const s = getSave();
     audio.start({ vol: s.vol, muted: s.muted, channel: s.channel, phase: "rest" }).catch((e) => console.error("audio", e));
     window.setTimeout(() => setIntroGone(true), 3200);
-    window.setTimeout(() => say(UI[getSave().lang].welcomeWhisper), 2600);
+    window.setTimeout(() => {
+      const cur = getSave();
+      const plan = cur.dailyPlans[shiftDayKey(0)];
+      const mantra = plan?.prep.mantra.trim();
+      say(mantra ? `「${mantra}」` : UI[cur.lang].welcomeWhisper);
+    }, 2600);
   }, [started, say]);
 
   /* ---------- 航行事件 → 声音与提示 ---------- */
@@ -77,12 +90,19 @@ export default function App() {
       const s = getSave();
       const l = s.lang;
       const ui = UI[l];
+      const r = getRitualUI(l);
       switch (e.type) {
         case "depart": {
           const tgtName = BODY_TEXT[BODIES[targetIdx(s.arrived)].id][l].name;
           audio.setPhase("focus");
           if (e.auto) audio.departChime();
-          say(ui.departWhisper(tgtName));
+          const plan = s.dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
+          const anchor = getHudAnchor(plan, getCurrentPhase());
+          if (anchor?.text) {
+            say(r.departWithAnchor(tgtName, anchor.text));
+          } else {
+            say(ui.departWhisper(tgtName));
+          }
           break;
         }
         case "arrive": {
@@ -194,6 +214,29 @@ export default function App() {
     say(pick(UI[getSave().lang].cupWhispers));
   }, [say]);
 
+  const onJournal = useCallback(() => {
+    audio.poke("journal");
+    setJournalKey((k) => k + 1);
+    setPanel((cur) => {
+      const opening = cur !== "ritual";
+      if (opening) {
+        const s = getSave();
+        const r = getRitualUI(s.lang);
+        const plan = s.dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
+        const ph = getCurrentPhase();
+        const prog = getPhaseProgress(plan, ph);
+        say(r.journalOpenWhisper(r.phases[ph].title, prog.done, prog.total));
+      }
+      return opening ? "ritual" : null;
+    });
+  }, [say]);
+
+  const onSealReward = useCallback(() => {
+    setWaterKey((k) => k + 1);
+    const s = getSave();
+    updateSave({ waters: s.waters + 1 });
+  }, []);
+
   const onPoke = useCallback(
     (kind: "rock" | "station") => {
       audio.poke(kind);
@@ -221,7 +264,7 @@ export default function App() {
 
         {/* 舷窗：窗外为 canvas，窗内叠加计时与操作 */}
         <div ref={windowRef} className="scene-window">
-          <Hud dnd={dnd} whisper={whisper} />
+          <Hud dnd={dnd} whisper={whisper} onOpenJournal={() => setPanel("ritual")} />
         </div>
 
         <header className="top-bar">
@@ -238,8 +281,13 @@ export default function App() {
             panel={panel}
             muted={muted}
             newCards={cardCount > seenCards}
+            journalPulse={journalPulse}
             onPanel={(p) => {
               if (p !== "album") setAlbumFocus(null);
+              if (p === "ritual") {
+                audio.poke("journal");
+                setJournalKey((k) => k + 1);
+              }
               setPanel(p);
             }}
             onDnd={enterDnd}
@@ -255,14 +303,18 @@ export default function App() {
             waterKey={waterKey}
             radioKey={radioKey}
             sipKey={sipKey}
+            journalKey={journalKey}
+            journalOpen={panel === "ritual"}
             onRadio={onRadio}
             onLamp={onLamp}
             onWater={onWater}
             onCup={onCup}
+            onJournal={onJournal}
           />
         </section>
 
         {panel === "sound" && <SoundPanel onChannel={onChannel} onClose={() => setPanel(null)} />}
+        {panel === "ritual" && <RitualPanel onClose={() => setPanel(null)} onWhisper={say} onSealReward={onSealReward} />}
         {panel === "todo" && <TodoPanel onClose={() => setPanel(null)} />}
         {panel === "album" && <AlbumPanel focusId={albumFocus} onClose={() => { setPanel(null); setAlbumFocus(null); }} />}
         {panel === "log" && <LogPanel reduced={reduced} onClose={() => setPanel(null)} />}

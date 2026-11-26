@@ -243,6 +243,7 @@ export const UI = {
     // Toolbar
     toolbarAria: "Toolbar",
     tbSound: "Sound",
+    tbJournal: "Voyage Journal (24h)",
     tbTodo: "To-Do",
     tbAlbum: "Postcards",
     tbLog: "Voyage Log & Settings",
@@ -322,6 +323,7 @@ export const UI = {
     lampAria: "Desk lamp: click to toggle light",
     plantAria: "Plant: click to water",
     cupAria: "Coffee cup: click to take a sip",
+    journalAria: "Voyage Journal: click to open 24h checklist",
   },
   zh: {
     pageTitle: "深空货运 · 专注陪伴",
@@ -391,6 +393,7 @@ export const UI = {
     // Toolbar
     toolbarAria: "工具栏",
     tbSound: "声音",
+    tbJournal: "航行手账（24h 规程）",
     tbTodo: "待办",
     tbAlbum: "明信片图鉴",
     tbLog: "航行日志与设置",
@@ -470,5 +473,6 @@ export const UI = {
     lampAria: "台灯：点击开关灯光",
     plantAria: "小植物：点击浇水",
     cupAria: "咖啡杯：点击喝一口",
+    journalAria: "航行手账：点击翻开 24 小时规程",
   },
 } as const;

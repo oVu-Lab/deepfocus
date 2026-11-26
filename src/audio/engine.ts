@@ -798,7 +798,7 @@ class AmbientEngine {
   }
 
   /** 互动音效（可点击的物件） */
-  poke(kind: "rock" | "station" | "cup" | "water" | "lamp") {
+  poke(kind: "rock" | "station" | "cup" | "water" | "lamp" | "journal" | "check" | "seal") {
     if (!this.ready) return;
     const now = this.ctx.currentTime + 0.03;
     switch (kind) {
@@ -818,7 +818,29 @@ class AmbientEngine {
       case "lamp":
         this.lampClick(now);
         break;
+      case "journal":
+        this.pageTurn(now);
+        this.bellNote("F#5", 0.45, now + 0.06);
+        break;
+      case "check":
+        this.bellNote("D6", 0.42, now);
+        break;
+      case "seal":
+        ["D5", "F#5", "A5"].forEach((n, i) => this.chime(n, now + i * 0.22, 0.72 - i * 0.1));
+        break;
     }
+  }
+
+  private pageTurn(t: number) {
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.tuneBuf;
+    const bp = this.filt("bandpass", 1500, 1.1);
+    const e = this.g(0);
+    e.gain.setValueAtTime(0.001, t);
+    e.gain.linearRampToValueAtTime(0.14, t + 0.035);
+    e.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    s.connect(bp).connect(e).connect(this.master);
+    s.start(t, Math.random() * 0.4, 0.16);
   }
 
   private lampClick(t: number) {

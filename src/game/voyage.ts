@@ -143,11 +143,16 @@ class Voyage {
   }
 
   /* ---------- 控制 ---------- */
-  startFocus(auto = false) {
+  startFocus(auto = false, customFocusMin?: number) {
     if (this.phase === "focus") return;
     const now = Date.now();
     this.phase = "focus";
-    this.durationMs = this.focusMs();
+    this.durationMs =
+      typeof customFocusMin === "number" && customFocusMin > 0
+        ? DEBUG
+          ? 10_000
+          : customFocusMin * 60_000
+        : this.focusMs();
     this.remainingMs = this.durationMs;
     this.endAt = now + this.durationMs;
     this.running = true;

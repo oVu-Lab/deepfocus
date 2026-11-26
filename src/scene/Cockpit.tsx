@@ -1,5 +1,6 @@
-import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { CHANNELS } from "../data/bodies";
+import { emptyDailyPlan, getClockSnap, getPhaseProgress, RITUAL_PHASES, subscribeClock } from "../game/ritual";
 import { useSave } from "../game/save";
 import { useVoyage } from "../game/voyage";
 import { CHANNEL_TEXT, UI } from "../i18n";
@@ -12,10 +13,13 @@ interface Props {
   waterKey: number;
   radioKey: number;
   sipKey: number;
+  journalKey: number;
+  journalOpen: boolean;
   onRadio: () => void;
   onLamp: () => void;
   onWater: () => void;
   onCup: () => void;
+  onJournal: () => void;
 }
 
 export const MAX_LEAVES = 9;
@@ -155,10 +159,14 @@ function MiniNav() {
   );
 }
 
-function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sipKey, onRadio, onLamp, onWater, onCup }: Props) {
+function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sipKey, journalKey, journalOpen, onRadio, onLamp, onWater, onCup, onJournal }: Props) {
   const lang = useSave((s) => s.lang);
+  const dailyPlans = useSave((s) => s.dailyPlans);
+  const clock = useSyncExternalStore(subscribeClock, getClockSnap);
   const t = UI[lang];
   const [sipping, setSipping] = useState(false);
+  const todayPlan = dailyPlans[clock.todayKey] ?? emptyDailyPlan();
+  const currentPhase = clock.phase;
 
   useEffect(() => {
     if (sipKey === 0) return;
@@ -255,6 +263,15 @@ function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sip
           <stop offset="0.35" stopColor="#ffd9a0" stopOpacity=".72" />
           <stop offset="1" stopColor="#ffbf7a" stopOpacity="0" />
         </radialGradient>
+        <linearGradient id="journalCover" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#45382e" />
+          <stop offset="0.55" stopColor="#312720" />
+          <stop offset="1" stopColor="#201a15" />
+        </linearGradient>
+        <linearGradient id="journalPage" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#d9ccb5" />
+          <stop offset="1" stopColor="#a3947d" />
+        </linearGradient>
       </defs>
 
       {/* ============ 驾驶台桌面与左右延展控制台细节 ============ */}
@@ -275,7 +292,7 @@ function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sip
           <circle cx="-40" cy="148" r="1.8" fill="#6f98b3" opacity="0.5" />
         </g>
         {/* 右侧副仪表区 */}
-        <g opacity="0.55">
+        <g opacity="0.55" transform="translate(34 0)">
           <rect x="586" y="128" width="124" height="32" rx="6" fill="#0d1219" stroke="rgba(143,176,201,0.12)" />
           <rect x="600" y="137" width="36" height="14" rx="2" fill="#090d12" stroke="rgba(143,176,201,0.15)" />
           <path d="M604 146 L610 142 L616 145 L624 140 L632 144" fill="none" stroke="rgba(143,208,192,0.45)" strokeWidth="1" />
@@ -383,7 +400,7 @@ function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sip
 
       {/* ============ 咖啡 ============ */}
       <g {...objProps(t.cupAria, onCup)}>
-        <rect x="412" y="70" width="92" height="108" rx="10" fill="transparent" className="hit" />
+        <rect x="412" y="70" width="82" height="108" rx="10" fill="transparent" className="hit" />
         {interactive && <ellipse cx="452" cy="140" rx="56" ry="52" className="hint" />}
         <ellipse cx="452" cy="174" rx="40" ry="6" fill="#000" opacity=".46" />
         <ellipse cx="452" cy="170" rx="35" ry="6.5" fill="#9c9487" />
@@ -405,6 +422,68 @@ function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sip
           <path className="steam s2" d="M455 134 C 461 122, 450 114, 457 102 C 462 94, 454 88, 458 80" />
           <path className="steam s3" d="M449 134 C 445 126, 454 118, 448 108 C 445 100, 451 96, 449 90" />
           <path className="steam s4" d="M460 134 C 465 126, 458 120, 463 112" />
+        </g>
+      </g>
+
+      {/* ============ 航行手账（右移留白，与咖啡杯呼吸感十足） ============ */}
+      <g {...objProps(t.journalAria, onJournal)} aria-pressed={journalOpen} transform="translate(32 0)">
+        <rect x="494" y="118" width="72" height="76" rx="10" fill="transparent" className="hit" />
+        {interactive && <ellipse cx="530" cy="158" rx="44" ry="38" className="hint" />}
+        {journalOpen && <ellipse cx="530" cy="160" rx="40" ry="30" fill="url(#bloomGlow)" opacity=".75" pointerEvents="none" />}
+        {/* 桌面投影 */}
+        <ellipse cx="530" cy="185" rx="33" ry="5.5" fill="#000" opacity=".52" />
+        <g key={journalKey} className={journalKey > 0 ? "journal-tap" : ""}>
+          {/* 垂落的一角酒红书签带 */}
+          <path d="M520 180 L523 190 L525.5 186.5 L528 189.5 L526 179 Z" fill="#945648" opacity=".9" />
+          {/* 书页厚度（底层纸边与细纹） */}
+          <path d="M503 176 L555 172 L557 180 L505 184 Z" fill="url(#journalPage)" />
+          <line x1="506" y1="178.6" x2="555" y2="174.8" stroke="rgba(40,30,22,0.28)" strokeWidth="0.65" />
+          <line x1="506" y1="181.2" x2="555" y2="177.4" stroke="rgba(40,30,22,0.2)" strokeWidth="0.6" />
+          {/* 精装皮质封面（透视斜放） */}
+          <path
+            d="M502 135 L551 131 Q556 131 557 135 L558 171 Q558 174 554 175 L505 179 Q501 179 501 175 L500 139 Q500 135 502 135 Z"
+            fill="url(#journalCover)"
+            stroke={journalOpen ? "#e2be8a" : "#5a4c3e"}
+            strokeWidth={journalOpen ? "1.2" : "0.95"}
+          />
+          {/* 左侧书脊压痕与台灯暖色反光边 */}
+          <line x1="507.5" y1="135" x2="508.5" y2="178" stroke="rgba(0,0,0,0.42)" strokeWidth="1.2" />
+          <line x1="501.5" y1="138" x2="502.5" y2="176" stroke="rgba(255,216,162,0.28)" strokeWidth="1.2" className="lamp-light" />
+          {/* 封面烫金压纹框与星盘罗盘徽章 */}
+          <path
+            d="M512 140 L550 137 L551 169 L513 172 Z"
+            fill="none"
+            stroke="rgba(216,178,127,0.22)"
+            strokeWidth="0.7"
+          />
+          <circle cx="531.5" cy="150" r="5.8" fill="none" stroke="rgba(220,193,154,0.4)" strokeWidth="0.75" />
+          <path d="M531.5 145.6 L532.7 148.8 L535.9 150 L532.7 151.2 L531.5 154.4 L530.3 151.2 L527.1 150 L530.3 148.8 Z" fill="rgba(232,204,158,0.55)" />
+          {/* 黄铜搭扣 */}
+          <rect x="551" y="150" width="8" height="7.5" rx="2" fill="#b89260" stroke="#695236" strokeWidth="0.7" />
+          <circle cx="555" cy="153.8" r="1.05" fill="#f3deb6" />
+          {/* 6 阶段微型状态光点 */}
+          <g>
+            {RITUAL_PHASES.map((ph, i) => {
+              const done = getPhaseProgress(todayPlan, ph).complete;
+              const isNow = todayPlan.emergency.active ? i === 0 : currentPhase === ph;
+              const cx = 516.5 + i * 5.8;
+              const cy = 165.8 - i * 0.46;
+              const fill = done ? "#f0d6a8" : isNow ? "#8fb0c9" : "#3b4652";
+              return (
+                <circle
+                  key={ph}
+                  cx={cx}
+                  cy={cy}
+                  r={done || isNow ? 1.55 : 1.15}
+                  fill={fill}
+                  className={isNow && !done ? "led" : undefined}
+                />
+              );
+            })}
+          </g>
+          {/* 斜搭在封面上方的黄铜钢笔 */}
+          <line x1="509" y1="131.5" x2="550" y2="127.4" stroke="#9c8566" strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="546" y1="127.8" x2="551.8" y2="127.2" stroke="#e6cca0" strokeWidth="2.2" strokeLinecap="round" />
         </g>
       </g>
 

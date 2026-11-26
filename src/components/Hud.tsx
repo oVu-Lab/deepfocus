@@ -1,17 +1,21 @@
+import { useSyncExternalStore } from "react";
 import { BODIES, fmtClock, originIdx, targetIdx } from "../data/bodies";
+import { emptyDailyPlan, getClockSnap, getHudAnchor, subscribeClock } from "../game/ritual";
 import { DEBUG, updateSave, useSave } from "../game/save";
 import { useVoyage, voyage } from "../game/voyage";
 import { BODY_TEXT, UI, fmtKmLocalized } from "../i18n";
+import { getRitualUI } from "../ritualI18n";
 
 interface HudProps {
   dnd: boolean;
   whisper: { text: string; key: number };
+  onOpenJournal: () => void;
 }
 
 const btn =
   "pointer-events-auto rounded-full border border-white/[0.12] bg-[#090d14]/55 px-4 py-1.5 text-[12.5px] tracking-[0.12em] text-[#aab6c2] transition hover:border-white/25 hover:bg-white/[0.08] hover:text-[#d6dde4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60";
 
-export function Hud({ dnd, whisper }: HudProps) {
+export function Hud({ dnd, whisper, onOpenJournal }: HudProps) {
   const phase = useVoyage((s) => s.phase);
   const running = useVoyage((s) => s.running);
   const autoPaused = useVoyage((s) => s.autoPaused);
@@ -22,7 +26,9 @@ export function Hud({ dnd, whisper }: HudProps) {
   const arrived = useSave((s) => s.arrived);
   const focusMin = useSave((s) => s.focusMin);
   const lang = useSave((s) => s.lang);
+  const dailyPlans = useSave((s) => s.dailyPlans);
   const t = UI[lang];
+  const r = getRitualUI(lang);
 
   const origin = BODIES[originIdx(arrived)];
   const target = BODIES[targetIdx(arrived)];
@@ -31,6 +37,10 @@ export function Hud({ dnd, whisper }: HudProps) {
   const idleSecs = DEBUG ? 10 : focusMin * 60;
   const shownSecs = phase === "idle" ? idleSecs : secsLeft;
   const paused = phase !== "idle" && !running;
+
+  const clock = useSyncExternalStore(subscribeClock, getClockSnap);
+  const todayPlan = dailyPlans[clock.todayKey] ?? emptyDailyPlan();
+  const anchor = getHudAnchor(todayPlan, clock.phase);
 
   let caption = "";
   if (autoPaused) caption = t.hudAutoPaused;
@@ -45,6 +55,22 @@ export function Hud({ dnd, whisper }: HudProps) {
 
   const toggleTime = () => updateSave({ showTime: !showTime });
 
+  const anchorTag = anchor
+    ? anchor.kind === "emergency"
+      ? r.hudEmergencyTag
+      : anchor.kind === "degraded"
+        ? r.hudDegradedTag
+        : anchor.kind === "round"
+          ? r.hudRoundTag
+          : anchor.kind === "mit"
+            ? r.hudMitTag
+            : r.hudPrepTag
+    : null;
+
+  const anchorText = anchor
+    ? anchor.text || (anchor.kind === "emergency" ? r.hudEmergencyFallback : "")
+    : "";
+
   return (
     <div className="hud-text pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center px-3 text-center max-[700px]:bottom-2">
       {/* 轻声提示 */}
@@ -55,6 +81,30 @@ export function Hud({ dnd, whisper }: HudProps) {
           </div>
         )}
       </div>
+
+      {/* 舷窗联动：当前 MIT / 本轮交付承诺 / 急救微交付 */}
+      {!dnd && anchor && anchorText && (
+        <button
+          type="button"
+          onClick={onOpenJournal}
+          className={`pointer-events-auto mb-1.5 inline-flex max-w-[min(420px,86vw)] items-center gap-1.5 rounded-full border px-3 py-0.5 text-[11.5px] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60 ${
+            anchor.kind === "emergency"
+              ? "border-[#8fb0c9]/35 bg-[#0a131c]/70 text-[#c5e0f4]"
+              : "border-[#d8b27f]/25 bg-[#0c1016]/65 text-[#d9c7aa]"
+          }`}
+        >
+          <span
+            className={`shrink-0 rounded-full px-1.5 py-px text-[9.5px] tracking-[0.1em] ${
+              anchor.kind === "emergency"
+                ? "bg-[#8fb0c9]/20 text-[#bfe0f7]"
+                : "bg-[#d8b27f]/15 text-[#e6cca0]"
+            }`}
+          >
+            {anchorTag}
+          </span>
+          <span className="truncate">{anchorText}</span>
+        </button>
+      )}
 
       {!dnd && <div className="hud-caption mb-0.5 text-[11.5px] tracking-[0.22em] text-[#9db0c0]/60">{caption}</div>}
 
@@ -98,12 +148,13 @@ export function Hud({ dnd, whisper }: HudProps) {
 
 /* ================= 顶部工具栏 ================= */
 
-export type PanelId = "sound" | "todo" | "album" | "log" | null;
+export type PanelId = "sound" | "ritual" | "todo" | "album" | "log" | null;
 
 interface ToolbarProps {
   panel: PanelId;
   muted: boolean;
   newCards: boolean;
+  journalPulse?: boolean;
   onPanel: (p: PanelId) => void;
   onDnd: () => void;
 }
@@ -118,7 +169,7 @@ const icon = {
   strokeLinejoin: "round" as const,
 };
 
-export function Toolbar({ panel, muted, newCards, onPanel, onDnd }: ToolbarProps) {
+export function Toolbar({ panel, muted, newCards, journalPulse, onPanel, onDnd }: ToolbarProps) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
   const toggle = (p: Exclude<PanelId, null>) => onPanel(panel === p ? null : p);
@@ -146,6 +197,14 @@ export function Toolbar({ panel, muted, newCards, onPanel, onDnd }: ToolbarProps
             <path d="M15.5 9a4 4 0 010 6M18 6.5a7.5 7.5 0 010 11" />
           </svg>
         )}
+      </button>
+      <button className="tb relative" aria-label={t.tbJournal} title={t.tbJournal} aria-pressed={panel === "ritual"} onClick={() => toggle("ritual")}>
+        <svg {...icon}>
+          <path d="M5 4.5h11.5A2.5 2.5 0 0119 7v12.5H7.5A2.5 2.5 0 005 22V4.5z" />
+          <path d="M5 19.5h14" />
+          <path d="M9 9h6M9 12.5h4.5" />
+        </svg>
+        {journalPulse && <span className="dot" />}
       </button>
       <button className="tb" aria-label={t.tbTodo} title={t.tbTodo} aria-pressed={panel === "todo"} onClick={() => toggle("todo")}>
         <svg {...icon}>

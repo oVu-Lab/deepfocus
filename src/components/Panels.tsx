@@ -1,14 +1,16 @@
 import { useState, type ReactNode } from "react";
 import { audio } from "../audio/engine";
 import { BODIES, CHANNELS, N, originIdx, targetIdx } from "../data/bodies";
+import { formatShortDate, getDayContinuity, shiftDayKey } from "../game/ritual";
 import { DEBUG, updateSave, useSave, type Volumes } from "../game/save";
 import { BODY_TEXT, CHANNEL_TEXT, UI, fmtDurationLocalized, fmtKmLocalized } from "../i18n";
+import { getRitualUI } from "../ritualI18n";
 
-export function Drawer({ title, onClose, compact = false, children }: { title: string; onClose: () => void; compact?: boolean; children: ReactNode }) {
+export function Drawer({ title, onClose, compact = false, wide = false, journal = false, children }: { title: string; onClose: () => void; compact?: boolean; wide?: boolean; journal?: boolean; children: ReactNode }) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
   return (
-    <aside className={`drawer${compact ? " drawer-compact" : ""}`} role="dialog" aria-label={title}>
+    <aside className={`drawer${compact ? " drawer-compact" : ""}${wide ? " drawer-wide" : ""}${journal ? " drawer-journal" : ""}`} role="dialog" aria-label={title}>
       <header className="flex items-center justify-between px-4 pb-2 pt-3.5">
         <h2 className="text-[13px] font-medium tracking-[0.18em] text-[#b9c3cd]">{title}</h2>
         <button
@@ -116,7 +118,7 @@ export function SoundPanel({
 
 /* ================= 待办 ================= */
 
-function Burst() {
+export function Burst() {
   return (
     <span className="burst" aria-hidden="true">
       {Array.from({ length: 9 }).map((_, i) => {
@@ -317,10 +319,19 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
   const s = useSave((x) => x);
   const lang = s.lang;
   const t = UI[lang];
+  const r = getRitualUI(lang);
   const unlocked = Math.min(N, Object.keys(s.unlockedAt).length);
   const here = BODY_TEXT[BODIES[originIdx(s.arrived)].id][lang];
   const next = BODY_TEXT[BODIES[targetIdx(s.arrived)].id][lang];
   const lap = Math.floor(s.arrived / N);
+
+  const trail = Array.from({ length: 14 }, (_, i) => {
+    const offset = i - 13;
+    const key = shiftDayKey(offset);
+    const kind = getDayContinuity(s.dailyPlans[key]);
+    return { offset, key, kind, dateLabel: formatShortDate(offset, lang) };
+  });
+  const connectedDays = trail.filter((d) => d.kind !== "empty").length;
 
   return (
     <Drawer title={t.logTitle} onClose={onClose}>
@@ -330,6 +341,62 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
         <Stat label={t.logDistance} value={fmtKmLocalized(s.today.km, lang)} />
         <Stat label={t.logLegs} value={lang === "en" ? `${s.today.sessions}` : `${s.today.sessions} 段`} />
         <Stat label={t.logCurrent} value={here.name} sub={t.logNext(next.name)} />
+      </div>
+
+      <div className={sectionTitle}>{r.continuityTitle}</div>
+      <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="text-[11px] text-[#7c8b98]">{r.continuitySub}</span>
+          <span className="shrink-0 tabular-nums text-[11px] text-[#d9c4a4]">{r.continuityCount(connectedDays)}</span>
+        </div>
+        <div className="grid grid-cols-7 gap-y-2 py-1">
+          {trail.map((d) => {
+            const statusLabel =
+              d.kind === "complete"
+                ? r.continuityComplete
+                : d.kind === "rescue"
+                  ? r.continuityRescue
+                  : d.kind === "partial"
+                    ? r.continuityPartial
+                    : r.continuityEmpty;
+            const dotCls =
+              d.kind === "complete"
+                ? "border-[#f0d6a8]/70 bg-[#e8c68b] shadow-[0_0_8px_rgba(232,198,139,0.55)]"
+                : d.kind === "rescue"
+                  ? "border-[#9bc5e0]/70 bg-[#8fb0c9] shadow-[0_0_8px_rgba(143,176,201,0.55)]"
+                  : d.kind === "partial"
+                    ? "border-[#d8b27f]/45 bg-[#d8b27f]/35"
+                    : "border-white/15 bg-transparent";
+            return (
+              <div key={d.key} className="flex flex-col items-center gap-1" title={`${d.dateLabel} · ${statusLabel}`}>
+                <span
+                  className={`h-2.5 w-2.5 rounded-full border transition ${dotCls} ${
+                    d.offset === 0 ? "ring-2 ring-white/20 ring-offset-1 ring-offset-[#0c1016]" : ""
+                  }`}
+                />
+                <span className="text-[9.5px] tabular-nums text-[#5f6e7b]">{d.dateLabel}</span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-white/[0.05] pt-2 text-[10px] text-[#6d7c89]">
+          <span className="flex items-center gap-1">
+            <i className="inline-block h-2 w-2 rounded-full bg-[#e8c68b]" />
+            {r.continuityComplete}
+          </span>
+          <span className="flex items-center gap-1">
+            <i className="inline-block h-2 w-2 rounded-full bg-[#8fb0c9]" />
+            {r.continuityRescue}
+          </span>
+          <span className="flex items-center gap-1">
+            <i className="inline-block h-2 w-2 rounded-full bg-[#d8b27f]/40" />
+            {r.continuityPartial}
+          </span>
+          <span className="flex items-center gap-1">
+            <i className="inline-block h-2 w-2 rounded-full border border-white/20" />
+            {r.continuityEmpty}
+          </span>
+        </div>
       </div>
 
       <div className={sectionTitle}>{t.logTotal}</div>

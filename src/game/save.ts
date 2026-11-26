@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Lang } from "../i18n";
+import { emptyDailyPlan, sanitizeDailyPlan, type DailyPlan } from "./ritual";
 
 export const DEBUG =
   typeof location !== "undefined" &&
@@ -53,6 +54,8 @@ export interface SaveData {
   lampOn: boolean;
   todos: Todo[];
   seenCards: number;
+  /** 按日期存储的 24 小时航行规程（保留最近 30 天 + 明天） */
+  dailyPlans: Record<string, DailyPlan>;
 }
 
 export const dayKey = (d = new Date()) =>
@@ -80,11 +83,33 @@ function fresh(): SaveData {
     lampOn: true,
     todos: [],
     seenCards: 1,
+    dailyPlans: {},
   };
 }
 
 const num = (v: unknown, d: number, lo = -Infinity, hi = Infinity) =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+
+function parseDayKeyMs(k: string): number | null {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(k);
+  if (!m) return null;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+}
+
+function sanitizeDailyPlans(raw: unknown): Record<string, DailyPlan> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, DailyPlan> = {};
+  const now = Date.now();
+  const maxAgeMs = 35 * 24 * 60 * 60 * 1000;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const ms = parseDayKeyMs(k);
+    if (ms === null) continue;
+    if (now - ms > maxAgeMs) continue;
+    out[k] = sanitizeDailyPlan(v);
+  }
+  return out;
+}
 
 function load(): SaveData {
   const base = fresh();
@@ -133,6 +158,7 @@ function load(): SaveData {
             .map((t) => ({ id: String(t.id), text: t.text, done: !!t.done }))
         : [],
       seenCards: Math.round(num(p.seenCards, 1, 0)),
+      dailyPlans: sanitizeDailyPlans(p.dailyPlans),
     };
   } catch {
     return base;
@@ -179,6 +205,20 @@ export function updateSave(patch: Partial<SaveData> | ((s: SaveData) => Partial<
   state = { ...next, ...p };
   schedule();
   subs.forEach((f) => f());
+}
+
+/** 更新指定日期的 24 小时航行规程 */
+export function updateDailyPlan(dateKey: string, updater: (plan: DailyPlan) => DailyPlan) {
+  updateSave((s) => {
+    const current = s.dailyPlans[dateKey] ?? emptyDailyPlan();
+    const updated = updater(current);
+    return {
+      dailyPlans: {
+        ...s.dailyPlans,
+        [dateKey]: updated,
+      },
+    };
+  });
 }
 
 const subscribe = (f: () => void) => {
