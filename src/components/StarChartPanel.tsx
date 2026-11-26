@@ -491,9 +491,17 @@ function PlanisphereDome({
                     tabIndex={0}
                     aria-label={`${c.numeral} ${c.text[lang].name}`}
                     className="cursor-pointer outline-none"
-                    onMouseEnter={() => setHoveredIdx(idx)}
+                    onMouseEnter={() => {
+                      setHoveredIdx(idx);
+                      if (!isDragging && !isLit) audio.unchartedHover(idx);
+                    }}
                     onMouseLeave={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
-                    onFocus={() => setHoveredIdx(idx)}
+                    onFocus={(e) => {
+                      setHoveredIdx(idx);
+                      if (!isDragging && !isLit && e.currentTarget.matches(":focus-visible")) {
+                        audio.unchartedHover(idx);
+                      }
+                    }}
                     onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -1438,6 +1446,14 @@ export function StarChartPanel({
               <button
                 key={c.id}
                 type="button"
+                onMouseEnter={() => {
+                  if (prog.state !== "lit") audio.unchartedHover(idx);
+                }}
+                onFocus={(e) => {
+                  if (prog.state !== "lit" && e.currentTarget.matches(":focus-visible")) {
+                    audio.unchartedHover(idx);
+                  }
+                }}
                 onClick={() => handleSelectConstellation(idx)}
                 aria-pressed={isSelected}
                 className={`group relative overflow-hidden rounded-xl border p-2 text-left transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/60 ${

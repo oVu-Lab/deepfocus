@@ -766,9 +766,11 @@ button:disabled {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  padding: 24px 0;
   background: radial-gradient(ellipse at 50% 38%, #111926 0%, #07090d 68%);
   transition: opacity 3.2s ease;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .intro.leaving {
   opacity: 0;

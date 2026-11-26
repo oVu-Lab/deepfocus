@@ -454,16 +454,44 @@ export default function App() {
         <div className={`intro ${started ? "leaving" : ""}`}>
           <div className="intro-stars" aria-hidden="true" />
           <p className="mb-3 px-4 text-center text-[11px] tracking-[0.45em] text-[#7f8f9d] max-sm:tracking-[0.22em]">{t.introSub}</p>
-          <h1 className="mb-2 px-4 text-center text-[clamp(28px,7vw,52px)] font-extralight tracking-[0.22em] text-[#cdd8e2] max-sm:tracking-[0.1em]">{t.introTitle}</h1>
-          <p className="mb-12 max-w-[360px] px-6 text-center text-[13px] leading-relaxed tracking-[0.08em] text-[#7a8995]">
+          <h1 className="mb-3 px-4 text-center text-[clamp(28px,7vw,52px)] font-extralight tracking-[0.22em] text-[#cdd8e2] max-sm:tracking-[0.1em]">{t.introTitle}</h1>
+          <p className="mb-7 max-w-[460px] px-6 text-center text-[13px] leading-[1.8] tracking-[0.06em] text-[#8797a6]">
             {t.introDesc1}
             <br />
             {t.introDesc2}
           </p>
+
+          <ul className="mb-9 grid w-full max-w-[610px] grid-cols-1 gap-4 border-y border-white/[0.06] px-6 py-4 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-white/[0.06] sm:px-2">
+            {t.introPillars.map((item, idx) => (
+              <li key={item.title} className="flex flex-col items-center px-4 text-center">
+                <span className="mb-1.5 text-[#d8b27f]/75" aria-hidden="true">
+                  {idx === 0 ? (
+                    <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M8 14.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm0 0V5.2l7-1.4v8.7" />
+                      <circle cx="13" cy="12.5" r="2" />
+                    </svg>
+                  ) : idx === 1 ? (
+                    <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="10" cy="10" r="6.5" />
+                      <path d="M10 6.5V10l2.4 1.6" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M5 4.5h9.5a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5Z" />
+                      <path d="M7 8.5h5.5M7 11.5h4" />
+                    </svg>
+                  )}
+                </span>
+                <span className="text-[12px] tracking-[0.08em] text-[#c7d4e0]">{item.title}</span>
+                <span className="mt-1 text-[11px] leading-[1.55] tracking-[0.03em] text-[#6d7e8f]">{item.desc}</span>
+              </li>
+            ))}
+          </ul>
+
           <button onClick={begin} autoFocus className="intro-btn" aria-label={t.introBtn}>
             <span>{t.introBtn}</span>
           </button>
-          <p className="mt-8 px-6 text-center text-[11px] tracking-[0.12em] text-[#5d6b77]">{t.introHint}</p>
+          <p className="mt-7 px-6 text-center text-[11px] tracking-[0.12em] text-[#5d6b77]">{t.introHint}</p>
         </div>
       )}
     </div>

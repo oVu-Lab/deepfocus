@@ -16,6 +16,7 @@ const CHORDS: ChordDef[] = [
 ];
 
 const SPARK_NOTES = ["D5", "E5", "F#5", "A5", "B5", "D6", "F#6"]; // 不超过 F#6，避免尖锐
+const CURIOSITY_NOTES = ["D5", "E5", "F#5", "G#5", "A5", "B5", "C#6", "D6", "E6", "F#6"]; // D 利底亚轻灵星尘音阶（未测绘星座悬停微鸣）
 const PIANO_NOTES = ["D3", "E3", "F#3", "G#3", "A3", "B3", "C#4", "D4", "E4", "F#4", "A4", "B4"];
 const MOTIFS = [
   ["A5", "F#5", "D5"],
@@ -103,6 +104,8 @@ class AmbientEngine {
   private vol = { master: 0.75, music: 0.75, engine: 0.08, pad: 0.06, spark: 0.08 };
   private muted = false;
   private lastSpark = "";
+  private lastHoverAt = 0;
+  private lastHoverIdx = -1;
   private modIdx = 5;
   private timers: number[] = [];
   private sparkT?: number;
@@ -850,6 +853,35 @@ class AmbientEngine {
     const now = this.ctx.currentTime + 0.015;
     const note = SPARK_NOTES[starIdx % SPARK_NOTES.length];
     this.bellNote(note, lit ? 0.56 : 0.28, now);
+  }
+
+  /** 悬停尚未点亮的星座时，奏出一声短暂轻盈的利底亚玻璃星辉微鸣以回应好奇心 */
+  unchartedHover(idx: number) {
+    if (!this.ready || this.muted || this.vol.master <= 0.001) return;
+    const nowMs = performance.now();
+    if (idx === this.lastHoverIdx && nowMs - this.lastHoverAt < 360) return;
+    if (nowMs - this.lastHoverAt < 130) return;
+    this.lastHoverAt = nowMs;
+    this.lastHoverIdx = idx;
+
+    const now = this.ctx.currentTime + 0.01;
+    const base = ((idx % 8) + 8) % 8;
+    const rootNote = CURIOSITY_NOTES[base];
+    const shimmerNote = CURIOSITY_NOTES[base + 2];
+    this.fm(
+      hz(rootNote),
+      now,
+      0.24,
+      { harm: 2, idx: 0.38, dec: 0.48, peak: 0.068, atk: 0.014, mdec: 0.22 },
+      this.chimeIn
+    );
+    this.fm(
+      hz(shimmerNote),
+      now + 0.062,
+      0.28,
+      { harm: 2.5, idx: 0.24, dec: 0.56, peak: 0.044, atk: 0.018, mdec: 0.18 },
+      this.chimeIn
+    );
   }
 
   private pageTurn(t: number) {
