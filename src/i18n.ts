@@ -193,6 +193,10 @@ export const UI = {
     pauseWhisper: "Voyage paused.",
     resumeWhisper: "Resuming voyage.",
     stopWhisper: "Docked. Progress saved—resume anytime.",
+    breakStartWhisper: (min: number) =>
+      min > 0
+        ? `Short break started · ${min} min docked at station. Stretch and breathe.`
+        : "Short break started · Take a quick breather.",
     radioWhisper: (name: string, hint: string) => `Radio · "${name}" — ${hint}`,
     bloomWhisper: "It bloomed.",
     bloomedWhisper: "It's thriving, blooming quietly.",
@@ -240,6 +244,27 @@ export const UI = {
     btnDockTitle: "Docking keeps all your progress",
     hideTime: "Hide timer",
     showTime: "Show timer",
+    // Orbital Countdown Timer
+    timerAria: "Focus & Break Countdown Clock",
+    timerFocus: "Focus",
+    timerBreak: "Break",
+    timerPaused: "Paused",
+    timerReady: "Ready",
+    timerStart: "Start",
+    timerStop: "Stop",
+    timerResume: "Resume",
+    timerReset: "Reset",
+    timerShortBreak: (min: number) => `Short Break (${min}m)`,
+    timerStartFocus: (min: number) => `Focus (${min}m)`,
+    timerStoppedPrompt: "Switch to a short break?",
+    timerBreakPausedPrompt: "Break paused",
+    timerPhaseLeft: (h: number, m: number) =>
+      h > 0 ? (m > 0 ? `${h}h ${m}m left` : `${h}h left`) : `${m}m left`,
+    timerOpenPlan: "Open Captain's Log",
+    timerOpenSettings: "Adjust durations in Voyage Log",
+    timerCollapse: "Minimize clock",
+    timerExpand: "Expand clock",
+    timerRescueBadge: "Rescue",
     // Toolbar
     toolbarAria: "Toolbar",
     tbSound: "Sound",
@@ -343,6 +368,10 @@ export const UI = {
     pauseWhisper: "航行已暂停。",
     resumeWhisper: "继续航行。",
     stopWhisper: "已停靠。航程已保存，随时可以继续。",
+    breakStartWhisper: (min: number) =>
+      min > 0
+        ? `短休开始 · 靠港休整 ${min} 分钟，起身放松一下吧。`
+        : "短休开始 · 靠港歇一会儿。",
     radioWhisper: (name: string, hint: string) => `收音机 · 「${name}」 ${hint}`,
     bloomWhisper: "它开花了。",
     bloomedWhisper: "它长得很好，花开得安安静静。",
@@ -390,6 +419,27 @@ export const UI = {
     btnDockTitle: "停下不会扣除任何进度",
     hideTime: "隐藏时间",
     showTime: "显示时间",
+    // Orbital Countdown Timer
+    timerAria: "专注与短休倒计时表",
+    timerFocus: "专注",
+    timerBreak: "短休",
+    timerPaused: "已暂停",
+    timerReady: "就绪",
+    timerStart: "开始",
+    timerStop: "停止",
+    timerResume: "继续",
+    timerReset: "重置",
+    timerShortBreak: (min: number) => `短休 (${min}分)`,
+    timerStartFocus: (min: number) => `专注 (${min}分)`,
+    timerStoppedPrompt: "要切换为短休计时吗？",
+    timerBreakPausedPrompt: "短休已暂停",
+    timerPhaseLeft: (h: number, m: number) =>
+      h > 0 ? (m > 0 ? `余 ${h}小时${m}分` : `余 ${h}小时`) : `余 ${m}分`,
+    timerOpenPlan: "打开舰长手账",
+    timerOpenSettings: "在航行日志中调整时长",
+    timerCollapse: "收起计时表",
+    timerExpand: "展开计时表",
+    timerRescueBadge: "急救",
     // Toolbar
     toolbarAria: "工具栏",
     tbSound: "声音",

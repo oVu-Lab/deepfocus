@@ -7,6 +7,7 @@ export type Phase = "idle" | "focus" | "rest";
 export type VoyageEvent =
   | { type: "depart"; auto: boolean }
   | { type: "arrive"; idx: number; isNew: boolean }
+  | { type: "breakStart" }
   | { type: "restEnd" }
   | { type: "pause"; auto: boolean }
   | { type: "resume" }
@@ -159,9 +160,38 @@ class Voyage {
     this.credited = 0;
     this.legStart = getSave().legFrac;
     this.autoPaused = false;
+    this.lastPubSec = -1;
+    this.lastPubLeg = -1;
     this.syncTimer();
     this.publish();
     this.emit({ type: "depart", auto });
+  }
+
+  /** 手动切入短休计时（若有进行中的专注，先温和结算已航行进度） */
+  startBreak(customBreakMin?: number) {
+    if (this.phase === "focus") {
+      this.remainingMs = this.liveRemaining();
+      this.credit();
+      flushSave();
+    }
+    const now = Date.now();
+    this.phase = "rest";
+    this.durationMs =
+      typeof customBreakMin === "number" && customBreakMin > 0
+        ? DEBUG
+          ? 5_000
+          : customBreakMin * 60_000
+        : this.restMs();
+    this.remainingMs = this.durationMs;
+    this.endAt = now + this.durationMs;
+    this.credited = 0;
+    this.running = true;
+    this.autoPaused = false;
+    this.lastPubSec = -1;
+    this.lastPubLeg = -1;
+    this.syncTimer();
+    this.publish();
+    this.emit({ type: "breakStart" });
   }
 
   pause(auto = false) {
@@ -206,6 +236,8 @@ class Voyage {
     this.durationMs = 0;
     this.remainingMs = 0;
     this.autoPaused = false;
+    this.lastPubSec = -1;
+    this.lastPubLeg = -1;
     this.syncTimer();
     this.publish();
     this.emit({ type: "stop", from });

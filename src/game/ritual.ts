@@ -220,6 +220,54 @@ export function getCurrentPhase(now = new Date()): RitualPhaseId {
   return "prep";
 }
 
+/** 计算当前时间在每日规程阶段窗口内的剩余分钟数与进度（纯 O(1) 算术） */
+export function getPhaseTimeInfo(
+  hour: number,
+  minute: number,
+  phase: RitualPhaseId
+): { remainMin: number; totalMin: number; frac: number } {
+  const mins = hour * 60 + minute;
+  let start = 0;
+  let end = 0;
+  switch (phase) {
+    case "morning":
+      start = 5 * 60;
+      end = 9 * 60 + 30;
+      break;
+    case "deep":
+      start = 9 * 60 + 30;
+      end = 12 * 60;
+      break;
+    case "reset":
+      start = 12 * 60;
+      end = 14 * 60;
+      break;
+    case "afternoon":
+      start = 14 * 60;
+      end = 19 * 60;
+      break;
+    case "review":
+      start = 19 * 60;
+      end = 21 * 60;
+      break;
+    case "prep": {
+      if (mins >= 21 * 60) {
+        start = 21 * 60;
+        end = 24 * 60;
+      } else {
+        start = 0;
+        end = 5 * 60;
+      }
+      break;
+    }
+  }
+  const totalMin = Math.max(1, end - start);
+  const clamped = Math.min(end, Math.max(start, mins));
+  const remainMin = Math.max(0, end - clamped);
+  const frac = Math.min(1, Math.max(0, (clamped - start) / totalMin));
+  return { remainMin, totalMin, frac };
+}
+
 export interface ClockSnap {
   todayKey: string;
   phase: RitualPhaseId;

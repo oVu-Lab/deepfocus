@@ -279,18 +279,6 @@ function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sip
         {/* 宽屏左右延展控制台面板接缝与微弱仪表灯 */}
         <line x1="-320" y1="168" x2="880" y2="168" stroke="rgba(255,255,255,0.045)" strokeWidth="1" />
         <line x1="-320" y1="169" x2="880" y2="169" stroke="rgba(0,0,0,0.45)" strokeWidth="1" />
-        {/* 左侧副仪表区 */}
-        <g opacity="0.55">
-          <rect x="-150" y="128" width="124" height="32" rx="6" fill="#0d1219" stroke="rgba(143,176,201,0.12)" />
-          <circle cx="-132" cy="144" r="7" fill="#090d12" stroke="rgba(143,176,201,0.2)" />
-          <line x1="-132" y1="144" x2="-128" y2="139" stroke="#7ea6c4" strokeWidth="1.2" strokeLinecap="round" />
-          <rect x="-116" y="138" width="52" height="3" rx="1.5" fill="#18222e" />
-          <rect x="-116" y="138" width="32" height="3" rx="1.5" fill="rgba(143,176,201,0.35)" />
-          <rect x="-116" y="146" width="44" height="3" rx="1.5" fill="#18222e" />
-          <rect x="-116" y="146" width="20" height="3" rx="1.5" fill="rgba(216,178,127,0.3)" />
-          <circle cx="-40" cy="140" r="1.8" fill="#8fd0c0" className="led" />
-          <circle cx="-40" cy="148" r="1.8" fill="#6f98b3" opacity="0.5" />
-        </g>
         {/* 右侧副仪表区 */}
         <g opacity="0.55" transform="translate(34 0)">
           <rect x="586" y="128" width="124" height="32" rx="6" fill="#0d1219" stroke="rgba(143,176,201,0.12)" />

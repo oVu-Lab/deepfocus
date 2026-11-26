@@ -3,6 +3,7 @@ import { audio } from "./audio/engine";
 import { AlbumPanel } from "./components/AlbumPanel";
 import { Hud, Toolbar, type PanelId } from "./components/Hud";
 import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
+import { PhaseChronometer } from "./components/PhaseChronometer";
 import { RitualPanel } from "./components/RitualPanel";
 import { BODIES, CHANNELS, N, targetIdx } from "./data/bodies";
 import { emptyDailyPlan, getCurrentPhase, getHudAnchor, getPhaseProgress, shiftDayKey } from "./game/ritual";
@@ -123,6 +124,11 @@ export default function App() {
         case "stop":
           audio.setPhase("rest");
           say(ui.stopWhisper);
+          break;
+        case "breakStart":
+          audio.setPhase("rest");
+          audio.poke("cup");
+          say(ui.breakStartWhisper(DEBUG ? 0 : s.breakMin));
           break;
         default:
           break;
@@ -310,6 +316,12 @@ export default function App() {
             onWater={onWater}
             onCup={onCup}
             onJournal={onJournal}
+          />
+          <PhaseChronometer
+            dnd={dnd}
+            lampOn={lampOn}
+            onOpenJournal={() => setPanel("ritual")}
+            onOpenSettings={() => setPanel("log")}
           />
         </section>
 
