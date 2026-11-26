@@ -1425,7 +1425,7 @@ export default function SpaceCanvas({
     };
 
     const drawBelt = (vr: VR, amount: number, alpha: number) => {
-      if (amount <= 0.01 || alpha <= 0.01) return;
+      if (amount <= 0.001 || alpha <= 0.01) return;
       if (!belt) belt = makeRocks(70, 5, "belt");
       const u = Math.min(vr.w * 0.95, vr.h * 1.45);
       const n = belt.length;
@@ -1440,9 +1440,9 @@ export default function SpaceCanvas({
       }
     };
 
-    const drawBodyAt = (idx: number, x: number, y: number, r: number, alpha: number, vr: VR, beltRef: number) => {
+    const drawBodyAt = (idx: number, x: number, y: number, r: number, alpha: number, vr: VR, beltRef: number, beltScale = 1) => {
       const b = BODIES[idx];
-      if (b.id === "belt") drawBelt(vr, clamp(r / beltRef, 0, 1), alpha);
+      if (b.id === "belt") drawBelt(vr, clamp(r / beltRef, 0, 1) * beltScale, alpha);
       else drawSphere(ctx, b.id, x, y, r, tt, alpha);
     };
 
@@ -1978,12 +1978,13 @@ export default function SpaceCanvas({
       }
       drawMeteors(dt);
 
+      const TRAVEL_BELT_SCALE = 0.2;
       const tAlpha = 1 - e;
       if (tAlpha > 0.02) {
         const p = live.phase === "focus" ? live.legP : sv.legFrac;
         const pos = flightPos(vr, p);
         const r = flightR(vr, target.scale, p);
-        drawBodyAt(targetIdx(sv.arrived), pos.x, pos.y, r, tAlpha, vr, maxR(vr, target.scale));
+        drawBodyAt(targetIdx(sv.arrived), pos.x, pos.y, r, tAlpha, vr, maxR(vr, target.scale), TRAVEL_BELT_SCALE);
       }
       {
         const B = dockPos(vr);
@@ -1991,7 +1992,7 @@ export default function SpaceCanvas({
         const x = lerp(oFrom.x, B.x, e);
         const y = lerp(oFrom.y, B.y, e);
         const r = lerp(oFrom.r, dr, e);
-        if (r > 0.5) drawBodyAt(originIdx(sv.arrived), x, y, r, 1, vr, dr);
+        if (r > 0.5) drawBodyAt(originIdx(sv.arrived), x, y, r, 1, vr, dr, lerp(TRAVEL_BELT_SCALE, 1, e));
       }
 
       const slide = -(1 - e) * vr.w * 0.55;
