@@ -6,12 +6,14 @@ import { CHANNEL_TEXT, UI } from "../i18n";
 
 interface Props {
   interactive: boolean;
+  lampOn: boolean;
   channel: number;
   waters: number;
   waterKey: number;
   radioKey: number;
   sipKey: number;
   onRadio: () => void;
+  onLamp: () => void;
   onWater: () => void;
   onCup: () => void;
 }
@@ -89,7 +91,7 @@ function Plant({ waters, waterKey }: { waters: number; waterKey: number }) {
         <ellipse cx="345" cy="174" rx="34" ry="5" fill="#000" opacity=".48" />
         <path d="M321 142 L369 142 L363 172 L327 172 Z" fill="url(#pot)" />
         {/* 台灯照在花盆左侧的暖色反光 */}
-        <path d="M321 142 L329 142 L331 172 L327 172 Z" fill="rgba(255,214,160,0.14)" />
+        <path d="M321 142 L329 142 L331 172 L327 172 Z" fill="rgba(255,214,160,0.14)" className="lamp-light" />
         <rect x="316" y="135" width="58" height="9" rx="3" fill="url(#potRim)" />
         <rect x="316" y="135" width="58" height="2.4" rx="1.2" fill="rgba(255,225,190,.18)" />
         <ellipse cx="345" cy="137" rx="26" ry="3" fill="#231b16" />
@@ -136,7 +138,7 @@ function MiniNav() {
   );
 }
 
-function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onRadio, onWater, onCup }: Props) {
+function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sipKey, onRadio, onLamp, onWater, onCup }: Props) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
   const [sipping, setSipping] = useState(false);
@@ -170,7 +172,7 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
     <svg
       viewBox="0 0 560 210"
       preserveAspectRatio="xMidYMax meet"
-      className="h-full w-full overflow-visible"
+      className={`h-full w-full overflow-visible${lampOn ? "" : " lamp-off"}`}
       role="group"
       aria-label={t.consoleAria}
     >
@@ -277,7 +279,7 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
       </g>
 
       {/* 台灯的暖光洒在桌面 */}
-      <ellipse cx="272" cy="175" rx="195" ry="27" fill="url(#deskGlow)" className="lamp-breath" />
+      <ellipse cx="272" cy="175" rx="195" ry="27" fill="url(#deskGlow)" className="lamp-breath lamp-light" pointerEvents="none" />
 
       {/* ============ 收音机 ============ */}
       <g {...objProps(t.radioAria, onRadio)}>
@@ -288,7 +290,7 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
         <circle cx="198" cy="28" r="2.4" fill="#a29a8c" />
         <rect x="30" y="86" width="160" height="86" rx="12" fill="url(#radioBody)" stroke="#534b3e" />
         {/* 右侧受台灯照射的暖色高光边 */}
-        <path d="M188 94 L188 164" stroke="rgba(255,212,155,0.22)" strokeWidth="1.4" strokeLinecap="round" />
+        <path d="M188 94 L188 164" stroke="rgba(255,212,155,0.22)" strokeWidth="1.4" strokeLinecap="round" className="lamp-light" />
         <rect x="34" y="89" width="152" height="5" rx="2.5" fill="rgba(255,235,205,.09)" />
         <rect x="42" y="102" width="62" height="58" rx="6" fill="#15110e" stroke="#2c261f" />
         {Array.from({ length: 9 }).map((_, i) => (
@@ -339,18 +341,20 @@ function Cockpit({ interactive, channel, waters, waterKey, radioKey, sipKey, onR
       </g>
 
       {/* ============ 台灯 ============ */}
-      <g>
-        <polygon points="243,90 283,90 322,175 210,175" fill="url(#cone)" className="lamp-breath" />
+      <g {...objProps(t.lampAria, onLamp)} aria-pressed={lampOn}>
+        <rect x="216" y="64" width="84" height="114" rx="10" fill="transparent" className="hit" />
+        {interactive && <ellipse cx="258" cy="124" rx="56" ry="62" className="hint" />}
+        <polygon points="243,90 283,90 322,175 210,175" fill="url(#cone)" className="lamp-breath lamp-light" pointerEvents="none" />
         <ellipse cx="252" cy="175" rx="24" ry="5" fill="#000" opacity=".45" />
         <ellipse cx="252" cy="172" rx="20" ry="4.5" fill="#373840" stroke="rgba(255,255,255,0.08)" strokeWidth="0.6" />
         <path d="M252 170 L238 124 L258 84" stroke="#53525b" strokeWidth="3.2" fill="none" strokeLinejoin="round" strokeLinecap="round" />
-        <path d="M252 170 L238 124 L258 84" stroke="rgba(255,220,175,0.16)" strokeWidth="1" fill="none" strokeLinejoin="round" strokeLinecap="round" />
+        <path d="M252 170 L238 124 L258 84" stroke="rgba(255,220,175,0.16)" strokeWidth="1" fill="none" strokeLinejoin="round" strokeLinecap="round" className="lamp-light" />
         <circle cx="238" cy="124" r="2.8" fill="#686770" stroke="#2c2b30" strokeWidth="0.7" />
         <circle cx="252" cy="170" r="2.4" fill="#62616a" />
-        <circle cx="262" cy="88" r="22" fill="url(#bulb)" className="lamp-breath" />
+        <circle cx="262" cy="88" r="22" fill="url(#bulb)" className="lamp-breath lamp-light" pointerEvents="none" />
         <path d="M242 90 Q262 62 284 90 Z" fill="#2d2c32" stroke="#62605b" strokeWidth="0.9" />
-        <path d="M244 89 Q262 66 281 89" stroke="rgba(255,208,152,.4)" strokeWidth="1.1" fill="none" />
-        <ellipse cx="263" cy="90.5" rx="9" ry="2.4" fill="#ffe1b0" opacity=".95" />
+        <path d="M244 89 Q262 66 281 89" stroke="rgba(255,208,152,.4)" strokeWidth="1.1" fill="none" className="lamp-light" />
+        <ellipse cx="263" cy="90.5" rx="9" ry="2.4" fill={lampOn ? "#ffe1b0" : "#383840"} opacity={lampOn ? ".95" : ".8"} style={{ transition: "fill 0.35s ease, opacity 0.35s ease" }} />
       </g>
 
       {/* ============ 植物 ============ */}

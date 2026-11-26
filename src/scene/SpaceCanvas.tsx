@@ -286,25 +286,43 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     let lastBackdropT = -999;
     let lastBackdropPx = -999;
     let lastBackdropPy = -999;
-    let backdropVrKey = "";
+    let lastVrChange = -999;
 
-    const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      W = canvas.clientWidth;
-      H = canvas.clientHeight;
-      canvas.width = Math.max(1, Math.round(W * dpr));
-      canvas.height = Math.max(1, Math.round(H * dpr));
-      backdropCanvas.width = canvas.width;
-      backdropCanvas.height = canvas.height;
+    const resizeCanvas = () => {
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const nextW = canvas.clientWidth;
+      const nextH = canvas.clientHeight;
+      const nextCw = Math.max(1, Math.round(nextW * nextDpr));
+      const nextCh = Math.max(1, Math.round(nextH * nextDpr));
+      if (nextCw === canvas.width && nextCh === canvas.height && nextDpr === dpr && nextW === W && nextH === H) {
+        return;
+      }
+      dpr = nextDpr;
+      W = nextW;
+      H = nextH;
+      canvas.width = nextCw;
+      canvas.height = nextCh;
+      backdropCanvas.width = nextCw;
+      backdropCanvas.height = nextCh;
       backdropValid = false;
       const bg = backdropCtx.createLinearGradient(0, 0, 0, H);
       bg.addColorStop(0, "#05070b");
       bg.addColorStop(1, "#0a1019");
       bgGrad = bg;
-      updateVr();
     };
-    resize();
-    const ro = new ResizeObserver(resize);
+    resizeCanvas();
+    updateVr();
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === canvas) {
+          resizeCanvas();
+          updateVr();
+        } else if (entry.target === windowRef.current) {
+          lastVrChange = performance.now();
+          updateVr();
+        }
+      }
+    });
     ro.observe(canvas);
     if (windowRef.current) ro.observe(windowRef.current);
 
@@ -351,14 +369,27 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     let hitEnabled = false;
     let hoverHit = false;
 
-    // 当勿扰模式触发舷窗尺寸过渡时，同步刷新缓存的 vr
+    // 当勿扰模式触发舷窗尺寸过渡时，仅追踪舷窗自身的布局属性过渡并同步刷新 vr
     const winEl = windowRef.current;
-    let vrTransitioning = false;
-    const onTransStart = () => { vrTransitioning = true; };
-    const onTransEnd = () => { vrTransitioning = false; updateVr(); };
+    const activeWinProps = new Set<string>();
+    const layoutProps = new Set(["top", "bottom", "left", "right"]);
+    const onTransStart = (e: TransitionEvent) => {
+      if (e.target === winEl && layoutProps.has(e.propertyName)) {
+        activeWinProps.add(e.propertyName);
+        lastVrChange = performance.now();
+      }
+    };
+    const onTransEnd = (e: TransitionEvent) => {
+      if (e.target === winEl && layoutProps.has(e.propertyName)) {
+        activeWinProps.delete(e.propertyName);
+        updateVr();
+      }
+    };
     if (winEl) {
+      winEl.addEventListener("transitionrun", onTransStart);
       winEl.addEventListener("transitionstart", onTransStart);
       winEl.addEventListener("transitionend", onTransEnd);
+      winEl.addEventListener("transitioncancel", onTransEnd);
     }
 
     /* ---------- 几何 ---------- */
@@ -373,12 +404,12 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
     };
 
     /* ---------- 子绘制 ---------- */
-    const drawStars = (vr: VR) => {
-      const k = clamp((vr.w * vr.h) / (1280 * 700), 0.4, 1.3);
-      const minX = vr.x - 16;
-      const maxX = vr.x + vr.w + 16;
-      const minY = vr.y - 16;
-      const maxY = vr.y + vr.h + 16;
+    const drawStars = (vr: VR, fullViewport: boolean) => {
+      const k = clamp(((fullViewport ? W : vr.w) * (fullViewport ? H : vr.h)) / (1280 * 700), 0.4, 1.3);
+      const minX = fullViewport ? -16 : vr.x - 16;
+      const maxX = fullViewport ? W + 16 : vr.x + vr.w + 16;
+      const minY = fullViewport ? -16 : vr.y - 16;
+      const maxY = fullViewport ? H + 16 : vr.y + vr.h + 16;
 
       // FAR：按色温直接复用 solid fillStyle + globalAlpha，零字符串分配
       const farN = Math.min(FAR.length, Math.floor(900 * k));
@@ -436,17 +467,12 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       ctx.globalAlpha = 1;
     };
 
-    const renderBackdrop = (vr: VR) => {
+    const renderBackdrop = () => {
       const bc = backdropCtx;
       bc.save();
       bc.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (vr.w > 0 && vr.h > 0 && (vr.w < W || vr.h < H)) {
-        bc.beginPath();
-        bc.rect(vr.x, vr.y, vr.w, vr.h);
-        bc.clip();
-      }
       bc.fillStyle = bgGrad ?? "#05070b";
-      bc.fillRect(vr.x, vr.y, vr.w, vr.h);
+      bc.fillRect(0, 0, W, H);
 
       const big = Math.max(W, H);
       if (milky) {
@@ -472,8 +498,8 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       bc.globalAlpha = 1;
 
       for (const gx of GALAXIES) {
-        const x = vr.x + frac(gx.x + par.x * 0.003) * vr.w;
-        const y = vr.y + frac(gx.y + par.y * 0.003) * vr.h;
+        const x = frac(gx.x + par.x * 0.003) * W;
+        const y = frac(gx.y + par.y * 0.003) * H;
         const sz = gx.s * 26;
         bc.save();
         bc.translate(x, y);
@@ -490,7 +516,6 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       lastBackdropT = tt;
       lastBackdropPx = par.x;
       lastBackdropPy = par.y;
-      backdropVrKey = vgKey;
     };
 
     const drawDust = (vr: VR) => {
@@ -899,8 +924,9 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
         return;
       }
       raf = requestAnimationFrame(frame);
+      const isTransitioning = activeWinProps.size > 0 || now - lastVrChange < 220;
       const dtRaw = (now - last) / 1000;
-      if (dtRaw < 0.03) return;
+      if (!isTransitioning && dtRaw < 0.03) return;
       last = now;
       const dt = Math.min(dtRaw, 0.1);
       const { reduced: red } = propsRef.current;
@@ -910,7 +936,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       if (!W || !H) return;
 
       if (bgBuildStep <= nebulae.length) buildNextBgLayer();
-      if (vrTransitioning) updateVr();
+      if (isTransitioning) updateVr();
 
       const live = voyage.getLive();
       const vr = cachedVr;
@@ -938,7 +964,7 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
       hits = [];
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const clipped = vr.w > 0 && vr.h > 0 && (vr.w < W || vr.h < H);
+      const clipped = !isTransitioning && vr.w > 0 && vr.h > 0 && (vr.w < W || vr.h < H);
       if (clipped) {
         ctx.save();
         ctx.beginPath();
@@ -948,22 +974,24 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
       if (
         !backdropValid ||
-        backdropVrKey !== vgKey ||
-        vrTransitioning ||
         Math.abs(tt - lastBackdropT) >= 0.8 ||
         Math.hypot(par.x - lastBackdropPx, par.y - lastBackdropPy) >= 0.04
       ) {
-        renderBackdrop(vr);
+        renderBackdrop();
       }
-      const sx = Math.max(0, Math.floor(vr.x * dpr));
-      const sy = Math.max(0, Math.floor(vr.y * dpr));
-      const sw = Math.min(backdropCanvas.width - sx, Math.ceil(vr.w * dpr));
-      const sh = Math.min(backdropCanvas.height - sy, Math.ceil(vr.h * dpr));
-      if (sw > 0 && sh > 0) {
-        ctx.drawImage(backdropCanvas, sx, sy, sw, sh, sx / dpr, sy / dpr, sw / dpr, sh / dpr);
+      if (clipped) {
+        const sx = Math.max(0, Math.floor(vr.x * dpr));
+        const sy = Math.max(0, Math.floor(vr.y * dpr));
+        const sw = Math.min(backdropCanvas.width - sx, Math.ceil(vr.w * dpr));
+        const sh = Math.min(backdropCanvas.height - sy, Math.ceil(vr.h * dpr));
+        if (sw > 0 && sh > 0) {
+          ctx.drawImage(backdropCanvas, sx, sy, sw, sh, sx / dpr, sy / dpr, sw / dpr, sh / dpr);
+        }
+      } else {
+        ctx.drawImage(backdropCanvas, 0, 0, W, H);
       }
 
-      drawStars(vr);
+      drawStars(vr, !clipped);
       drawDust(vr);
       drawFarShip(dt, vr);
 
@@ -1009,7 +1037,8 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
 
       if (vgGrad) {
         ctx.fillStyle = vgGrad;
-        ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
+        if (clipped) ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
+        else ctx.fillRect(0, 0, W, H);
       }
       if (clipped) ctx.restore();
     };
@@ -1069,8 +1098,10 @@ export default function SpaceCanvas({ windowRef, reduced, onPoke }: Props) {
       window.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("click", onClick);
       if (winEl) {
+        winEl.removeEventListener("transitionrun", onTransStart);
         winEl.removeEventListener("transitionstart", onTransStart);
         winEl.removeEventListener("transitionend", onTransEnd);
+        winEl.removeEventListener("transitioncancel", onTransEnd);
       }
     };
   }, [windowRef]);

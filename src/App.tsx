@@ -5,7 +5,7 @@ import { Hud, Toolbar, type PanelId } from "./components/Hud";
 import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { BODIES, CHANNELS, N, targetIdx } from "./data/bodies";
 import { DEBUG, getSave, updateSave, useSave } from "./game/save";
-import { useVoyage, voyage } from "./game/voyage";
+import { voyage } from "./game/voyage";
 import { BODY_TEXT, CHANNEL_TEXT, UI } from "./i18n";
 import Cockpit, { BLOOM_AT } from "./scene/Cockpit";
 import SpaceCanvas from "./scene/SpaceCanvas";
@@ -45,13 +45,12 @@ export default function App() {
   const lastGrow = useRef(0);
   const reduced = useReducedMotion();
 
-  const phase = useVoyage((s) => s.phase);
-  const docked = phase !== "focus";
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
   const channel = useSave((s) => s.channel);
   const muted = useSave((s) => s.muted);
   const waters = useSave((s) => s.waters);
+  const lampOn = useSave((s) => s.lampOn);
   const cardCount = useSave((s) => Math.min(N, Object.keys(s.unlockedAt).length));
   const seenCards = useSave((s) => s.seenCards);
 
@@ -150,7 +149,7 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  /* ---------- 休息时的互动 ---------- */
+  /* ---------- 驾驶台互动 ---------- */
   const onRadio = useCallback(() => {
     const s = getSave();
     const next = (s.channel + 1) % CHANNELS.length;
@@ -159,6 +158,15 @@ export default function App() {
     setRadioKey((k) => k + 1);
     const chText = CHANNEL_TEXT[CHANNELS[next].id][s.lang];
     say(UI[s.lang].radioWhisper(chText.name, chText.hint));
+  }, [say]);
+
+  const onLamp = useCallback(() => {
+    const s = getSave();
+    const next = !s.lampOn;
+    updateSave({ lampOn: next });
+    audio.poke("lamp");
+    const ui = UI[s.lang];
+    say(next ? ui.lampOnWhisper : ui.lampOffWhisper);
   }, [say]);
 
   const onWater = useCallback(() => {
@@ -207,7 +215,7 @@ export default function App() {
   };
 
   return (
-    <div className="app" data-started={started} data-dnd={dnd} data-reduced={reduced}>
+    <div className="app" data-started={started} data-dnd={dnd} data-reduced={reduced} data-lamp={lampOn}>
       <div className="scene-fade">
         {started && <SpaceCanvas windowRef={windowRef} reduced={reduced} onPoke={onPoke} />}
 
@@ -240,19 +248,21 @@ export default function App() {
 
         <section className="console" aria-label={t.consoleAria}>
           <Cockpit
-            interactive={docked && started}
+            interactive={started}
+            lampOn={lampOn}
             channel={channel}
             waters={waters}
             waterKey={waterKey}
             radioKey={radioKey}
             sipKey={sipKey}
             onRadio={onRadio}
+            onLamp={onLamp}
             onWater={onWater}
             onCup={onCup}
           />
         </section>
 
-        {panel === "sound" && <SoundPanel docked={docked} onChannel={onChannel} onClose={() => setPanel(null)} />}
+        {panel === "sound" && <SoundPanel onChannel={onChannel} onClose={() => setPanel(null)} />}
         {panel === "todo" && <TodoPanel onClose={() => setPanel(null)} />}
         {panel === "album" && <AlbumPanel focusId={albumFocus} onClose={() => { setPanel(null); setAlbumFocus(null); }} />}
         {panel === "log" && <LogPanel reduced={reduced} onClose={() => setPanel(null)} />}

@@ -208,6 +208,9 @@ export const UI = {
       "Good coffee for a good route.",
       "Take a sip, and look out the porthole.",
     ],
+    lampOnWhisper: "Desk lamp on · A warm glow fills the console.",
+    lampOffWhisper: "Desk lamp off · The starlight outside feels closer.",
+
     rockWhispers: [
       "A tiny stone glints in the distance, as if answering you.",
       "It slowly turns over in the dark.",
@@ -316,6 +319,7 @@ export const UI = {
     miniRest: "PORT",
     miniIdle: "DOCK",
     radioAria: "Radio: click to switch channel",
+    lampAria: "Desk lamp: click to toggle light",
     plantAria: "Plant: click to water",
     cupAria: "Coffee cup: click to take a sip",
   },
@@ -352,6 +356,9 @@ export const UI = {
       "好咖啡，配一段好航线。",
       "喝一口，再看看窗外。",
     ],
+    lampOnWhisper: "台灯亮了，操作台落下一片暖光。",
+    lampOffWhisper: "台灯关了，窗外的星光显得更近了一些。",
+
     rockWhispers: [
       "小石头在远处闪了一下，像是在回应你。",
       "它慢慢转了个身。",
@@ -460,6 +467,7 @@ export const UI = {
     miniRest: "靠港",
     miniIdle: "停泊",
     radioAria: "收音机：点击切换频道",
+    lampAria: "台灯：点击开关灯光",
     plantAria: "小植物：点击浇水",
     cupAria: "咖啡杯：点击喝一口",
   },

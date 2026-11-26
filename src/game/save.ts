@@ -49,6 +49,8 @@ export interface SaveData {
   unlockedAt: Record<string, number>;
   /** 浇水次数，决定叶子数量与是否开花 */
   waters: number;
+  /** 驾驶台台灯是否开启 */
+  lampOn: boolean;
   todos: Todo[];
   seenCards: number;
 }
@@ -75,6 +77,7 @@ function fresh(): SaveData {
     today: { date: dayKey(), focusSec: 0, km: 0, sessions: 0 },
     unlockedAt: { earth: Date.now() },
     waters: 0,
+    lampOn: true,
     todos: [],
     seenCards: 1,
   };
@@ -123,6 +126,7 @@ function load(): SaveData {
           : base.today,
       unlockedAt: { ...base.unlockedAt, ...(p.unlockedAt ?? {}) },
       waters: Math.round(num(p.waters, 0, 0)),
+      lampOn: typeof p.lampOn === "boolean" ? p.lampOn : base.lampOn,
       todos: Array.isArray(p.todos)
         ? p.todos
             .filter((t) => t && typeof t.text === "string")

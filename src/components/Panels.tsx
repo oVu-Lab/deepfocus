@@ -53,11 +53,9 @@ function Slider({ label, value, onChange }: { label: string; value: number; onCh
 }
 
 export function SoundPanel({
-  docked,
   onChannel,
   onClose,
 }: {
-  docked: boolean;
   onChannel: (i: number) => void;
   onClose: () => void;
 }) {
@@ -101,20 +99,17 @@ export function SoundPanel({
         {CHANNELS.map((c, i) => (
           <button
             key={c.id}
-            disabled={!docked}
             onClick={() => onChannel(i)}
             aria-pressed={channel === i}
             className={`${chip} py-2 ${
               channel === i ? "border-[#8fb0c9]/40 bg-[#8fb0c9]/10 text-[#cfe0ee]" : "border-white/10 text-[#9aa7b4] hover:bg-white/5"
-            } disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent`}
+            }`}
           >
             {CHANNEL_TEXT[c.id][lang].name}
           </button>
         ))}
       </div>
-      <p className="mt-2 text-[12px] leading-relaxed text-[#74828e]">
-        {curChText.hint}.{docked ? "" : ` ${t.dockedOnlyHint}`}
-      </p>
+      <p className="mt-2 text-[12px] leading-relaxed text-[#74828e]">{curChText.hint}.</p>
     </Drawer>
   );
 }

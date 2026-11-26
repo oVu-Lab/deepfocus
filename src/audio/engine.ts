@@ -797,8 +797,8 @@ class AmbientEngine {
     this.chime("A5", now + 1.2, 0.65);
   }
 
-  /** 互动音效（休息时可点击的物件） */
-  poke(kind: "rock" | "station" | "cup" | "water") {
+  /** 互动音效（可点击的物件） */
+  poke(kind: "rock" | "station" | "cup" | "water" | "lamp") {
     if (!this.ready) return;
     const now = this.ctx.currentTime + 0.03;
     switch (kind) {
@@ -815,7 +815,35 @@ class AmbientEngine {
       case "water":
         ["A5", "F#5", "D5"].forEach((n, i) => this.drop(hz(n), now + i * 0.26));
         break;
+      case "lamp":
+        this.lampClick(now);
+        break;
     }
+  }
+
+  private lampClick(t: number) {
+    // 轻脆的台灯机械拨动声
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.tuneBuf;
+    const bp = this.filt("bandpass", 2200, 1.8);
+    const e = this.g(0);
+    e.gain.setValueAtTime(0.001, t);
+    e.gain.linearRampToValueAtTime(0.32, t + 0.004);
+    e.gain.exponentialRampToValueAtTime(0.001, t + 0.038);
+    s.connect(bp).connect(e).connect(this.master);
+    s.start(t, Math.random() * 0.4, 0.045);
+
+    const o = this.ctx.createOscillator();
+    o.type = "triangle";
+    o.frequency.setValueAtTime(420, t);
+    o.frequency.exponentialRampToValueAtTime(160, t + 0.045);
+    const oe = this.g(0);
+    oe.gain.setValueAtTime(0.001, t);
+    oe.gain.linearRampToValueAtTime(0.16, t + 0.003);
+    oe.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    o.connect(oe).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.06);
   }
 
   private drop(f: number, t: number) {
