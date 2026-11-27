@@ -8,6 +8,15 @@ export type BodyKind =
   | "neptune"
   | "pluto";
 
+export interface BodyAtmosphere {
+  /** Primary reflected rim-light RGB tuple (0..255) */
+  rim: readonly [number, number, number];
+  /** Soft cabin ambient bounce RGB tuple (0..255) */
+  glow: readonly [number, number, number];
+  /** Calibrated hex accent for gauges, progress filaments, and log markers */
+  accent: string;
+}
+
 export interface Body {
   id: BodyKind;
   name: string;
@@ -23,6 +32,8 @@ export interface Body {
   /** 窗外绘制的相对大小 */
   scale: number;
   dockScale: number;
+  /** 天体反射进驾驶舱的柔和氛围光色板 */
+  atmosphere: BodyAtmosphere;
 }
 
 export const BODIES: Body[] = [
@@ -36,6 +47,7 @@ export const BODIES: Body[] = [
     chord: 0,
     scale: 1,
     dockScale: 1,
+    atmosphere: { rim: [92, 164, 230], glow: [74, 142, 212], accent: "#5ca4e6" },
   },
   {
     id: "moon",
@@ -47,6 +59,7 @@ export const BODIES: Body[] = [
     chord: 1,
     scale: 0.82,
     dockScale: 0.95,
+    atmosphere: { rim: [196, 204, 216], glow: [164, 178, 198], accent: "#c4ccd8" },
   },
   {
     id: "mars",
@@ -58,6 +71,7 @@ export const BODIES: Body[] = [
     chord: 2,
     scale: 0.88,
     dockScale: 1,
+    atmosphere: { rim: [217, 120, 82], glow: [194, 100, 68], accent: "#d97852" },
   },
   {
     id: "belt",
@@ -69,6 +83,7 @@ export const BODIES: Body[] = [
     chord: 3,
     scale: 1,
     dockScale: 1,
+    atmosphere: { rim: [200, 168, 120], glow: [176, 146, 102], accent: "#c8a878" },
   },
   {
     id: "jupiter",
@@ -80,6 +95,7 @@ export const BODIES: Body[] = [
     chord: 0,
     scale: 1.28,
     dockScale: 0.9,
+    atmosphere: { rim: [223, 162, 102], glow: [202, 138, 84], accent: "#dfa266" },
   },
   {
     id: "saturn",
@@ -91,6 +107,7 @@ export const BODIES: Body[] = [
     chord: 2,
     scale: 0.9,
     dockScale: 0.78,
+    atmosphere: { rim: [230, 202, 142], glow: [212, 182, 122], accent: "#e6ca8e" },
   },
   {
     id: "neptune",
@@ -102,6 +119,7 @@ export const BODIES: Body[] = [
     chord: 1,
     scale: 0.98,
     dockScale: 0.95,
+    atmosphere: { rim: [74, 155, 224], glow: [56, 128, 206], accent: "#4a9be0" },
   },
   {
     id: "pluto",
@@ -113,12 +131,38 @@ export const BODIES: Body[] = [
     chord: 3,
     scale: 0.7,
     dockScale: 0.9,
+    atmosphere: { rim: [197, 178, 198], glow: [168, 146, 174], accent: "#c5b2c6" },
   },
 ];
 
 export const N = BODIES.length;
 export const originIdx = (arrived: number) => arrived % N;
 export const targetIdx = (arrived: number) => (arrived + 1) % N;
+
+const lerpChannel = (a: number, b: number, t: number) => Math.round(a + (b - a) * t);
+
+/** Compute smoothly blended cabin atmosphere CSS variables between origin and target worlds */
+export function getBlendedAtmosphere(
+  fromIdx: number,
+  toIdx: number,
+  t: number
+): { rimRgb: string; glowRgb: string; accentHex: string } {
+  const k = Math.min(1, Math.max(0, t));
+  const a = BODIES[fromIdx % N].atmosphere;
+  const b = BODIES[toIdx % N].atmosphere;
+  const r = lerpChannel(a.rim[0], b.rim[0], k);
+  const g = lerpChannel(a.rim[1], b.rim[1], k);
+  const bl = lerpChannel(a.rim[2], b.rim[2], k);
+  const gr = lerpChannel(a.glow[0], b.glow[0], k);
+  const gg = lerpChannel(a.glow[1], b.glow[1], k);
+  const gb = lerpChannel(a.glow[2], b.glow[2], k);
+  const hex = `#${[r, g, bl].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  return {
+    rimRgb: `${r}, ${g}, ${bl}`,
+    glowRgb: `${gr}, ${gg}, ${gb}`,
+    accentHex: hex,
+  };
+}
 
 export interface Channel {
   id: string;

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { BODIES, type BodyKind } from "../data/bodies";
 import type { StarChartMode } from "../data/constellations";
 import type { Lang } from "../i18n";
 import { emptyDailyPlan, sanitizeDailyPlan, type DailyPlan } from "./ritual";
@@ -8,11 +9,22 @@ export const DEBUG =
   new URLSearchParams(location.search).get("debug") === "1";
 
 const KEY = DEBUG ? "deep-space-freight:v1:debug" : "deep-space-freight:v1";
+const VALID_BODIES = new Set<string>(BODIES.map((b) => b.id));
+const MAX_TAKEAWAYS = 200;
 
 export interface Todo {
   id: string;
   text: string;
   done: boolean;
+}
+
+export interface LearningTakeaway {
+  id: string;
+  dateKey: string;
+  createdAt: number;
+  bodyId: BodyKind;
+  durationMin: number;
+  text: string;
 }
 
 export interface Volumes {
@@ -58,6 +70,8 @@ export interface SaveData {
   /** 驾驶台台灯是否开启 */
   lampOn: boolean;
   todos: Todo[];
+  /** 每次航段抵达后或随时记录的一句话学习收获（最新在前，最多保留 200 条） */
+  takeaways: LearningTakeaway[];
   seenCards: number;
   /** 已查看的已点亮星座数 */
   seenConstellations: number;
@@ -93,6 +107,7 @@ function fresh(): SaveData {
     waters: 0,
     lampOn: true,
     todos: [],
+    takeaways: [],
     seenCards: 1,
     seenConstellations: 1,
     seenJournalGuide: false,
@@ -135,6 +150,35 @@ function sanitizeFocusHistory(raw: unknown): Record<string, number> {
     if (now - ms > maxAgeMs) continue;
     const n = Math.round(num(v, 0, 0, 500));
     if (n > 0) out[k] = n;
+  }
+  return out;
+}
+
+function sanitizeTakeaways(raw: unknown): LearningTakeaway[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LearningTakeaway[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Partial<LearningTakeaway>;
+    const text = typeof rec.text === "string" ? rec.text.trim().slice(0, 140) : "";
+    if (!text) continue;
+    const bodyId: BodyKind =
+      typeof rec.bodyId === "string" && VALID_BODIES.has(rec.bodyId) ? (rec.bodyId as BodyKind) : "earth";
+    const createdAt =
+      typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt) ? rec.createdAt : Date.now();
+    const dateKeyStr =
+      typeof rec.dateKey === "string" && parseDayKeyMs(rec.dateKey) !== null
+        ? rec.dateKey
+        : dayKey(new Date(createdAt));
+    out.push({
+      id: typeof rec.id === "string" && rec.id ? rec.id : `${createdAt}-${out.length}`,
+      dateKey: dateKeyStr,
+      createdAt,
+      bodyId,
+      durationMin: Math.round(num(rec.durationMin, 25, 0, 240)),
+      text,
+    });
+    if (out.length >= MAX_TAKEAWAYS) break;
   }
   return out;
 }
@@ -191,6 +235,7 @@ function load(): SaveData {
             .filter((t) => t && typeof t.text === "string")
             .map((t) => ({ id: String(t.id), text: t.text, done: !!t.done }))
         : [],
+      takeaways: sanitizeTakeaways(p.takeaways),
       seenCards: Math.round(num(p.seenCards, 1, 0)),
       seenConstellations: Math.round(num(p.seenConstellations, 1, 0)),
       seenJournalGuide: typeof p.seenJournalGuide === "boolean" ? p.seenJournalGuide : base.seenJournalGuide,
@@ -241,6 +286,31 @@ export function updateSave(patch: Partial<SaveData> | ((s: SaveData) => Partial<
   state = { ...next, ...p };
   schedule();
   subs.forEach((f) => f());
+}
+
+/** 记录一条航段学习收获（自动裁剪长度并保留最新 200 条） */
+export function addTakeaway(text: string, bodyId: BodyKind, durationMin: number): LearningTakeaway | null {
+  const clean = text.trim().slice(0, 140);
+  if (!clean) return null;
+  const now = Date.now();
+  const entry: LearningTakeaway = {
+    id: `${now}-${Math.random().toString(36).slice(2, 6)}`,
+    dateKey: dayKey(new Date(now)),
+    createdAt: now,
+    bodyId,
+    durationMin: Math.max(0, Math.round(durationMin)),
+    text: clean,
+  };
+  updateSave((s) => ({
+    takeaways: [entry, ...s.takeaways].slice(0, MAX_TAKEAWAYS),
+  }));
+  return entry;
+}
+
+export function removeTakeaway(id: string) {
+  updateSave((s) => ({
+    takeaways: s.takeaways.filter((item) => item.id !== id),
+  }));
 }
 
 /** 更新指定日期的 24 小时航行规程 */

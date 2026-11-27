@@ -1,31 +1,59 @@
 import { useState, type ReactNode } from "react";
 import { audio } from "../audio/engine";
-import { BODIES, CHANNELS, N, originIdx, targetIdx } from "../data/bodies";
+import { BODIES, CHANNELS, N, originIdx, targetIdx, type BodyKind } from "../data/bodies";
 import { formatShortDate, getDayContinuity, shiftDayKey } from "../game/ritual";
-import { DEBUG, updateSave, useSave, type Volumes } from "../game/save";
+import { DEBUG, addTakeaway, removeTakeaway, updateSave, useSave, type Volumes } from "../game/save";
 import { BODY_TEXT, CHANNEL_TEXT, UI, fmtDurationLocalized, fmtKmLocalized } from "../i18n";
 import { getRitualUI } from "../ritualI18n";
 
-export function Drawer({ title, onClose, compact = false, wide = false, journal = false, atlas = false, children }: { title: string; onClose: () => void; compact?: boolean; wide?: boolean; journal?: boolean; atlas?: boolean; children: ReactNode }) {
+export function Drawer({
+  title,
+  onClose,
+  compact = false,
+  wide = false,
+  journal = false,
+  atlas = false,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  compact?: boolean;
+  wide?: boolean;
+  journal?: boolean;
+  atlas?: boolean;
+  children: ReactNode;
+}) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
+  const isInstrument = !journal && !atlas;
   return (
-    <aside className={`drawer${compact ? " drawer-compact" : ""}${wide ? " drawer-wide" : ""}${journal ? " drawer-journal" : ""}${atlas ? " drawer-atlas" : ""}`} role="dialog" aria-label={title}>
-      <header className={`flex items-center justify-between gap-2 px-4 pb-2 pt-3.5${atlas ? " border-b border-[#d8b27f]/12" : ""}`}>
+    <aside
+      className={`drawer${compact ? " drawer-compact" : ""}${wide ? " drawer-wide" : ""}${journal ? " drawer-journal" : ""}${atlas ? " drawer-atlas" : ""}${isInstrument ? " drawer-instrument" : ""}`}
+      role="dialog"
+      aria-label={title}
+    >
+      <header className="flex items-center justify-between gap-2 border-b border-[#d8b27f]/12 px-4 pb-2.5 pt-3.5">
         <div className="flex items-center gap-2">
-          {atlas && (
+          {atlas ? (
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 text-[#d8b27f]/85" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
               <circle cx="8" cy="8" r="5.5" strokeOpacity="0.65" />
               <path d="M8 1.2v2.1M8 12.7v2.1M1.2 8h2.1M12.7 8h2.1" strokeLinecap="round" />
               <path d="M8 4.4l1.1 2.5L11.6 8 9.1 9.1 8 11.6 6.9 9.1 4.4 8l2.5-1.1z" fill="currentColor" fillOpacity="0.35" stroke="none" />
             </svg>
+          ) : (
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rotate-45 border border-[#d8b27f]/65 bg-[#d8b27f]/25"
+            />
           )}
-          <h2 className={`text-[13px] font-medium tracking-[0.18em] ${atlas ? "text-[#e5d2b2]" : "text-[#b9c3cd]"}`}>{title}</h2>
+          <h2 className="text-[14.5px] font-medium leading-none tracking-[0.1em] tabular-nums text-[#e5d5bc]">
+            {title}
+          </h2>
         </div>
         <button
           onClick={onClose}
           aria-label={t.closePanel}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#8795a3] transition hover:bg-white/5 hover:text-[#cfd8e0]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-[#8795a3] transition hover:bg-white/[0.06] hover:text-[#cfd8e0]"
         >
           <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
             <path d="M3 3l10 10M13 3L3 13" />
@@ -37,28 +65,40 @@ export function Drawer({ title, onClose, compact = false, wide = false, journal 
   );
 }
 
-const sectionTitle = "mb-2 mt-5 text-[11px] tracking-[0.2em] text-[#76848f] first:mt-1";
-const chip =
-  "rounded-full border px-3 py-1 text-[12px] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60";
+const sectionTitle =
+  "mb-2 mt-5 flex items-center justify-between gap-2 font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#82909d] first:mt-2";
+const plateBtn =
+  "rounded-[5px] border px-3 py-1 text-[12px] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/60";
 
 /* ================= 声音 ================= */
 
 function Slider({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  const pct = Math.round(value * 100);
   return (
     <label className="mb-3.5 block">
-      <div className="mb-1 flex items-center justify-between text-[12px] text-[#a3afba]">
+      <div className="mb-1 flex items-baseline justify-between text-[12px] text-[#aeb9c4]">
         <span>{label}</span>
-        <span className="tabular-nums text-[#6f7d89]">{Math.round(value * 100)}</span>
+        <span className="font-mono-tech text-[11px] tabular-nums text-[#8d9aa7]">
+          {pct}
+          <span className="ml-0.5 text-[9.5px] text-[#667481]">%</span>
+        </span>
       </div>
-      <input
-        type="range"
-        min={0}
-        max={100}
-        value={Math.round(value * 100)}
-        onChange={(e) => onChange(Number(e.target.value) / 100)}
-        className="range"
-        aria-label={label}
-      />
+      <div className="relative">
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={pct}
+          onChange={(e) => onChange(Number(e.target.value) / 100)}
+          className="range"
+          aria-label={label}
+        />
+        <div className="pointer-events-none mt-[-5px] flex justify-between px-0.5 opacity-35" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((tick) => (
+            <span key={tick} className="h-1 w-px bg-[#9eb0c0]" />
+          ))}
+        </div>
+      </div>
     </label>
   );
 }
@@ -91,36 +131,52 @@ export function SoundPanel({
 
   return (
     <Drawer title={t.soundTitle} onClose={onClose}>
-      <Slider label={t.volMaster} value={vol.master} onChange={(v) => setVol("master", v)} />
-      <Slider label={t.volMusic} value={vol.music} onChange={(v) => setVol("music", v)} />
-      <Slider label={t.volEngine} value={vol.engine} onChange={(v) => setVol("engine", v)} />
-      <Slider label={t.volPad} value={vol.pad} onChange={(v) => setVol("pad", v)} />
-      <Slider label={t.volSpark} value={vol.spark} onChange={(v) => setVol("spark", v)} />
+      <div className="mt-2 rounded-[8px] border border-white/[0.06] bg-[#090d14]/65 px-3.5 pb-2 pt-3">
+        <Slider label={t.volMaster} value={vol.master} onChange={(v) => setVol("master", v)} />
+        <Slider label={t.volMusic} value={vol.music} onChange={(v) => setVol("music", v)} />
+        <Slider label={t.volEngine} value={vol.engine} onChange={(v) => setVol("engine", v)} />
+        <Slider label={t.volPad} value={vol.pad} onChange={(v) => setVol("pad", v)} />
+        <Slider label={t.volSpark} value={vol.spark} onChange={(v) => setVol("spark", v)} />
+      </div>
 
       <button
         onClick={toggleMute}
         aria-pressed={muted}
-        className={`${chip} mt-1 w-full py-2 ${muted ? "border-[#d8b27f]/40 bg-[#d8b27f]/10 text-[#e0c39b]" : "border-white/10 text-[#aab6c2] hover:bg-white/5"}`}
+        className={`${plateBtn} mt-3 w-full py-2 ${muted ? "border-[#d8b27f]/45 bg-[#d8b27f]/12 text-[#ebd1a4]" : "border-white/[0.1] bg-white/[0.02] text-[#aab6c2] hover:border-white/20 hover:bg-white/[0.05]"}`}
       >
         {muted ? t.mutedLabel : t.muteLabel}
       </button>
 
-      <div className={sectionTitle}>{t.radioChannels}</div>
-      <div className="grid grid-cols-2 gap-2">
-        {CHANNELS.map((c, i) => (
-          <button
-            key={c.id}
-            onClick={() => onChannel(i)}
-            aria-pressed={channel === i}
-            className={`${chip} py-2 ${
-              channel === i ? "border-[#8fb0c9]/40 bg-[#8fb0c9]/10 text-[#cfe0ee]" : "border-white/10 text-[#9aa7b4] hover:bg-white/5"
-            }`}
-          >
-            {CHANNEL_TEXT[c.id][lang].name}
-          </button>
-        ))}
+      <div className={sectionTitle}>
+        <span>{t.radioChannels}</span>
+        <span className="font-mono-tech text-[9.5px] text-[#6a7987]">CH-0{channel + 1}</span>
       </div>
-      <p className="mt-2 text-[12px] leading-relaxed text-[#74828e]">{curChText.hint}.</p>
+      <div className="grid grid-cols-2 gap-2">
+        {CHANNELS.map((c, i) => {
+          const active = channel === i;
+          return (
+            <button
+              key={c.id}
+              onClick={() => onChannel(i)}
+              aria-pressed={active}
+              className={`${plateBtn} flex items-center justify-between py-2 text-left ${
+                active
+                  ? "border-[rgba(var(--planet-rim),0.48)] bg-[rgba(var(--planet-rim),0.12)] text-[#e2ebf4]"
+                  : "border-white/[0.08] bg-white/[0.02] text-[#9aa7b4] hover:border-white/15 hover:bg-white/[0.04]"
+              }`}
+            >
+              <span>{CHANNEL_TEXT[c.id][lang].name}</span>
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${active ? "bg-[#e8c68b] shadow-[0_0_6px_rgba(232,198,139,0.75)]" : "bg-white/15"}`}
+              />
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-2.5 px-0.5 text-[11.5px] leading-relaxed text-[#7c8a96]">
+        {curChText.hint}
+      </p>
     </Drawer>
   );
 }
@@ -187,42 +243,49 @@ export function TodoPanel({ onClose }: { onClose: () => void }) {
           e.preventDefault();
           add();
         }}
-        className={`${todos.length > 0 ? "mb-2.5" : ""} flex gap-2`}
+        className={`${todos.length > 0 ? "mb-3" : "mb-2"} mt-2 flex gap-2`}
       >
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={t.todoPlaceholder}
           maxLength={80}
-          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/20 px-3 py-1.5 text-[13px] text-[#d3dae1] placeholder:text-[#5f6c77] focus:border-[#8fb0c9]/40 focus:outline-none"
+          className="min-w-0 flex-1 rounded-[5px] border border-white/[0.11] bg-[#080c12]/80 px-3 py-1.5 text-[13px] text-[#d8e0e8] placeholder:text-[#5f6c77] focus:border-[#d8b27f]/45 focus:outline-none"
         />
-        <button type="submit" className={`${chip} shrink-0 whitespace-nowrap border-white/10 px-3 text-[#aab6c2] hover:bg-white/5`}>
+        <button
+          type="submit"
+          className={`${plateBtn} shrink-0 whitespace-nowrap border-[#d8b27f]/30 bg-[#d8b27f]/10 px-3 text-[#e3cca4] hover:bg-[#d8b27f]/18`}
+        >
           {t.todoAdd}
         </button>
       </form>
 
-      <ul className="space-y-1.5">
+      {todos.length === 0 && (
+        <p className="py-2 text-[12px] leading-relaxed text-[#6b7986]">{t.todoEmpty}</p>
+      )}
+
+      <ul className="divide-y divide-white/[0.04]">
         {todos.map((item) => (
-          <li key={item.id} className="group relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-white/[0.03]">
+          <li key={item.id} className="group relative flex items-center gap-2.5 px-1.5 py-2 hover:bg-white/[0.025]">
             <button
               onClick={() => toggle(item.id)}
               role="checkbox"
               aria-checked={item.done}
               aria-label={item.done ? t.todoUncheck(item.text) : t.todoCheck(item.text)}
-              className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition ${
-                item.done ? "border-[#e0c39b]/60 bg-[#e0c39b]/20" : "border-white/20 hover:border-[#e0c39b]/50"
+              className={`relative flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border transition ${
+                item.done ? "border-[#e0c39b]/65 bg-[#e0c39b]/20" : "border-white/20 hover:border-[#e0c39b]/50"
               }`}
             >
-              {item.done && <span className="h-1.5 w-1.5 rounded-full bg-[#f0d6a8] shadow-[0_0_8px_2px_rgba(240,214,168,0.55)]" />}
+              {item.done && <span className="h-1.5 w-1.5 bg-[#f0d6a8] shadow-[0_0_8px_2px_rgba(240,214,168,0.55)]" />}
               {bursts[item.id] && <Burst />}
             </button>
-            <span className={`min-w-0 flex-1 break-words text-[13px] transition ${item.done ? "text-[#5f6c77] line-through decoration-white/20" : "text-[#c5ced6]"}`}>
+            <span className={`min-w-0 flex-1 break-words text-[13px] transition ${item.done ? "text-[#5f6c77] line-through decoration-white/20" : "text-[#cbd4dc]"}`}>
               {item.text}
             </span>
             <button
               onClick={() => remove(item.id)}
               aria-label={t.todoDelete(item.text)}
-              className="rounded-full p-1 text-[#5f6c77] opacity-0 transition hover:text-[#b9c3cd] focus:opacity-100 group-hover:opacity-100 max-sm:opacity-60"
+              className="rounded-[4px] p-1 text-[#5f6c77] opacity-0 transition hover:text-[#b9c3cd] focus:opacity-100 group-hover:opacity-100 max-sm:opacity-60"
             >
               <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
                 <path d="M3 3l10 10M13 3L3 13" />
@@ -233,8 +296,8 @@ export function TodoPanel({ onClose }: { onClose: () => void }) {
       </ul>
 
       {todos.length > 0 && (
-        <div className="mt-4 flex items-center justify-between text-[12px] text-[#6f7d89]">
-          <span>{t.todoDoneCount(doneCount, todos.length)}</span>
+        <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11.5px] text-[#6f7d89]">
+          <span className="font-mono-tech tabular-nums">{t.todoDoneCount(doneCount, todos.length)}</span>
           {doneCount > 0 && (
             <button onClick={() => updateSave((s) => ({ todos: s.todos.filter((item) => !item.done) }))} className="text-[#8795a3] underline-offset-4 hover:text-[#cfd8e0] hover:underline">
               {t.todoClearDone}
@@ -250,10 +313,10 @@ export function TodoPanel({ onClose }: { onClose: () => void }) {
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
-      <div className="text-[11px] text-[#76848f]">{label}</div>
-      <div className="mt-0.5 text-[15px] text-[#cdd6de]">{value}</div>
-      {sub && <div className="mt-0.5 text-[11px] text-[#667480]">{sub}</div>}
+    <div className="rounded-[7px] border border-white/[0.06] bg-[#090d14]/65 px-3 py-2">
+      <div className="text-[10.5px] tracking-[0.06em] text-[#76848f]">{label}</div>
+      <div className="mt-0.5 font-mono-tech text-[14px] tabular-nums text-[#d6dfe7]">{value}</div>
+      {sub && <div className="mt-0.5 text-[10.5px] text-[#667480]">{sub}</div>}
     </div>
   );
 }
@@ -284,23 +347,27 @@ function Stepper({
       <div className="mb-1.5 flex items-center justify-between text-[12px] text-[#a3afba]">
         <span>{label}</span>
         <span className="flex items-center gap-1.5">
-          <button aria-label={decAria} onClick={() => onChange(Math.max(min, value - 1))} className="h-6 w-6 rounded-full border border-white/10 text-[#9aa7b4] hover:bg-white/5">
+          <button aria-label={decAria} onClick={() => onChange(Math.max(min, value - 1))} className="h-6 w-6 rounded-[4px] border border-white/12 text-[#9aa7b4] transition hover:bg-white/[0.06]">
             −
           </button>
-          <span className="w-14 whitespace-nowrap text-center tabular-nums text-[#cdd6de]">
+          <span className="w-14 whitespace-nowrap text-center font-mono-tech text-[12px] tabular-nums text-[#d6dfe7]">
             {value} {unit}
           </span>
-          <button aria-label={incAria} onClick={() => onChange(Math.min(max, value + 1))} className="h-6 w-6 rounded-full border border-white/10 text-[#9aa7b4] hover:bg-white/5">
+          <button aria-label={incAria} onClick={() => onChange(Math.min(max, value + 1))} className="h-6 w-6 rounded-[4px] border border-white/12 text-[#9aa7b4] transition hover:bg-white/[0.06]">
             +
           </button>
         </span>
       </div>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="grid grid-cols-4 gap-1.5">
         {presets.map((p) => (
           <button
             key={p}
             onClick={() => onChange(p)}
-            className={`${chip} py-0.5 ${value === p ? "border-[#8fb0c9]/40 bg-[#8fb0c9]/10 text-[#cfe0ee]" : "border-white/10 text-[#8795a3] hover:bg-white/5"}`}
+            className={`${plateBtn} py-1 font-mono-tech text-[11px] tabular-nums ${
+              value === p
+                ? "border-[rgba(var(--planet-rim),0.48)] bg-[rgba(var(--planet-rim),0.13)] text-[#e2ecf5]"
+                : "border-white/[0.08] bg-white/[0.02] text-[#8795a3] hover:bg-white/[0.05]"
+            }`}
           >
             {p}
           </button>
@@ -312,16 +379,23 @@ function Stepper({
 
 function Toggle({ label, desc, on, onChange }: { label: string; desc?: string; on: boolean; onChange: (v: boolean) => void }) {
   return (
-    <button onClick={() => onChange(!on)} role="switch" aria-checked={on} className="mb-2.5 flex w-full items-center justify-between gap-3 rounded-lg px-1 py-1 text-left">
+    <button onClick={() => onChange(!on)} role="switch" aria-checked={on} className="mb-2.5 flex w-full items-center justify-between gap-3 rounded-[6px] px-1 py-1 text-left transition hover:bg-white/[0.02]">
       <span>
-        <span className="block text-[12.5px] text-[#b3bec8]">{label}</span>
-        {desc && <span className="block text-[11px] leading-snug text-[#667480]">{desc}</span>}
+        <span className="block text-[12.5px] text-[#b8c3ce]">{label}</span>
+        {desc && <span className="block text-[11px] leading-snug text-[#6b7986]">{desc}</span>}
       </span>
-      <span className={`relative h-5 w-9 shrink-0 rounded-full border transition ${on ? "border-[#8fb0c9]/40 bg-[#8fb0c9]/25" : "border-white/10 bg-white/5"}`}>
-        <span className={`absolute top-0.5 h-3.5 w-3.5 rounded-full transition-all ${on ? "left-[18px] bg-[#cfe0ee]" : "left-0.5 bg-[#6f7d89]"}`} />
+      <span className={`relative h-5 w-9 shrink-0 rounded-[4px] border transition ${on ? "border-[#d8b27f]/45 bg-[#d8b27f]/22" : "border-white/12 bg-white/[0.04]"}`}>
+        <span className={`absolute top-0.5 h-3.5 w-3.5 rounded-[2px] transition-all ${on ? "left-[18px] bg-[#f0d6a8]" : "left-0.5 bg-[#6f7d89]"}`} />
       </span>
     </button>
   );
+}
+
+function fmtShortNoteDate(createdAt: number, lang: "en" | "zh"): string {
+  return new Date(createdAt).toLocaleDateString(lang === "en" ? "en-US" : "zh-CN", {
+    month: "short",
+    day: "numeric",
+  });
 }
 
 export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () => void }) {
@@ -329,10 +403,16 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
   const lang = s.lang;
   const t = UI[lang];
   const r = getRitualUI(lang);
+  const [quickNote, setQuickNote] = useState("");
   const unlocked = Math.min(N, Object.keys(s.unlockedAt).length);
-  const here = BODY_TEXT[BODIES[originIdx(s.arrived)].id][lang];
+  const hereBody = BODIES[originIdx(s.arrived)];
+  const here = BODY_TEXT[hereBody.id][lang];
   const next = BODY_TEXT[BODIES[targetIdx(s.arrived)].id][lang];
   const lap = Math.floor(s.arrived / N);
+
+  const bodyAccentMap: Record<BodyKind, string> = Object.fromEntries(
+    BODIES.map((b) => [b.id, b.atmosphere.accent])
+  ) as Record<BodyKind, string>;
 
   const trail = Array.from({ length: 14 }, (_, i) => {
     const offset = i - 13;
@@ -342,9 +422,19 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
   });
   const connectedDays = trail.filter((d) => d.kind !== "empty").length;
 
+  const handleQuickStamp = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickNote.trim()) return;
+    addTakeaway(quickNote, hereBody.id, s.focusMin);
+    audio.poke("journal");
+    setQuickNote("");
+  };
+
   return (
     <Drawer title={t.logTitle} onClose={onClose}>
-      <div className={sectionTitle}>{t.logToday}</div>
+      <div className={sectionTitle}>
+        <span>{t.logToday}</span>
+      </div>
       <div className="grid grid-cols-2 gap-2">
         <Stat label={t.logFocus} value={fmtDurationLocalized(s.today.focusSec, lang)} />
         <Stat label={t.logDistance} value={fmtKmLocalized(s.today.km, lang)} />
@@ -352,12 +442,83 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
         <Stat label={t.logCurrent} value={here.name} sub={t.logNext(next.name)} />
       </div>
 
-      <div className={sectionTitle}>{r.continuityTitle}</div>
-      <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
-        <div className="mb-2 flex items-start justify-between gap-2">
-          <span className="text-[11px] leading-snug text-[#7c8b98]">{r.continuitySub}</span>
-          <span className="shrink-0 whitespace-nowrap tabular-nums text-[11px] text-[#d9c4a4]">{r.continuityCount(connectedDays)}</span>
-        </div>
+      {/* Field Notes · Learning Takeaways Archive */}
+      <div className={sectionTitle}>
+        <span>{t.fieldNotesTitle}</span>
+        <span className="tabular-nums text-[#cbb692]">{t.fieldNotesCount(s.takeaways.length)}</span>
+      </div>
+      <div className="rounded-[8px] border border-[#d8b27f]/16 bg-[#090d14]/75 p-2.5">
+        <form onSubmit={handleQuickStamp} className="flex gap-1.5">
+          <input
+            type="text"
+            value={quickNote}
+            onChange={(e) => setQuickNote(e.target.value)}
+            maxLength={140}
+            placeholder={t.fieldNotesPlaceholder}
+            className="min-w-0 flex-1 rounded-[4px] border border-white/[0.1] bg-[#06090f] px-2.5 py-1.5 text-[12px] text-[#dfe6ed] placeholder:text-[#5c6b78] focus:border-[#d8b27f]/50 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!quickNote.trim()}
+            className="shrink-0 whitespace-nowrap rounded-[4px] border border-[#d8b27f]/40 bg-[#d8b27f]/14 px-2.5 py-1 text-[11px] font-medium text-[#edd4a8] transition hover:bg-[#d8b27f]/24 disabled:border-white/[0.08] disabled:bg-white/[0.02] disabled:text-[#5f6d7a]"
+          >
+            {t.fieldNotesAdd}
+          </button>
+        </form>
+
+        {s.takeaways.length === 0 ? (
+          <p className="mt-2.5 text-[11.5px] leading-relaxed text-[#6b7a87]">{t.fieldNotesEmpty}</p>
+        ) : (
+          <ul className="mt-2.5 max-h-[210px] divide-y divide-white/[0.05] overflow-y-auto pr-0.5">
+            {s.takeaways.slice(0, 30).map((item) => {
+              const bName = BODY_TEXT[item.bodyId]?.[lang]?.name ?? item.bodyId;
+              const accent = bodyAccentMap[item.bodyId] ?? "#d8b27f";
+              return (
+                <li key={item.id} className="group py-2 first:pt-1 last:pb-0.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="min-w-0 flex-1 break-words text-[12px] leading-[1.5] text-[#d9e0e7]">
+                      {item.text}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => removeTakeaway(item.id)}
+                      aria-label={t.fieldNotesDelete}
+                      className="mt-0.5 shrink-0 rounded-[4px] p-0.5 text-[#5b6976] opacity-0 transition hover:text-[#cfd8e0] focus:opacity-100 group-hover:opacity-100 max-sm:opacity-60"
+                    >
+                      <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                        <path d="M3 3l10 10M13 3L3 13" />
+                      </svg>
+                    </button>
+                  </div>
+                  <div className="mt-1 flex items-center gap-2 font-mono-tech text-[9.5px] tabular-nums text-[#728290]">
+                    <span className="inline-flex items-center gap-1 text-[#9fb0bf]">
+                      <i className="inline-block h-1.5 w-1.5 rounded-full" style={{ backgroundColor: accent }} />
+                      {bName}
+                    </span>
+                    <span>·</span>
+                    <span>{fmtShortNoteDate(item.createdAt, lang)}</span>
+                    {item.durationMin > 0 && (
+                      <>
+                        <span>·</span>
+                        <span>
+                          {item.durationMin} {t.minUnit}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className={sectionTitle}>
+        <span>{r.continuityTitle}</span>
+        <span className="tabular-nums text-[#d9c4a4]">{r.continuityCount(connectedDays)}</span>
+      </div>
+      <div className="rounded-[8px] border border-white/[0.06] bg-[#090d14]/65 px-3 py-2.5">
+        <div className="mb-2 text-[11px] leading-snug text-[#7c8b98]">{r.continuitySub}</div>
         <div className="grid grid-cols-7 gap-y-2 py-1">
           {trail.map((d) => {
             const statusLabel =
@@ -383,7 +544,7 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
                     d.offset === 0 ? "ring-2 ring-white/20 ring-offset-1 ring-offset-[#0c1016]" : ""
                   }`}
                 />
-                <span className="text-[9.5px] tabular-nums text-[#5f6e7b]">{d.dateLabel}</span>
+                <span className="font-mono-tech text-[9px] tabular-nums text-[#5f6e7b]">{d.dateLabel}</span>
               </div>
             );
           })}
@@ -408,7 +569,9 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
         </div>
       </div>
 
-      <div className={sectionTitle}>{t.logTotal}</div>
+      <div className={sectionTitle}>
+        <span>{t.logTotal}</span>
+      </div>
       <div className="grid grid-cols-2 gap-2">
         <Stat label={t.logTotalFocus} value={fmtDurationLocalized(s.totalFocusSec, lang)} />
         <Stat label={t.logTotalDist} value={fmtKmLocalized(s.totalKm, lang)} />
@@ -416,8 +579,10 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
         <Stat label={t.logLegs} value={lang === "en" ? `${s.sessions}` : `${s.sessions} 段`} />
       </div>
 
-      <div className={sectionTitle}>{t.logSettings}</div>
-      {DEBUG && <p className="mb-3 rounded-lg border border-[#d8b27f]/25 bg-[#d8b27f]/5 px-3 py-2 text-[11.5px] leading-relaxed text-[#cdb08a]">{t.logDebugNote}</p>}
+      <div className={sectionTitle}>
+        <span>{t.logSettings}</span>
+      </div>
+      {DEBUG && <p className="mb-3 rounded-[6px] border border-[#d8b27f]/25 bg-[#d8b27f]/5 px-3 py-2 text-[11.5px] leading-relaxed text-[#cdb08a]">{t.logDebugNote}</p>}
       <Stepper
         label={t.setFocusMin}
         unit={t.minUnit}

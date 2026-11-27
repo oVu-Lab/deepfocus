@@ -8,6 +8,7 @@ import { CHANNEL_TEXT, UI } from "../i18n";
 interface Props {
   interactive: boolean;
   lampOn: boolean;
+  muted: boolean;
   channel: number;
   waters: number;
   waterKey: number;
@@ -144,22 +145,30 @@ function MiniNav() {
   const t = UI[lang];
   const label = phase === "focus" ? t.miniCruising : phase === "rest" ? t.miniRest : t.miniIdle;
   return (
-    <g transform="translate(192 186)" opacity=".92">
-      <rect width="176" height="17" rx="4" fill="#090c11" stroke="#26303c" />
-      <rect x="1" y="1" width="174" height="1" rx="0.5" fill="rgba(255,255,255,0.04)" />
-      <text x="8" y="11.6" fontSize="7" fill="#899dad" letterSpacing="0.8">
+    <g transform="translate(192 186)" opacity=".94">
+      <rect width="176" height="17" rx="3" fill="#090c11" stroke="#26303c" />
+      <rect x="1" y="1" width="174" height="1" rx="0.5" fill="rgba(var(--planet-rim), 0.14)" />
+      <text x="8" y="11.6" fontSize="6.8" fill="#8fa4b6" letterSpacing="0.9" fontFamily="'JetBrains Mono', ui-monospace, monospace">
         {label}
       </text>
-      <rect x="52" y="6.8" width="84" height="3.4" rx="1.7" fill="#182029" />
-      <rect x="52" y="6.8" width={(84 * p) / 100} height="3.4" rx="1.7" fill="#77a2bf" opacity=".82" />
-      <circle cx="146" cy="8.5" r="1.8" fill="#8fd0c0" className="led" />
-      <circle cx="154" cy="8.5" r="1.8" fill="#e0b06e" className="led led2" />
-      <circle cx="162" cy="8.5" r="1.8" fill="#8aa6d8" className="led led3" />
+      <rect x="52" y="6.8" width="84" height="3.2" rx="1.6" fill="#182029" />
+      <rect
+        x="52"
+        y="6.8"
+        width={(84 * p) / 100}
+        height="3.2"
+        rx="1.6"
+        style={{ fill: "var(--planet-accent, #77a2bf)" }}
+        opacity=".88"
+      />
+      <circle cx="146" cy="8.5" r="1.7" fill="#8fd0c0" className="led" />
+      <circle cx="154" cy="8.5" r="1.7" fill="#e0b06e" className="led led2" />
+      <circle cx="162" cy="8.5" r="1.7" style={{ fill: "var(--planet-accent, #8aa6d8)" }} className="led led3" />
     </g>
   );
 }
 
-function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sipKey, journalKey, journalOpen, onRadio, onLamp, onWater, onCup, onJournal }: Props) {
+function Cockpit({ interactive, lampOn, muted, channel, waters, waterKey, radioKey, sipKey, journalKey, journalOpen, onRadio, onLamp, onWater, onCup, onJournal }: Props) {
   const lang = useSave((s) => s.lang);
   const dailyPlans = useSave((s) => s.dailyPlans);
   const clock = useSyncExternalStore(subscribeClock, getClockSnap);
@@ -167,6 +176,7 @@ function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sip
   const [sipping, setSipping] = useState(false);
   const todayPlan = dailyPlans[clock.todayKey] ?? emptyDailyPlan();
   const currentPhase = clock.phase;
+  const radioPlaying = interactive && !muted && channel !== 3;
 
   useEffect(() => {
     if (sipKey === 0) return;
@@ -275,22 +285,13 @@ function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sip
       </defs>
 
       {/* ============ 驾驶台桌面与左右延展控制台细节 ============ */}
-      <g pointerEvents="none" opacity="0.92">
-        {/* 宽屏左右延展控制台面板接缝与微弱仪表灯 */}
-        <line x1="-320" y1="168" x2="880" y2="168" stroke="rgba(255,255,255,0.045)" strokeWidth="1" />
+      <g pointerEvents="none" opacity="0.94">
+        {/* 宽屏左右延展控制台面板接缝与天体反射微光边 */}
+        <line x1="-320" y1="168" x2="880" y2="168" stroke="rgba(var(--planet-rim), 0.12)" strokeWidth="1" />
         <line x1="-320" y1="169" x2="880" y2="169" stroke="rgba(0,0,0,0.45)" strokeWidth="1" />
-        {/* 右侧副仪表区 */}
-        <g opacity="0.55" transform="translate(34 0)">
-          <rect x="586" y="128" width="124" height="32" rx="6" fill="#0d1219" stroke="rgba(143,176,201,0.12)" />
-          <rect x="600" y="137" width="36" height="14" rx="2" fill="#090d12" stroke="rgba(143,176,201,0.15)" />
-          <path d="M604 146 L610 142 L616 145 L624 140 L632 144" fill="none" stroke="rgba(143,208,192,0.45)" strokeWidth="1" />
-          <rect x="646" y="139" width="16" height="10" rx="2" fill="#141c26" stroke="rgba(255,255,255,0.06)" />
-          <rect x="668" y="139" width="16" height="10" rx="2" fill="#141c26" stroke="rgba(255,255,255,0.06)" />
-          <circle cx="696" cy="144" r="2" fill="#e0b06e" className="led led2" />
-        </g>
         {/* 中央深色防滑桌垫 */}
-        <rect x="12" y="164" width="536" height="44" rx="10" fill="url(#deskMat)" stroke="rgba(255,255,255,0.055)" />
-        <rect x="15" y="167" width="530" height="38" rx="8" fill="none" stroke="rgba(255,220,175,0.035)" strokeDasharray="3 3" />
+        <rect x="12" y="164" width="536" height="44" rx="10" fill="url(#deskMat)" stroke="rgba(var(--planet-rim), 0.14)" />
+        <rect x="15" y="167" width="530" height="38" rx="8" fill="none" stroke="rgba(255,220,175,0.04)" strokeDasharray="3 3" />
         {/* 微小铆钉装饰 */}
         {[20, 540].map((rx) => (
           <g key={rx}>
@@ -315,6 +316,22 @@ function Cockpit({ interactive, lampOn, channel, waters, waterKey, radioKey, sip
         <path d="M188 94 L188 164" stroke="rgba(255,212,155,0.22)" strokeWidth="1.4" strokeLinecap="round" className="lamp-light" />
         <rect x="34" y="89" width="152" height="5" rx="2.5" fill="rgba(255,235,205,.09)" />
         <rect x="42" y="102" width="62" height="58" rx="6" fill="#15110e" stroke="#2c261f" />
+        {radioPlaying && (
+          <g className="radio-vu" pointerEvents="none" opacity="0.55">
+            {[0, 1, 2, 3, 4].map((bi) => (
+              <rect
+                key={bi}
+                x={51 + bi * 10}
+                y={122}
+                width="4.5"
+                height="24"
+                rx="2"
+                fill="rgba(243, 186, 114, 0.34)"
+                className={`radio-vu-bar vu-${bi}`}
+              />
+            ))}
+          </g>
+        )}
         {Array.from({ length: 9 }).map((_, i) => (
           <line key={i} x1="46" x2="100" y1={108 + i * 6} y2={108 + i * 6} stroke="#2e2720" strokeWidth="2.1" strokeLinecap="round" />
         ))}

@@ -134,8 +134,8 @@ export function PhaseChronometer({
 }: PhaseChronometerProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [idleMode, setIdleMode] = useState<"focus" | "break">("focus");
-  const [collapsed, setCollapsed] = useState(false);
   const [pos, setPos] = useState<DragPos | null>(loadSavedPos);
+  const [collapsed, setCollapsed] = useState(false);
   const shellRef = useRef<HTMLElement>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -542,11 +542,13 @@ export function PhaseChronometer({
     >
       {/* Sculpted Bakelite & Aged-Brass Desk Instrument Chassis (compact ~224–238px wide) */}
       <div
-        className="chrono-chassis relative w-[224px] overflow-hidden rounded-[14px] border bg-gradient-to-br from-[#3b332a] via-[#28231d] to-[#191613] p-[7px] shadow-[inset_0_1px_0_rgba(255,234,200,0.16),inset_0_-2px_6px_rgba(0,0,0,0.65),0_10px_24px_rgba(0,0,0,0.68)] transition-colors duration-300 md:w-[238px]"
+        className="chrono-chassis relative w-[224px] overflow-hidden rounded-[14px] border bg-gradient-to-br from-[#3b332a] via-[#28231d] to-[#191613] p-[7px] transition-colors duration-300 md:w-[238px]"
         style={{
           borderColor: highUrgency
             ? `rgba(246, 198, 126, ${(0.45 + urgency * 0.35).toFixed(2)})`
-            : "#574b3c",
+            : "rgba(var(--planet-rim), 0.32)",
+          boxShadow:
+            "inset 0 1px 0 rgba(var(--planet-rim), 0.22), inset 0 -2px 6px rgba(0,0,0,0.65), 0 10px 24px rgba(0,0,0,0.68), 0 0 24px rgba(var(--planet-glow), 0.08)",
         }}
       >
         {/* Warm right-edge rim catchlight when the cockpit desk lamp is switched ON */}

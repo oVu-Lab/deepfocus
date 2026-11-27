@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { audio } from "./audio/engine";
 import { AlbumPanel } from "./components/AlbumPanel";
+import { ArrivalCeremony, CabinAtmosphere, type ArrivalCeremonyData } from "./components/ArrivalCeremony";
 import { ConstellationCard } from "./components/ConstellationCard";
 import { CosmicEvents } from "./components/CosmicEvents";
 import { Hud, LangSwitch, Toolbar, type PanelId } from "./components/Hud";
@@ -8,7 +9,7 @@ import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { PhaseChronometer } from "./components/PhaseChronometer";
 import { RitualPanel } from "./components/RitualPanel";
 import { StarChartPanel } from "./components/StarChartPanel";
-import { BODIES, CHANNELS, N, targetIdx } from "./data/bodies";
+import { BODIES, CHANNELS, N, getBlendedAtmosphere, originIdx, targetIdx, type BodyKind } from "./data/bodies";
 import {
   CONSTELLATIONS,
   getActiveFrontierIndex,
@@ -16,8 +17,8 @@ import {
   getLitConstellationCount,
 } from "./data/constellations";
 import { emptyDailyPlan, getCurrentPhase, getHudAnchor, getPhaseProgress, shiftDayKey } from "./game/ritual";
-import { DEBUG, getSave, updateSave, useSave } from "./game/save";
-import { voyage } from "./game/voyage";
+import { DEBUG, addTakeaway, getSave, updateSave, useSave } from "./game/save";
+import { useVoyage, voyage } from "./game/voyage";
 import { BODY_TEXT, CHANNEL_TEXT, UI } from "./i18n";
 import { getRitualUI } from "./ritualI18n";
 import Cockpit, { BLOOM_AT } from "./scene/Cockpit";
@@ -36,20 +37,15 @@ function useReducedMotion() {
   return r;
 }
 
-interface Toast {
-  id: number;
-  title: string;
-  sub: string;
-  cardId: string;
-}
-
 export default function App() {
   const [started, setStarted] = useState(false);
   const [introGone, setIntroGone] = useState(false);
   const [panel, setPanel] = useState<PanelId>(null);
   const [dnd, setDnd] = useState(false);
   const [whisper, setWhisper] = useState({ text: "", key: 0 });
-  const [toast, setToast] = useState<Toast | null>(null);
+  const [ceremony, setCeremony] = useState<ArrivalCeremonyData | null>(null);
+  const [pendingTakeaway, setPendingTakeaway] = useState<ArrivalCeremonyData | null>(null);
+  const [logStampedPulse, setLogStampedPulse] = useState(false);
   const [albumFocus, setAlbumFocus] = useState<string | null>(null);
   const [selectedConstellationId, setSelectedConstellationId] = useState<string | null>(null);
   const [pulseConstellation, setPulseConstellation] = useState<ConstellationPulseReq | null>(null);
@@ -59,6 +55,7 @@ export default function App() {
   const [journalKey, setJournalKey] = useState(0);
   const windowRef = useRef<HTMLDivElement>(null);
   const lastGrow = useRef(0);
+  const logPulseTimer = useRef<number | null>(null);
   const reduced = useReducedMotion();
 
   const lang = useSave((s) => s.lang);
@@ -67,11 +64,24 @@ export default function App() {
   const muted = useSave((s) => s.muted);
   const waters = useSave((s) => s.waters);
   const lampOn = useSave((s) => s.lampOn);
+  const arrived = useSave((s) => s.arrived);
   const cardCount = useSave((s) => Math.min(N, Object.keys(s.unlockedAt).length));
   const seenCards = useSave((s) => s.seenCards);
   const litConstellations = useSave((s) => getLitConstellationCount(s.sessions));
   const seenConstellations = useSave((s) => s.seenConstellations);
   const dailyPlans = useSave((s) => s.dailyPlans);
+
+  const phase = useVoyage((s) => s.phase);
+  const legStep = useVoyage((s) => Math.round(s.legP * 20) / 20);
+
+  const atmosphereStyle = useMemo(() => {
+    const atmo = getBlendedAtmosphere(originIdx(arrived), targetIdx(arrived), phase === "focus" ? legStep : 0);
+    return {
+      "--planet-rim": atmo.rimRgb,
+      "--planet-glow": atmo.glowRgb,
+      "--planet-accent": atmo.accentHex,
+    } as CSSProperties;
+  }, [arrived, phase, legStep]);
 
   const todayPlan = dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
   const journalPulse = todayPlan.emergency.active;
@@ -81,6 +91,12 @@ export default function App() {
     document.title = UI[lang].pageTitle;
   }, [lang]);
 
+  useEffect(() => {
+    return () => {
+      if (logPulseTimer.current !== null) window.clearTimeout(logPulseTimer.current);
+    };
+  }, []);
+
   const say = useCallback((text: string) => setWhisper((w) => ({ text, key: w.key + 1 })), []);
 
   /* ---------- 启航 ---------- */
@@ -89,16 +105,16 @@ export default function App() {
     setStarted(true);
     const s = getSave();
     audio.start({ vol: s.vol, muted: s.muted, channel: s.channel, phase: "rest" }).catch((e) => console.error("audio", e));
-    window.setTimeout(() => setIntroGone(true), 3200);
+    window.setTimeout(() => setIntroGone(true), 2400);
     window.setTimeout(() => {
       const cur = getSave();
       const plan = cur.dailyPlans[shiftDayKey(0)];
       const mantra = plan?.prep.mantra.trim();
       say(mantra ? `「${mantra}」` : UI[cur.lang].welcomeWhisper);
-    }, 2600);
+    }, 2000);
   }, [started, say]);
 
-  /* ---------- 航行事件 → 声音与提示 ---------- */
+  /* ---------- 航行事件 → 声音与抵达仪式 ---------- */
   useEffect(() => {
     return voyage.on((e) => {
       const s = getSave();
@@ -107,6 +123,8 @@ export default function App() {
       const r = getRitualUI(l);
       switch (e.type) {
         case "depart": {
+          setCeremony(null);
+          setPendingTakeaway(null);
           const tgtName = BODY_TEXT[BODIES[targetIdx(s.arrived)].id][l].name;
           audio.setPhase("focus");
           if (e.auto) audio.departChime();
@@ -124,10 +142,12 @@ export default function App() {
           const bName = BODY_TEXT[b.id][l].name;
           audio.setPhase("rest");
           audio.arrive(b.chord);
+          let newConstellationName: string | undefined;
           if (e.newConstellationId) {
             const cDef = CONSTELLATIONS.find((c) => c.id === e.newConstellationId);
             setPulseConstellation({ id: e.newConstellationId, key: Date.now(), celebration: true });
             if (cDef) {
+              newConstellationName = cDef.text[l].name;
               say(ui.chartWhisperUnlocked(cDef.text[l].name));
             } else {
               say(ui.arriveWhisper(bName));
@@ -139,7 +159,15 @@ export default function App() {
             }
             say(ui.arriveWhisper(bName));
           }
-          if (e.isNew) setToast({ id: Date.now(), title: ui.arriveToastTitle(bName), sub: ui.arriveToastSub, cardId: b.id });
+          const arrivalData: ArrivalCeremonyData = {
+            id: Date.now(),
+            bodyIdx: e.idx,
+            isNew: e.isNew,
+            newConstellationName,
+            durationMin: s.focusMin,
+          };
+          setCeremony(arrivalData);
+          setPendingTakeaway(arrivalData);
           break;
         }
         case "pause":
@@ -149,6 +177,7 @@ export default function App() {
           say(ui.resumeWhisper);
           break;
         case "stop":
+          setCeremony(null);
           audio.setPhase("rest");
           say(ui.stopWhisper);
           break;
@@ -180,28 +209,55 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (panel) setPanel(null);
+        if (ceremony) setCeremony(null);
+        else if (panel) setPanel(null);
         else if (selectedConstellationId) setSelectedConstellationId(null);
         else if (dnd) setDnd(false);
         return;
       }
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
-      if (e.code === "Space" && started && !dnd && tag !== "INPUT" && tag !== "BUTTON" && tag !== "TEXTAREA" && targetEl?.getAttribute("role") !== "button") {
+      if (
+        e.code === "Space" &&
+        started &&
+        !dnd &&
+        tag !== "INPUT" &&
+        tag !== "BUTTON" &&
+        tag !== "TEXTAREA" &&
+        targetEl?.getAttribute("role") !== "button"
+      ) {
         e.preventDefault();
         voyage.toggle();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [panel, selectedConstellationId, dnd, started]);
+  }, [ceremony, panel, selectedConstellationId, dnd, started]);
 
-  /* ---------- 提示条自动淡出 ---------- */
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 14000);
-    return () => window.clearTimeout(id);
-  }, [toast]);
+  /* ---------- 抵达学习收获盖章 ---------- */
+  const handleStampTakeaway = useCallback(
+    (text: string) => {
+      const targetData = ceremony ?? pendingTakeaway;
+      if (targetData) {
+        const body = BODIES[targetData.bodyIdx];
+        addTakeaway(text, body.id, targetData.durationMin);
+      }
+      audio.poke("journal");
+      setCeremony(null);
+      setPendingTakeaway(null);
+      setLogStampedPulse(true);
+      if (logPulseTimer.current !== null) window.clearTimeout(logPulseTimer.current);
+      logPulseTimer.current = window.setTimeout(() => setLogStampedPulse(false), 4500);
+      say(UI[getSave().lang].arrivalStampedWhisper);
+    },
+    [ceremony, pendingTakeaway, say]
+  );
+
+  const handleViewPostcardFromCeremony = useCallback((bodyId: BodyKind) => {
+    setCeremony(null);
+    setAlbumFocus(bodyId);
+    setPanel("album");
+  }, []);
 
   /* ---------- 驾驶台互动 ---------- */
   const onRadio = useCallback(() => {
@@ -315,41 +371,71 @@ export default function App() {
   }, []);
 
   const enterDnd = () => {
+    setCeremony(null);
     setPanel(null);
     setSelectedConstellationId(null);
     setDnd(true);
   };
 
   return (
-    <div className="app" data-started={started} data-dnd={dnd} data-reduced={reduced} data-lamp={lampOn}>
+    <div
+      className="app"
+      style={atmosphereStyle}
+      data-started={started}
+      data-dnd={dnd}
+      data-reduced={reduced}
+      data-lamp={lampOn}
+    >
       <div className="scene-fade">
-        {started && (
-          <SpaceCanvas
-            windowRef={windowRef}
-            reduced={reduced}
-            dnd={dnd}
-            selectedConstellationId={selectedConstellationId}
-            pulseConstellation={pulseConstellation}
-            onPoke={onPoke}
-            onSelectConstellation={onSelectConstellation}
-          />
-        )}
+        <SpaceCanvas
+          windowRef={windowRef}
+          reduced={reduced}
+          dnd={dnd}
+          selectedConstellationId={selectedConstellationId}
+          pulseConstellation={pulseConstellation}
+          onPoke={onPoke}
+          onSelectConstellation={onSelectConstellation}
+        />
 
-        {/* 舷窗：窗外为 canvas，窗内叠加罕见流星/星云光带与计时操作 */}
+        {/* 舷窗：窗外为 canvas，窗内叠加星球氛围微尘、罕见流星/星云、抵达仪式与极简 HUD */}
         <div ref={windowRef} className="scene-window">
+          <CabinAtmosphere active={started} dnd={dnd} reduced={reduced} />
           <CosmicEvents active={started} reduced={reduced} />
-          <Hud dnd={dnd} whisper={whisper} onOpenJournal={() => setPanel("ritual")} />
+          <Hud
+            dnd={dnd}
+            whisper={whisper}
+            ceremonyOpen={!!ceremony}
+            canAddTakeaway={!ceremony && !!pendingTakeaway}
+            onOpenTakeaway={() => pendingTakeaway && setCeremony(pendingTakeaway)}
+            onOpenJournal={() => setPanel("ritual")}
+          />
+          {ceremony && (
+            <ArrivalCeremony
+              ceremony={ceremony}
+              reduced={reduced}
+              dnd={dnd}
+              onStamp={handleStampTakeaway}
+              onSkip={() => setCeremony(null)}
+              onViewPostcard={handleViewPostcardFromCeremony}
+            />
+          )}
         </div>
 
         <header className="top-bar">
           <div className="flex min-w-0 items-center gap-2 text-[#8795a3]">
-            <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 opacity-80" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 opacity-85" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 13l15-4 3 3-3 3-15-2z" />
               <path d="M7 12.5V9l4-1" />
               <path d="M2 12h-0" />
             </svg>
-            <span className="text-[12.5px] leading-none tracking-[0.24em] text-[#a3b0bd]/80 max-sm:text-[10.5px] max-sm:tracking-[0.1em]">{t.brand}</span>
-            {DEBUG && <span className="shrink-0 rounded border border-[#d8b27f]/30 px-1.5 py-px text-[10px] tracking-wider text-[#d8b27f]/80">DEBUG</span>}
+            <span className="font-mono-tech text-[11.5px] leading-none tracking-[0.24em] text-[#b4c1ce]/85 max-sm:text-[10px] max-sm:tracking-[0.12em]">
+              {t.brand}
+            </span>
+            {DEBUG && (
+              <span className="shrink-0 rounded-[4px] border border-[#d8b27f]/35 px-1.5 py-px font-mono-tech text-[9.5px] tracking-wider text-[#d8b27f]/85">
+                DEBUG
+              </span>
+            )}
           </div>
           <Toolbar
             panel={panel}
@@ -357,8 +443,10 @@ export default function App() {
             newCards={cardCount > seenCards}
             newConstellations={litConstellations > seenConstellations}
             journalPulse={journalPulse}
+            logStampedPulse={logStampedPulse}
             onPanel={(p) => {
               if (p !== "album") setAlbumFocus(null);
+              if (p === "log") setLogStampedPulse(false);
               if (p === "ritual") {
                 audio.poke("journal");
                 setJournalKey((k) => k + 1);
@@ -373,6 +461,7 @@ export default function App() {
           <Cockpit
             interactive={started}
             lampOn={lampOn}
+            muted={muted}
             channel={channel}
             waters={waters}
             waterKey={waterKey}
@@ -421,28 +510,6 @@ export default function App() {
         {panel === "album" && <AlbumPanel focusId={albumFocus} onClose={() => { setPanel(null); setAlbumFocus(null); }} />}
         {panel === "log" && <LogPanel reduced={reduced} onClose={() => setPanel(null)} />}
 
-        {toast && !dnd && (
-          <div key={toast.id} className="toast" role="status">
-            <div className="min-w-0">
-              <div className="text-[13px] tracking-[0.12em] text-[#d9c4a4]">{toast.title}</div>
-              <div className="text-[11.5px] text-[#8795a3]">{toast.sub}</div>
-            </div>
-            <button
-              className="shrink-0 whitespace-nowrap rounded-full border border-white/10 px-3 py-1 text-[12px] text-[#b3bec8] transition hover:bg-white/5"
-              onClick={() => {
-                setAlbumFocus(toast.cardId);
-                setPanel("album");
-                setToast(null);
-              }}
-            >
-              {t.viewPostcard}
-            </button>
-            <button aria-label={t.closeToast} className="shrink-0 px-1 text-[#6f7d89] hover:text-[#cfd8e0]" onClick={() => setToast(null)}>
-              ×
-            </button>
-          </div>
-        )}
-
         {dnd && (
           <button className="dnd-exit" onClick={() => setDnd(false)} aria-label={t.exitDnd} title={t.exitDnd}>
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
@@ -454,20 +521,25 @@ export default function App() {
 
       {!introGone && (
         <div className={`intro ${started ? "leaving" : ""}`}>
+          <div className="intro-iris" aria-hidden="true" />
           <div className="intro-stars" aria-hidden="true" />
           <LangSwitch className="intro-lang" />
-          <p className="mb-3 px-4 text-center text-[11px] tracking-[0.45em] text-[#7f8f9d] max-sm:tracking-[0.22em]">{t.introSub}</p>
-          <h1 className="mb-3 px-4 text-center text-[clamp(28px,7vw,52px)] font-extralight tracking-[0.22em] text-[#cdd8e2] max-sm:tracking-[0.1em]">{t.introTitle}</h1>
-          <p className="mb-7 max-w-[460px] px-6 text-center text-[13px] leading-[1.8] tracking-[0.06em] text-[#8797a6]">
+          <p className="font-mono-tech mb-2.5 px-4 text-center text-[10.5px] tracking-[0.44em] text-[#9eb0c0]/80 max-sm:tracking-[0.22em]">
+            {t.introSub}
+          </p>
+          <h1 className="font-editorial mb-3 px-4 text-center text-[clamp(34px,7.5vw,60px)] font-normal leading-[1.08] tracking-[0.14em] text-[#e7decb] drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)] max-sm:tracking-[0.08em]">
+            {t.introTitle}
+          </h1>
+          <p className="mb-7 max-w-[470px] px-6 text-center text-[13px] leading-[1.85] tracking-[0.04em] text-[#9aa8b7]">
             {t.introDesc1}
             <br />
             {t.introDesc2}
           </p>
 
-          <ul className="mb-9 grid w-full max-w-[610px] grid-cols-1 gap-4 border-y border-white/[0.06] px-6 py-4 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-white/[0.06] sm:px-2">
+          <ul className="mb-9 grid w-full max-w-[620px] grid-cols-1 gap-4 border-y border-[#d8b27f]/[0.14] bg-[#070b12]/45 px-6 py-4 backdrop-blur-sm sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-white/[0.07] sm:px-2">
             {t.introPillars.map((item, idx) => (
               <li key={item.title} className="flex flex-col items-center px-4 text-center">
-                <span className="mb-1.5 text-[#d8b27f]/75" aria-hidden="true">
+                <span className="mb-1.5 text-[#d8b27f]/85" aria-hidden="true">
                   {idx === 0 ? (
                     <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M8 14.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm0 0V5.2l7-1.4v8.7" />
@@ -485,8 +557,8 @@ export default function App() {
                     </svg>
                   )}
                 </span>
-                <span className="text-[12px] tracking-[0.08em] text-[#c7d4e0]">{item.title}</span>
-                <span className="mt-1 text-[11px] leading-[1.55] tracking-[0.03em] text-[#6d7e8f]">{item.desc}</span>
+                <span className="text-[12px] font-medium tracking-[0.06em] text-[#d9e2ec]">{item.title}</span>
+                <span className="mt-1 text-[11px] leading-[1.55] tracking-[0.02em] text-[#7c8c9c]">{item.desc}</span>
               </li>
             ))}
           </ul>
@@ -494,7 +566,7 @@ export default function App() {
           <button onClick={begin} autoFocus className="intro-btn" aria-label={t.introBtn}>
             <span>{t.introBtn}</span>
           </button>
-          <p className="mt-7 px-6 text-center text-[11px] tracking-[0.12em] text-[#5d6b77]">{t.introHint}</p>
+          <p className="mt-7 px-6 text-center text-[11px] tracking-[0.12em] text-[#6d7c8a]">{t.introHint}</p>
         </div>
       )}
     </div>
