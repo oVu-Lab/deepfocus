@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { CHANNELS } from "../data/bodies";
+import type { BotanicalTier, KeepsakeId } from "../data/destinations";
 import { emptyDailyPlan, getClockSnap, getPhaseProgress, RITUAL_PHASES, subscribeClock } from "../game/ritual";
 import { useSave } from "../game/save";
 import { useVoyage } from "../game/voyage";
@@ -11,6 +12,8 @@ interface Props {
   muted: boolean;
   channel: number;
   waters: number;
+  botanicalTier: BotanicalTier;
+  keepsakes: KeepsakeId[];
   waterKey: number;
   radioKey: number;
   sipKey: number;
@@ -21,6 +24,9 @@ interface Props {
   onWater: () => void;
   onCup: () => void;
   onJournal: () => void;
+  onAstrolabe: () => void;
+  onPrism: () => void;
+  onHorizonSeal: () => void;
 }
 
 export const MAX_LEAVES = 9;
@@ -62,7 +68,7 @@ const SILL_TICKS = Object.freeze(
   })
 );
 
-function Plant({ waters, waterKey }: { waters: number; waterKey: number }) {
+function Plant({ waters, botanicalTier, waterKey }: { waters: number; botanicalTier: BotanicalTier; waterKey: number }) {
   const target = leavesFor(waters);
   const [shown, setShown] = useState(target);
   const bloomTarget = waters >= BLOOM_AT;
@@ -90,13 +96,20 @@ function Plant({ waters, waterKey }: { waters: number; waterKey: number }) {
     return () => window.clearTimeout(id);
   }, [waterKey]);
 
+  const veinStroke =
+    botanicalTier >= 3
+      ? "rgba(246, 220, 168, 0.56)"
+      : botanicalTier >= 2
+        ? "rgba(132, 232, 224, 0.58)"
+        : "rgba(232, 248, 232, .34)";
+
   return (
     <g>
       <g ref={bounceRef}>
         <g className="plant-sway">
           <path
             d="M345 138 C 343 120, 349 104, 345 84"
-            stroke="#507659"
+            stroke={botanicalTier >= 2 ? "#487f74" : "#507659"}
             strokeWidth="2.6"
             fill="none"
             strokeLinecap="round"
@@ -105,18 +118,52 @@ function Plant({ waters, waterKey }: { waters: number; waterKey: number }) {
             <g key={i} transform={`translate(${stemX(lf.y)} ${lf.y}) rotate(${lf.a})`}>
               <g className="leaf" style={{ transform: `scale(${i < shown ? 1 : 0.02})` }}>
                 <path d={leafPath(lf.l)} fill={lf.t ? "url(#leafB)" : "url(#leafA)"} />
-                <path d={`M1 0 L ${lf.l * 0.85} 0`} stroke="rgba(232,248,232,.34)" strokeWidth="0.75" />
+                <path d={`M1 0 L ${lf.l * 0.85} 0`} stroke={veinStroke} strokeWidth={botanicalTier >= 2 ? "0.95" : "0.75"} />
+                {botanicalTier >= 2 && i % 2 === 0 && (
+                  <circle cx={lf.l * 0.88} cy="0" r="1.15" fill={botanicalTier >= 3 ? "#f5dca8" : "#8be6de"} opacity="0.85" />
+                )}
               </g>
             </g>
           ))}
           {bloomTarget && (
             <g transform="translate(345 79)">
               <g className="leaf bloom" style={{ transform: `scale(${bloom ? 1 : 0.02})` }}>
-                <circle r="16" fill="url(#bloomGlow)" />
+                <circle r={botanicalTier >= 3 ? 21 : 16} fill="url(#bloomGlow)" />
+                {/* Tier 3: Outer destination-tinted Stardust Lotus halo petals */}
+                {botanicalTier >= 3 &&
+                  [30, 90, 150, 210, 270, 330].map((r) => (
+                    <ellipse
+                      key={`outer-${r}`}
+                      cx="0"
+                      cy="-8.2"
+                      rx="3.4"
+                      ry="7.4"
+                      style={{ fill: "var(--planet-accent, #d8b27f)" }}
+                      opacity=".62"
+                      transform={`rotate(${r})`}
+                    />
+                  ))}
+                {/* Primary blossom petals */}
                 {[0, 60, 120, 180, 240, 300].map((r) => (
-                  <ellipse key={r} cx="0" cy="-6" rx="3.7" ry="6.5" fill="#ead8c4" opacity=".95" transform={`rotate(${r})`} />
+                  <ellipse
+                    key={r}
+                    cx="0"
+                    cy="-6"
+                    rx="3.7"
+                    ry="6.5"
+                    fill={botanicalTier >= 3 ? "#fff4e0" : botanicalTier === 2 ? "#d4f2ec" : "#ead8c4"}
+                    opacity=".96"
+                    transform={`rotate(${r})`}
+                  />
                 ))}
-                <circle r="3.1" fill="#f3cf84" />
+                {/* Tier 2+: Twin astral dew buds */}
+                {botanicalTier >= 2 && (
+                  <>
+                    <circle cx="-13" cy="6" r="2.2" fill="#8ce2db" opacity="0.88" />
+                    <circle cx="13" cy="5" r="2" fill="#9cd8e8" opacity="0.82" />
+                  </>
+                )}
+                <circle r="3.1" fill={botanicalTier >= 3 ? "#ffd98a" : "#f3cf84"} />
               </g>
             </g>
           )}
@@ -292,7 +339,28 @@ function MiniNav() {
   );
 }
 
-function Cockpit({ interactive, lampOn, muted, channel, waters, waterKey, radioKey, sipKey, journalKey, journalOpen, onRadio, onLamp, onWater, onCup, onJournal }: Props) {
+function Cockpit({
+  interactive,
+  lampOn,
+  muted,
+  channel,
+  waters,
+  botanicalTier,
+  keepsakes,
+  waterKey,
+  radioKey,
+  sipKey,
+  journalKey,
+  journalOpen,
+  onRadio,
+  onLamp,
+  onWater,
+  onCup,
+  onJournal,
+  onAstrolabe,
+  onPrism,
+  onHorizonSeal,
+}: Props) {
   const lang = useSave((s) => s.lang);
   const dailyPlans = useSave((s) => s.dailyPlans);
   const clock = useSyncExternalStore(subscribeClock, getClockSnap);
@@ -303,6 +371,9 @@ function Cockpit({ interactive, lampOn, muted, channel, waters, waterKey, radioK
   const currentPhase = clock.phase;
   const radioPlaying = interactive && !muted && channel !== 3;
   const channelLabel = CHANNEL_TEXT[CHANNELS[channel].id][lang].name;
+  const hasAstrolabe = keepsakes.includes("astrolabe");
+  const hasPrism = keepsakes.includes("prism");
+  const hasHorizonSeal = keepsakes.includes("horizon_seal");
 
   useEffect(() => {
     if (sipKey === 0) return;
@@ -691,9 +762,43 @@ function Cockpit({ interactive, lampOn, muted, channel, waters, waterKey, radioK
         <g {...objProps(t.plantAria, onWater)}>
           <rect x="312" y="62" width="68" height="114" rx="10" fill="transparent" className="hit" />
           {interactive && <ellipse cx="345" cy="122" rx="50" ry="66" className="hint" />}
-          <Plant waters={waters} waterKey={waterKey} />
+          <Plant waters={waters} botanicalTier={botanicalTier} waterKey={waterKey} />
           <PropTag x={345} y={48} label={t.propPlant(waters >= BLOOM_AT)} isZh={isZh} />
         </g>
+
+        {/* ============ Keepsake A: Nebula Spectral Prism (between Lamp & Plant) ============ */}
+        {hasPrism && (
+          <g {...objProps(t.keepsakeAria.prism, onPrism)}>
+            <rect x="280" y="142" width="32" height="36" rx="6" fill="transparent" className="hit" />
+            {interactive && <ellipse cx="296" cy="164" rx="22" ry="18" className="hint" />}
+            <ellipse cx="296" cy="174.5" rx="12.5" ry="2.8" fill="#000" opacity=".48" />
+            {/* Soft destination-tinted caustic projection on the desk mat */}
+            <ellipse cx="305" cy="172.5" rx="10" ry="2.6" style={{ fill: "var(--planet-accent, #6cd4cc)" }} opacity="0.28" pointerEvents="none" />
+            <polygon points="296,149 285,172 296,174" fill="#9fdce2" fillOpacity="0.46" stroke="#dff6fa" strokeWidth="0.75" />
+            <polygon points="296,149 307,172 296,174" style={{ fill: "var(--planet-accent, #7bd6cf)" }} fillOpacity="0.34" stroke="#e4c694" strokeWidth="0.75" />
+            <line x1="296" y1="150" x2="296" y2="173.5" stroke="#fff8e8" strokeWidth="0.7" opacity="0.82" />
+            <circle cx="296" cy="153" r="1.2" fill="#ffffff" opacity="0.9" />
+            <PropTag x={296} y={136} label={t.keepsakeTags.prism} isZh={isZh} />
+          </g>
+        )}
+
+        {/* ============ Keepsake B: Brass Pocket Astrolabe (between Plant & Coffee Cup) ============ */}
+        {hasAstrolabe && (
+          <g {...objProps(t.keepsakeAria.astrolabe, onAstrolabe)}>
+            <rect x="378" y="142" width="38" height="36" rx="6" fill="transparent" className="hit" />
+            {interactive && <ellipse cx="397" cy="164" rx="24" ry="18" className="hint" />}
+            <ellipse cx="397" cy="174.5" rx="15" ry="3.2" fill="#000" opacity=".5" />
+            <g transform="translate(397 163)">
+              <circle cy="-13.5" r="2.2" fill="none" stroke="#dcb678" strokeWidth="1" />
+              <circle r="11.2" fill="#171b22" stroke="#d8b272" strokeWidth="1.5" />
+              <circle r="8.4" fill="none" stroke="#e6c890" strokeWidth="0.65" strokeDasharray="1.8 1.8" />
+              <ellipse rx="7.6" ry="3.4" fill="none" stroke="#c8a266" strokeWidth="0.75" transform="rotate(-28)" />
+              <line x1="-8" y1="4.5" x2="8" y2="-4.5" stroke="#f2d8a4" strokeWidth="0.9" strokeLinecap="round" />
+              <circle r="1.8" fill="#f5deb0" />
+            </g>
+            <PropTag x={397} y={136} label={t.keepsakeTags.astrolabe} isZh={isZh} />
+          </g>
+        )}
 
         {/* ============ 4. Gilded Ceramic Coffee Mug & Brass Spoon ============ */}
         <g {...objProps(t.cupAria, onCup)}>
@@ -787,6 +892,21 @@ function Cockpit({ interactive, lampOn, muted, channel, waters, waterKey, radioK
       </g>
 
       <MiniNav />
+
+      {/* ============ Keepsake C: Horizon Compass Seal (flush brass medallion beside MiniNav) ============ */}
+      {hasHorizonSeal && (
+        <g {...objProps(t.keepsakeAria.horizon_seal, onHorizonSeal)}>
+          <rect x="401" y="180" width="32" height="28" rx="6" fill="transparent" className="hit" />
+          {interactive && <ellipse cx="417" cy="194" rx="18" ry="13" className="hint" />}
+          <g transform="translate(417 194)">
+            <ellipse rx="11.5" ry="6.2" fill="#090c12" stroke="#dfb978" strokeWidth="1.15" />
+            <ellipse rx="8.2" ry="4.4" fill="none" stroke="#f4be70" strokeWidth="0.75" opacity="0.85" />
+            <circle r="2.8" fill="#05070b" stroke="#ffdca0" strokeWidth="0.9" />
+            <path d="M-9.5 0 L-4.5 0 M4.5 0 L9.5 0" stroke="#f4be70" strokeWidth="0.9" strokeLinecap="round" />
+          </g>
+          <PropTag x={417} y={174} label={t.keepsakeTags.horizon_seal} isZh={isZh} />
+        </g>
+      )}
     </svg>
   );
 }

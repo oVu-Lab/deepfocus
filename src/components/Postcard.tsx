@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import type { BodyKind } from "../data/bodies";
+import { getDestination, type Destination } from "../data/destinations";
 import { useSave } from "../game/save";
 import { UI } from "../i18n";
 
@@ -1098,8 +1099,265 @@ function PlutoScene({ uid }: { uid: string }) {
   );
 }
 
-function LockedPlate({ kind, compact }: { kind: BodyKind; compact: boolean }) {
-  const m = META[kind];
+function rgbHex(rgb: readonly [number, number, number]): string {
+  return `#${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function getPostcardMeta(dest: Destination): BodyMeta {
+  if (dest.solBodyId && META[dest.solBodyId]) return META[dest.solBodyId];
+  const rimHex = rgbHex(dest.atmosphere.rim);
+  const glowHex = rgbHex(dest.atmosphere.glow);
+  const isFrontier = dest.sector === "frontier";
+  return {
+    code: dest.code,
+    seed: dest.seed,
+    sky0: isFrontier ? "#090714" : "#060a14",
+    sky1: isFrontier ? "#140f24" : "#0e1526",
+    sky2: isFrontier ? "#1f1632" : "#152035",
+    nebA: rimHex,
+    nebAx: "68%",
+    nebAy: "44%",
+    nebB: glowHex,
+    nebBx: "26%",
+    nebBy: "28%",
+    accent: dest.atmosphere.accent,
+    stampBg: isFrontier ? "#261d36" : "#182235",
+    stampInk: dest.atmosphere.accent,
+  };
+}
+
+function ExoPlanetScene({ uid, dest }: { uid: string; dest: Destination }) {
+  const rim = rgbHex(dest.atmosphere.rim);
+  const glow = rgbHex(dest.atmosphere.glow);
+  return (
+    <g>
+      <defs>
+        <radialGradient id={`${uid}exoh`} cx=".42" cy=".46" r=".58">
+          <stop offset=".62" stopColor={rim} stopOpacity=".36" />
+          <stop offset=".88" stopColor={glow} stopOpacity=".12" />
+          <stop offset="1" stopColor={glow} stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${uid}exob`} cx=".26" cy=".42" r=".78">
+          <stop offset="0" stopColor="#ffe4cc" />
+          <stop offset=".38" stopColor={rim} />
+          <stop offset=".6" stopColor="#4c9bb5" />
+          <stop offset=".8" stopColor="#141e33" />
+          <stop offset="1" stopColor="#080c16" />
+        </radialGradient>
+        <clipPath id={`${uid}exoc`}>
+          <circle cx="196" cy="106" r="58" />
+        </clipPath>
+      </defs>
+      {/* Distant crimson dwarf star on left horizon */}
+      <circle cx="64" cy="64" r="24" fill={rim} opacity=".18" />
+      <circle cx="64" cy="64" r="10" fill={rim} opacity=".7" />
+      <circle cx="64" cy="64" r="4.5" fill="#fff0df" />
+      {/* Exoplanet halo & tidally-locked body */}
+      <circle cx="196" cy="106" r="78" fill={`url(#${uid}exoh)`} />
+      <circle cx="196" cy="106" r="58" fill={`url(#${uid}exob)`} />
+      <g clipPath={`url(#${uid}exoc)`}>
+        <path d="M188 46 Q204 78 192 108 Q182 138 198 168" fill="none" stroke="#9ee2ee" strokeWidth="6" opacity=".32" strokeLinecap="round" />
+        <path d="M164 82 Q196 74 226 88" fill="none" stroke="#ffead6" strokeWidth="2.4" opacity=".28" strokeLinecap="round" />
+        <path d="M158 118 Q192 112 232 126" fill="none" stroke="#b6e8f2" strokeWidth="2.8" opacity=".26" strokeLinecap="round" />
+      </g>
+      <circle cx="196" cy="106" r="58" fill="none" stroke="#ffd8be" strokeWidth="1.1" opacity=".45" />
+      <Freighter x={32} y={146} scale={1.04} rot={-6} plumeColor="#ffd8b4" />
+    </g>
+  );
+}
+
+function BinaryScene({ uid, dest }: { uid: string; dest: Destination }) {
+  const warm = rgbHex(dest.atmosphere.rim);
+  const cool = rgbHex(dest.atmosphere.glow);
+  return (
+    <g>
+      <defs>
+        <radialGradient id={`${uid}bina`} cx=".5" cy=".5" r=".5">
+          <stop offset="0" stopColor="#fff9eb" />
+          <stop offset=".28" stopColor="#ffd99a" />
+          <stop offset=".6" stopColor={warm} stopOpacity=".46" />
+          <stop offset="1" stopColor={warm} stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${uid}binb`} cx=".5" cy=".5" r=".5">
+          <stop offset="0" stopColor="#f4fbff" />
+          <stop offset=".32" stopColor="#a8d8ff" />
+          <stop offset=".62" stopColor={cool} stopOpacity=".48" />
+          <stop offset="1" stopColor={cool} stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      {/* Shared orbital dance ellipse */}
+      <ellipse cx="182" cy="102" rx="88" ry="28" fill="none" stroke="#e4cfa6" strokeWidth=".85" strokeDasharray="3 4" opacity=".32" transform="rotate(-14 182 102)" />
+      {/* Tidal light bridge */}
+      <path d="M150 112 Q188 98 224 88" fill="none" stroke="#e8dcc8" strokeWidth="4" opacity=".16" strokeLinecap="round" />
+      {/* Amber Giant */}
+      <circle cx="144" cy="112" r="54" fill={`url(#${uid}bina)`} />
+      <circle cx="144" cy="112" r="22" fill="#ffe6b2" />
+      <line x1="104" y1="112" x2="184" y2="112" stroke="#fff0cf" strokeWidth=".8" opacity=".45" />
+      <line x1="144" y1="72" x2="144" y2="152" stroke="#fff0cf" strokeWidth=".8" opacity=".45" />
+      {/* Sapphire Companion */}
+      <circle cx="232" cy="86" r="38" fill={`url(#${uid}binb)`} />
+      <circle cx="232" cy="86" r="13.5" fill="#d8efff" />
+      <line x1="208" y1="86" x2="256" y2="86" stroke="#d8f0ff" strokeWidth=".75" opacity=".55" />
+      <line x1="232" y1="62" x2="232" y2="110" stroke="#d8f0ff" strokeWidth=".75" opacity=".55" />
+      <Freighter x={30} y={148} scale={1.04} rot={-8} plumeColor="#9ed6f8" />
+    </g>
+  );
+}
+
+function NebulaScene({ uid, dest }: { uid: string; dest: Destination }) {
+  const rim = rgbHex(dest.atmosphere.rim);
+  const glow = rgbHex(dest.atmosphere.glow);
+  return (
+    <g>
+      <defs>
+        <radialGradient id={`${uid}nebo`} cx=".5" cy=".5" r=".5">
+          <stop offset=".25" stopColor={rim} stopOpacity=".08" />
+          <stop offset=".62" stopColor={glow} stopOpacity=".46" />
+          <stop offset=".84" stopColor={glow} stopOpacity=".18" />
+          <stop offset="1" stopColor={glow} stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${uid}nebi`} cx=".5" cy=".5" r=".5">
+          <stop offset="0" stopColor="#ffffff" stopOpacity=".95" />
+          <stop offset=".16" stopColor={rim} stopOpacity=".56" />
+          <stop offset=".65" stopColor={rim} stopOpacity=".28" />
+          <stop offset="1" stopColor={rim} stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <g transform="translate(186 100) rotate(-14)">
+        <ellipse rx="84" ry="62" fill={`url(#${uid}nebo)`} />
+        <ellipse rx="68" ry="48" fill="none" stroke={glow} strokeWidth="6.5" opacity=".32" />
+        <ellipse rx="50" ry="35" fill={`url(#${uid}nebi)`} />
+        <ellipse rx="46" ry="32" fill="none" stroke={rim} strokeWidth="3.5" opacity=".55" strokeDasharray="16 8" />
+        <circle r="4.2" fill="#ffffff" />
+        <Sparkle x={0} y={0} r={4.5} color="#ffffff" opacity={0.9} />
+      </g>
+      <Freighter x={28} y={148} scale={1.02} rot={-6} plumeColor={rim} />
+    </g>
+  );
+}
+
+function PulsarScene({ uid, dest }: { uid: string; dest: Destination }) {
+  const rim = rgbHex(dest.atmosphere.rim);
+  const glow = rgbHex(dest.atmosphere.glow);
+  return (
+    <g>
+      <defs>
+        <linearGradient id={`${uid}pbeam`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor={rim} stopOpacity="0" />
+          <stop offset=".44" stopColor="#e8f6ff" stopOpacity=".75" />
+          <stop offset=".5" stopColor="#ffffff" stopOpacity=".95" />
+          <stop offset=".56" stopColor="#e8f6ff" stopOpacity=".75" />
+          <stop offset="1" stopColor={rim} stopOpacity="0" />
+        </linearGradient>
+        <radialGradient id={`${uid}pcore`} cx=".5" cy=".5" r=".5">
+          <stop offset="0" stopColor="#ffffff" />
+          <stop offset=".28" stopColor={rim} stopOpacity=".85" />
+          <stop offset="1" stopColor={glow} stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <g transform="translate(186 100) rotate(26)">
+        {/* Magnetic dipole field loops */}
+        <ellipse cx="-32" cy="0" rx="32" ry="44" fill="none" stroke={rim} strokeWidth="1.1" opacity=".36" />
+        <ellipse cx="32" cy="0" rx="32" ry="44" fill="none" stroke={rim} strokeWidth="1.1" opacity=".36" />
+        <ellipse cx="-46" cy="0" rx="46" ry="56" fill="none" stroke={glow} strokeWidth=".8" opacity=".22" strokeDasharray="3 4" />
+        <ellipse cx="46" cy="0" rx="46" ry="56" fill="none" stroke={glow} strokeWidth=".8" opacity=".22" strokeDasharray="3 4" />
+        {/* Dual polar lighthouse beams */}
+        <polygon points="-3,0 -22,-96 22,-96 3,0" fill={`url(#${uid}pbeam)`} opacity=".68" />
+        <polygon points="-3,0 -22,96 22,96 3,0" fill={`url(#${uid}pbeam)`} opacity=".68" />
+        <line x1="0" y1="-94" x2="0" y2="94" stroke="#ffffff" strokeWidth="1.6" opacity=".88" />
+        <circle r="24" fill={`url(#${uid}pcore)`} />
+        <circle r="5.5" fill="#ffffff" />
+      </g>
+      <Freighter x={30} y={148} scale={1.04} rot={-8} plumeColor="#9dd4fa" />
+    </g>
+  );
+}
+
+function SuperRingScene({ uid, dest }: { uid: string; dest: Destination }) {
+  const rim = rgbHex(dest.atmosphere.rim);
+  const glow = rgbHex(dest.atmosphere.glow);
+  return (
+    <g>
+      <defs>
+        <radialGradient id={`${uid}srp`} cx=".36" cy=".34" r=".72">
+          <stop offset="0" stopColor="#efe4ff" />
+          <stop offset=".48" stopColor={rim} />
+          <stop offset=".85" stopColor="#261e44" />
+          <stop offset="1" stopColor="#0d0b1a" />
+        </radialGradient>
+      </defs>
+      <g transform="translate(184 104) rotate(-20)">
+        {/* Back mega-rings */}
+        {[98, 86, 72, 58, 46].map((rx, i) => (
+          <path
+            key={`b-${rx}`}
+            d={`M ${-rx} 0 A ${rx} ${(rx * 0.27).toFixed(1)} 0 0 1 ${rx} 0`}
+            fill="none"
+            stroke={i % 2 === 0 ? rim : glow}
+            strokeWidth={i === 2 ? 5.2 : 3.4}
+            opacity={0.48 - i * 0.05}
+          />
+        ))}
+        {/* Planet globe */}
+        <circle r="29" fill={`url(#${uid}srp)`} />
+        <path d="M-26 -7 Q0 -11 26 -7" fill="none" stroke="rgba(255,244,255,0.28)" strokeWidth="2.4" />
+        <path d="M-27 6 Q0 3 27 6" fill="none" stroke="rgba(20,12,38,0.34)" strokeWidth="2.8" />
+        {/* Front mega-rings */}
+        {[98, 86, 72, 58, 46].map((rx, i) => (
+          <path
+            key={`f-${rx}`}
+            d={`M ${-rx} 0 A ${rx} ${(rx * 0.27).toFixed(1)} 0 0 0 ${rx} 0`}
+            fill="none"
+            stroke={i % 2 === 0 ? "#f0e2ff" : rim}
+            strokeWidth={i === 2 ? 5.4 : 3.5}
+            opacity={0.72 - i * 0.07}
+          />
+        ))}
+      </g>
+      <Freighter x={30} y={150} scale={1.02} rot={-6} plumeColor={rim} />
+    </g>
+  );
+}
+
+function BlackHoleScene({ uid, dest }: { uid: string; dest: Destination }) {
+  const rim = rgbHex(dest.atmosphere.rim);
+  const glow = rgbHex(dest.atmosphere.glow);
+  return (
+    <g>
+      <defs>
+        <radialGradient id={`${uid}bhh`} cx=".5" cy=".5" r=".5">
+          <stop offset=".28" stopColor={rim} stopOpacity=".58" />
+          <stop offset=".58" stopColor={glow} stopOpacity=".24" />
+          <stop offset="1" stopColor={glow} stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={`${uid}bhd`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor={glow} stopOpacity="0" />
+          <stop offset=".22" stopColor={rim} stopOpacity=".85" />
+          <stop offset=".48" stopColor="#fff6de" stopOpacity=".98" />
+          <stop offset=".78" stopColor={rim} stopOpacity=".75" />
+          <stop offset="1" stopColor={glow} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <g transform="translate(184 102) rotate(-11)">
+        {/* Outer gravitational lensing glow */}
+        <circle r="86" fill={`url(#${uid}bhh)`} />
+        {/* Lensed Einstein upper & lower arches */}
+        <circle r="44" fill="none" stroke={rim} strokeWidth="5" opacity=".52" />
+        <circle r="39" fill="none" stroke="#fff3d6" strokeWidth="2.2" opacity=".82" />
+        {/* Back accretion halo */}
+        <ellipse rx="96" ry="20" fill="none" stroke={`url(#${uid}bhd)`} strokeWidth="7" opacity=".55" />
+        {/* Event Horizon shadow */}
+        <circle r="34" fill="#030408" stroke="#ffe5b2" strokeWidth="1.4" />
+        {/* Front relativistic plasma sweep */}
+        <path d="M -98 2 A 98 21 0 0 0 98 2" fill="none" stroke={`url(#${uid}bhd)`} strokeWidth="8.5" strokeLinecap="round" />
+        <path d="M -78 2 A 78 16 0 0 0 78 2" fill="none" stroke="#fff8e6" strokeWidth="2.2" strokeLinecap="round" opacity=".88" />
+      </g>
+      <Freighter x={28} y={150} scale={1.04} rot={-7} plumeColor="#f8cf8e" />
+    </g>
+  );
+}
+
+function LockedPlate({ m, compact }: { m: BodyMeta; compact: boolean }) {
   const R = rng(m.seed + 999);
   const rot = (R() - 0.5) * 34;
   return (
@@ -1147,14 +1405,15 @@ export function PostcardArt({
   locked = false,
   compact = false,
 }: {
-  kind: BodyKind;
+  kind: string;
   locked?: boolean;
   compact?: boolean;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
-  const m = META[kind];
+  const dest = getDestination(kind);
+  const m = getPostcardMeta(dest);
   const R = rng(m.seed);
 
   const starCount = locked ? 34 : 62;
@@ -1177,9 +1436,9 @@ export function PostcardArt({
 
   let scene: ReactNode = null;
   if (locked) {
-    scene = <LockedPlate kind={kind} compact={compact} />;
-  } else {
-    switch (kind) {
+    scene = <LockedPlate m={m} compact={compact} />;
+  } else if (dest.solBodyId) {
+    switch (dest.solBodyId) {
       case "earth":
         scene = <EarthScene uid={uid} />;
         break;
@@ -1205,6 +1464,27 @@ export function PostcardArt({
         scene = <PlutoScene uid={uid} />;
         break;
     }
+  } else {
+    switch (dest.renderKind) {
+      case "exo_planet":
+        scene = <ExoPlanetScene uid={uid} dest={dest} />;
+        break;
+      case "binary":
+        scene = <BinaryScene uid={uid} dest={dest} />;
+        break;
+      case "nebula":
+        scene = <NebulaScene uid={uid} dest={dest} />;
+        break;
+      case "pulsar":
+        scene = <PulsarScene uid={uid} dest={dest} />;
+        break;
+      case "superring":
+        scene = <SuperRingScene uid={uid} dest={dest} />;
+        break;
+      case "blackhole":
+        scene = <BlackHoleScene uid={uid} dest={dest} />;
+        break;
+    }
   }
 
   return (
@@ -1212,7 +1492,7 @@ export function PostcardArt({
       viewBox="0 0 320 200"
       className="block h-full w-full"
       role="img"
-      aria-label={locked ? t.lockedLabel : t.postcardAlt(kind)}
+      aria-label={locked ? t.lockedLabel : t.postcardAlt(dest.text[lang].name)}
     >
       <defs>
         <linearGradient id={`${uid}bg`} x1="0" y1="0" x2="0.3" y2="1">
@@ -1308,88 +1588,149 @@ export function PostcardArt({
 }
 
 /** Vintage perforated destination postage stamp for the postcard back */
-export function PostcardStamp({ kind }: { kind: BodyKind }) {
-  const m = META[kind];
+export function PostcardStamp({ kind }: { kind: string }) {
+  const dest = getDestination(kind);
+  const m = getPostcardMeta(dest);
   let glyph: ReactNode;
-  switch (kind) {
-    case "earth":
-      glyph = (
-        <g>
-          <circle cx="26" cy="28" r="11" fill="#3a7aa8" />
-          <path d="M19 25 Q24 20 29 24 Q28 31 22 30 Z" fill="#77aa7c" />
-          <path d="M27 30 Q33 28 34 34 Q29 37 26 33 Z" fill="#77aa7c" />
-          <circle cx="26" cy="28" r="11" fill="none" stroke={m.stampInk} strokeWidth=".8" opacity=".6" />
-        </g>
-      );
-      break;
-    case "moon":
-      glyph = (
-        <g>
-          <circle cx="26" cy="28" r="10.5" fill="#d2dae8" />
-          <circle cx="30" cy="26" r="9.5" fill={m.stampBg} />
-          <Sparkle x={34} y={20} r={1.8} color={m.stampInk} opacity={0.9} />
-        </g>
-      );
-      break;
-    case "mars":
-      glyph = (
-        <g>
-          <circle cx="26" cy="28" r="10.5" fill="#c96b48" />
-          <path d="M19 29 Q26 26 34 30" fill="none" stroke="#59241b" strokeWidth="1.6" strokeLinecap="round" />
-          <ellipse cx="26" cy="18.8" rx="4.5" ry="1.6" fill="#f7ebe0" opacity=".85" />
-        </g>
-      );
-      break;
-    case "belt":
-      glyph = (
-        <g fill={m.stampInk}>
-          <polygon points="18,32 23,23 31,25 33,33 24,36" opacity=".85" />
-          <polygon points="15,22 19,19 21,23 17,25" opacity=".55" />
-          <polygon points="33,19 37,18 38,22 34,23" opacity=".65" />
-        </g>
-      );
-      break;
-    case "jupiter":
-      glyph = (
-        <g>
-          <circle cx="26" cy="28" r="11" fill="#d9aa78" />
-          <line x1="16" y1="24" x2="36" y2="24" stroke="#8f5336" strokeWidth="2.2" />
-          <line x1="15.5" y1="29" x2="36.5" y2="29" stroke="#f7e7cc" strokeWidth="2" />
-          <line x1="17" y1="34" x2="35" y2="34" stroke="#8f5336" strokeWidth="1.8" />
-          <ellipse cx="29" cy="31.5" rx="3.4" ry="2" fill="#b84b34" />
-        </g>
-      );
-      break;
-    case "saturn":
-      glyph = (
-        <g transform="rotate(-18 26 28)">
-          <ellipse cx="26" cy="28" rx="16.5" ry="4.6" fill="none" stroke={m.stampInk} strokeWidth="2.2" opacity=".8" />
-          <circle cx="26" cy="28" r="7.5" fill="#d9ba84" />
-          <path d="M9.5 28 A16.5 4.6 0 0 0 42.5 28" fill="none" stroke={m.stampInk} strokeWidth="2.2" />
-        </g>
-      );
-      break;
-    case "neptune":
-      glyph = (
-        <g>
-          <circle cx="26" cy="28" r="10.5" fill="#2e67c9" />
-          <path d="M18 25 Q26 22 34 25 M18 32 Q26 30 34 32" fill="none" stroke="#c8ecff" strokeWidth="1.2" opacity=".7" strokeLinecap="round" />
-          <ellipse cx="23" cy="28.5" rx="3" ry="1.8" fill="#0f2361" />
-        </g>
-      );
-      break;
-    case "pluto":
-      glyph = (
-        <g>
-          <circle cx="26" cy="28" r="10.5" fill="#b38d76" />
-          <path
-            d="M26 34 C20 30 20.5 24 23.5 23.5 C25 23.2 26 24.8 26 25.6 C26 24.8 27 23.2 28.5 23.5 C31.5 24 32 30 26 34 Z"
-            fill="#f5ead9"
-          />
-          <circle cx="26" cy="28" r="11.2" fill="none" stroke="#9ad0ff" strokeWidth=".8" opacity=".65" />
-        </g>
-      );
-      break;
+  if (dest.solBodyId) {
+    switch (dest.solBodyId) {
+      case "earth":
+        glyph = (
+          <g>
+            <circle cx="26" cy="28" r="11" fill="#3a7aa8" />
+            <path d="M19 25 Q24 20 29 24 Q28 31 22 30 Z" fill="#77aa7c" />
+            <path d="M27 30 Q33 28 34 34 Q29 37 26 33 Z" fill="#77aa7c" />
+            <circle cx="26" cy="28" r="11" fill="none" stroke={m.stampInk} strokeWidth=".8" opacity=".6" />
+          </g>
+        );
+        break;
+      case "moon":
+        glyph = (
+          <g>
+            <circle cx="26" cy="28" r="10.5" fill="#d2dae8" />
+            <circle cx="30" cy="26" r="9.5" fill={m.stampBg} />
+            <Sparkle x={34} y={20} r={1.8} color={m.stampInk} opacity={0.9} />
+          </g>
+        );
+        break;
+      case "mars":
+        glyph = (
+          <g>
+            <circle cx="26" cy="28" r="10.5" fill="#c96b48" />
+            <path d="M19 29 Q26 26 34 30" fill="none" stroke="#59241b" strokeWidth="1.6" strokeLinecap="round" />
+            <ellipse cx="26" cy="18.8" rx="4.5" ry="1.6" fill="#f7ebe0" opacity=".85" />
+          </g>
+        );
+        break;
+      case "belt":
+        glyph = (
+          <g fill={m.stampInk}>
+            <polygon points="18,32 23,23 31,25 33,33 24,36" opacity=".85" />
+            <polygon points="15,22 19,19 21,23 17,25" opacity=".55" />
+            <polygon points="33,19 37,18 38,22 34,23" opacity=".65" />
+          </g>
+        );
+        break;
+      case "jupiter":
+        glyph = (
+          <g>
+            <circle cx="26" cy="28" r="11" fill="#d9aa78" />
+            <line x1="16" y1="24" x2="36" y2="24" stroke="#8f5336" strokeWidth="2.2" />
+            <line x1="15.5" y1="29" x2="36.5" y2="29" stroke="#f7e7cc" strokeWidth="2" />
+            <line x1="17" y1="34" x2="35" y2="34" stroke="#8f5336" strokeWidth="1.8" />
+            <ellipse cx="29" cy="31.5" rx="3.4" ry="2" fill="#b84b34" />
+          </g>
+        );
+        break;
+      case "saturn":
+        glyph = (
+          <g transform="rotate(-18 26 28)">
+            <ellipse cx="26" cy="28" rx="16.5" ry="4.6" fill="none" stroke={m.stampInk} strokeWidth="2.2" opacity=".8" />
+            <circle cx="26" cy="28" r="7.5" fill="#d9ba84" />
+            <path d="M9.5 28 A16.5 4.6 0 0 0 42.5 28" fill="none" stroke={m.stampInk} strokeWidth="2.2" />
+          </g>
+        );
+        break;
+      case "neptune":
+        glyph = (
+          <g>
+            <circle cx="26" cy="28" r="10.5" fill="#2e67c9" />
+            <path d="M18 25 Q26 22 34 25 M18 32 Q26 30 34 32" fill="none" stroke="#c8ecff" strokeWidth="1.2" opacity=".7" strokeLinecap="round" />
+            <ellipse cx="23" cy="28.5" rx="3" ry="1.8" fill="#0f2361" />
+          </g>
+        );
+        break;
+      case "pluto":
+        glyph = (
+          <g>
+            <circle cx="26" cy="28" r="10.5" fill="#b38d76" />
+            <path
+              d="M26 34 C20 30 20.5 24 23.5 23.5 C25 23.2 26 24.8 26 25.6 C26 24.8 27 23.2 28.5 23.5 C31.5 24 32 30 26 34 Z"
+              fill="#f5ead9"
+            />
+            <circle cx="26" cy="28" r="11.2" fill="none" stroke="#9ad0ff" strokeWidth=".8" opacity=".65" />
+          </g>
+        );
+        break;
+    }
+  } else {
+    switch (dest.renderKind) {
+      case "blackhole":
+        glyph = (
+          <g transform="rotate(-14 26 28)">
+            <ellipse cx="26" cy="28" rx="16" ry="4.5" fill="none" stroke={m.stampInk} strokeWidth="2" opacity=".75" />
+            <circle cx="26" cy="28" r="6.8" fill="#04060a" stroke="#fff0cf" strokeWidth="1.2" />
+            <path d="M10 28 A16 4.5 0 0 0 42 28" fill="none" stroke="#fff0cf" strokeWidth="1.8" />
+          </g>
+        );
+        break;
+      case "pulsar":
+        glyph = (
+          <g transform="rotate(24 26 28)">
+            <line x1="26" y1="14" x2="26" y2="42" stroke="#eef7ff" strokeWidth="1.6" />
+            <ellipse cx="20" cy="28" rx="6" ry="8.5" fill="none" stroke={m.stampInk} strokeWidth=".9" opacity=".65" />
+            <ellipse cx="32" cy="28" rx="6" ry="8.5" fill="none" stroke={m.stampInk} strokeWidth=".9" opacity=".65" />
+            <circle cx="26" cy="28" r="3" fill="#ffffff" />
+          </g>
+        );
+        break;
+      case "binary":
+        glyph = (
+          <g>
+            <ellipse cx="26" cy="28" rx="13" ry="5" fill="none" stroke={m.stampInk} strokeWidth=".75" strokeDasharray="2 2" opacity=".55" transform="rotate(-18 26 28)" />
+            <circle cx="20" cy="30" r="5.5" fill="#f0bf78" />
+            <circle cx="33" cy="25" r="3.6" fill="#9cd0fa" />
+          </g>
+        );
+        break;
+      case "nebula":
+        glyph = (
+          <g>
+            <ellipse cx="26" cy="28" rx="13" ry="9.5" fill="none" stroke={m.stampInk} strokeWidth="2.2" opacity=".55" transform="rotate(-14 26 28)" />
+            <ellipse cx="26" cy="28" rx="8.5" ry="6" fill="none" stroke="#e4a4c0" strokeWidth="1.4" opacity=".75" transform="rotate(-14 26 28)" />
+            <circle cx="26" cy="28" r="2" fill="#ffffff" />
+          </g>
+        );
+        break;
+      case "superring":
+        glyph = (
+          <g transform="rotate(-20 26 28)">
+            <ellipse cx="26" cy="28" rx="17" ry="4.5" fill="none" stroke={m.stampInk} strokeWidth="2.4" opacity=".65" />
+            <ellipse cx="26" cy="28" rx="12" ry="3.2" fill="none" stroke="#efe4ff" strokeWidth="1.2" opacity=".8" />
+            <circle cx="26" cy="28" r="5.5" fill={m.stampInk} />
+          </g>
+        );
+        break;
+      default:
+        glyph = (
+          <g>
+            <circle cx="26" cy="28" r="10.2" fill={m.stampInk} opacity=".88" />
+            <path d="M26 17.8 A10.2 10.2 0 0 1 26 38.2 Z" fill="#18263b" opacity=".75" />
+            <path d="M26 18 Q28 28 26 38" fill="none" stroke="#9be4ef" strokeWidth="1.5" opacity=".7" />
+          </g>
+        );
+        break;
+    }
   }
 
   return (

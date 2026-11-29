@@ -1,17 +1,33 @@
 import { useEffect, useRef } from "react";
-import { BODIES, originIdx, targetIdx } from "../data/bodies";
 import {
   CONSTELLATIONS,
   getConsistencyStats,
   getConstellationProgress,
   type StarChartMode,
 } from "../data/constellations";
+import {
+  getDestination,
+  resolveTargetDestId,
+  type Destination,
+  type SectorId,
+} from "../data/destinations";
 import { getSave } from "../game/save";
 import { voyage } from "../game/voyage";
 import { UI } from "../i18n";
 import { drawRock, drawSphere, makeRocks, rng } from "./bodyDraw";
+import { drawExoticBody } from "./exoticDraw";
 
 const TAU = Math.PI * 2;
+const WARP_RAYS = (() => {
+  const R = rng(317);
+  return Array.from({ length: 42 }, (_, i) => ({
+    ang: (i / 42) * TAU + (R() - 0.5) * 0.14,
+    phase: R(),
+    speed: 0.72 + R() * 0.65,
+    warm: i % 3 === 0,
+    inner: 0.06 + R() * 0.18,
+  }));
+})();
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -724,7 +740,8 @@ export default function SpaceCanvas({
     };
 
     const resizeCanvas = () => {
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const eco = getSave().ecoSky;
+      const nextDpr = Math.min(window.devicePixelRatio || 1, eco ? 1.0 : 1.5);
       const nextW = canvas.clientWidth;
       const nextH = canvas.clientHeight;
       const nextCw = Math.max(1, Math.round(nextW * nextDpr));
@@ -814,12 +831,14 @@ export default function SpaceCanvas({
     let hitEnabled = false;
     let hoverHit = false;
 
-    // 星座星图缓存状态（零每帧额外绘制开销；仅在 sessions/mode/focusHistory 变化时随背景重绘一次）
+    // 星座星图缓存状态（零每帧额外绘制开销；仅在 sessions/mode/focusHistory/sector 变化时随背景重绘一次）
     let lastChartSessions = -1;
     let lastChartMode: StarChartMode | "" = "";
     let lastChartHistRef: Record<string, number> | null = null;
     let lastChartTodaySessions = -1;
     let cachedResonanceTier: 0 | 1 | 2 | 3 = 0;
+    let lastSector: SectorId | "" = "";
+    let lastEcoSky = getSave().ecoSky;
 
     // 交互高亮状态（仅在悬停、选中或刚点亮脉冲时绘制单个目标星座）
     let hoveredChartIdx = -1;
@@ -1236,20 +1255,44 @@ export default function SpaceCanvas({
       ctx.restore();
     };
 
-    const renderBackdrop = (sessions: number, mode: StarChartMode, tier: 0 | 1 | 2 | 3) => {
+    const renderBackdrop = (sessions: number, mode: StarChartMode, tier: 0 | 1 | 2 | 3, sector: SectorId) => {
       const bc = backdropCtx;
       bc.save();
       bc.setTransform(dpr, 0, 0, dpr, backdropPadPx, backdropPadPx);
       bc.fillStyle = bgGrad ?? "#05070b";
       bc.fillRect(-BACKDROP_PAD, -BACKDROP_PAD, W + BACKDROP_PAD * 2, H + BACKDROP_PAD * 2);
 
+      // Subtle sector-tuned deep-space ambient veil baked once into backdropCanvas (0 per-frame cost)
+      if (sector !== "sol") {
+        const sg = bc.createRadialGradient(
+          W * (sector === "expanse" ? 0.62 : 0.38),
+          H * 0.36,
+          0,
+          W * 0.5,
+          H * 0.45,
+          Math.max(W, H) * 0.85
+        );
+        if (sector === "expanse") {
+          sg.addColorStop(0, "rgba(22, 58, 72, 0.24)");
+          sg.addColorStop(0.55, "rgba(20, 32, 58, 0.14)");
+          sg.addColorStop(1, "rgba(5, 7, 11, 0)");
+        } else {
+          sg.addColorStop(0, "rgba(62, 34, 72, 0.24)");
+          sg.addColorStop(0.5, "rgba(44, 28, 42, 0.14)");
+          sg.addColorStop(1, "rgba(5, 7, 11, 0)");
+        }
+        bc.fillStyle = sg;
+        bc.fillRect(-BACKDROP_PAD, -BACKDROP_PAD, W + BACKDROP_PAD * 2, H + BACKDROP_PAD * 2);
+      }
+
       const big = Math.max(W, H);
       if (milky) {
         const mwW = big * 1.75;
         const mwH = mwW * 0.3;
+        const sectorRot = sector === "expanse" ? 0.32 : sector === "frontier" ? -0.78 : -0.44;
         bc.save();
         bc.translate(W * 0.52 + Math.sin(tt / 190) * W * 0.012, H * 0.4);
-        bc.rotate(-0.44 + Math.sin(tt / 260) * 0.012);
+        bc.rotate(sectorRot + Math.sin(tt / 260) * 0.012);
         bc.globalCompositeOperation = "lighter";
         bc.globalAlpha = 0.9;
         bc.drawImage(milky, -mwW / 2, -mwH / 2, mwW, mwH);
@@ -1440,10 +1483,102 @@ export default function SpaceCanvas({
       }
     };
 
-    const drawBodyAt = (idx: number, x: number, y: number, r: number, alpha: number, vr: VR, beltRef: number, beltScale = 1) => {
-      const b = BODIES[idx];
-      if (b.id === "belt") drawBelt(vr, clamp(r / beltRef, 0, 1) * beltScale, alpha);
-      else drawSphere(ctx, b.id, x, y, r, tt, alpha);
+    const drawBodyAt = (
+      dest: Destination,
+      x: number,
+      y: number,
+      r: number,
+      alpha: number,
+      vr: VR,
+      beltRef: number,
+      beltScale = 1,
+      eco = false,
+      red = false
+    ) => {
+      if (dest.renderKind === "belt") {
+        drawBelt(vr, clamp(r / beltRef, 0, 1) * beltScale, alpha);
+      } else if (dest.renderKind === "sphere" && dest.solBodyId && dest.solBodyId !== "belt") {
+        drawSphere(ctx, dest.solBodyId, x, y, r, tt, alpha);
+      } else {
+        drawExoticBody(ctx, dest, x, y, r, tt, alpha, eco, red);
+      }
+    };
+
+    /** Single-path batched interstellar warp streaks + central luminance aperture (zero per-streak gradients) */
+    const drawWarpStreaks = (vr: VR, warpPhase: number, targetSector: SectorId | null, red: boolean) => {
+      const w = Math.sin(clamp(warpPhase, 0, 1) * Math.PI);
+      if (w <= 0.01) return;
+      const cx = vr.x + vr.w * 0.5;
+      const cy = vr.y + vr.h * 0.45;
+      const maxDist = Math.hypot(vr.w, vr.h) * 0.68;
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+
+      if (red) {
+        const flash = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxDist * 0.72);
+        const tint = targetSector === "frontier" ? "232,190,126" : "152,216,238";
+        flash.addColorStop(0, `rgba(255,248,232,${0.36 * w})`);
+        flash.addColorStop(0.5, `rgba(${tint},${0.16 * w})`);
+        flash.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = flash;
+        ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
+        ctx.restore();
+        return;
+      }
+
+      // Cool starlight rays (single batched path)
+      ctx.lineCap = "round";
+      ctx.strokeStyle =
+        targetSector === "frontier"
+          ? `rgba(206, 186, 248, ${0.68 * w})`
+          : `rgba(182, 224, 255, ${0.72 * w})`;
+      ctx.lineWidth = 1.15 + w * 0.9;
+      ctx.beginPath();
+      for (let i = 0; i < WARP_RAYS.length; i++) {
+        const ray = WARP_RAYS[i];
+        if (ray.warm) continue;
+        const prog = frac(ray.phase + warpPhase * ray.speed * 2.4);
+        const r0 = maxDist * (ray.inner + prog * 0.78);
+        const len = maxDist * (0.08 + w * 0.28 * (0.5 + prog));
+        const r1 = r0 + len;
+        const ca = Math.cos(ray.ang);
+        const sa = Math.sin(ray.ang);
+        ctx.moveTo(cx + ca * r0, cy + sa * r0);
+        ctx.lineTo(cx + ca * r1, cy + sa * r1);
+      }
+      ctx.stroke();
+
+      // Warm brass-gold rays (second single batched path)
+      ctx.strokeStyle = `rgba(248, 214, 152, ${0.62 * w})`;
+      ctx.lineWidth = 1.45 + w * 0.95;
+      ctx.beginPath();
+      for (let i = 0; i < WARP_RAYS.length; i++) {
+        const ray = WARP_RAYS[i];
+        if (!ray.warm) continue;
+        const prog = frac(ray.phase + warpPhase * ray.speed * 2.1);
+        const r0 = maxDist * (ray.inner + prog * 0.72);
+        const len = maxDist * (0.07 + w * 0.25 * (0.45 + prog));
+        const r1 = r0 + len;
+        const ca = Math.cos(ray.ang);
+        const sa = Math.sin(ray.ang);
+        ctx.moveTo(cx + ca * r0, cy + sa * r0);
+        ctx.lineTo(cx + ca * r1, cy + sa * r1);
+      }
+      ctx.stroke();
+
+      // Central peak aperture bloom across sector switch
+      if (w > 0.35) {
+        const peak = Math.pow((w - 0.35) / 0.65, 1.5);
+        const flash = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxDist * (0.48 + peak * 0.28));
+        flash.addColorStop(0, `rgba(255, 250, 236, ${0.52 * peak})`);
+        flash.addColorStop(0.38, `rgba(226, 206, 168, ${0.22 * peak})`);
+        flash.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = flash;
+        ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
+      }
+
+      ctx.restore();
     };
 
     const drawGlowDot = (img: HTMLCanvasElement, x: number, y: number, size: number, a: number) => {
@@ -1786,9 +1921,20 @@ export default function SpaceCanvas({
         return;
       }
       raf = requestAnimationFrame(frame);
+      const live = voyage.getLive();
+      const sv = getSave();
       const isTransitioning = activeWinProps.size > 0 || now - lastVrChange < 220;
       const dtRaw = (now - last) / 1000;
-      if (!isTransitioning && dtRaw < 0.03) return;
+      const isCalmIdle =
+        !isTransitioning &&
+        !live.warping &&
+        live.phase === "idle" &&
+        !activePulse &&
+        hoverFade < 0.01 &&
+        Math.abs(par.tx - par.x) < 0.018 &&
+        Math.abs(par.ty - par.y) < 0.018;
+      const minFrameDt = isTransitioning || live.warping ? 0.016 : isCalmIdle ? (sv.ecoSky ? 0.058 : 0.048) : 0.03;
+      if (dtRaw < minFrameDt) return;
       last = now;
       const dt = Math.min(dtRaw, 0.1);
       const { reduced: red } = propsRef.current;
@@ -1797,14 +1943,22 @@ export default function SpaceCanvas({
       tt += dt * speed;
       if (!W || !H) return;
 
+      if (sv.ecoSky !== lastEcoSky) {
+        lastEcoSky = sv.ecoSky;
+        resizeCanvas();
+      }
       if (bgBuildStep < totalBgSteps) buildNextBgLayer();
       if (isTransitioning) updateVr();
 
-      const live = voyage.getLive();
       const vr = cachedVr;
-      const sv = getSave();
-      const origin = BODIES[originIdx(sv.arrived)];
-      const target = BODIES[targetIdx(sv.arrived)];
+      const origin = getDestination(sv.currentDestId);
+      const targetId = resolveTargetDestId(
+        sv.currentDestId,
+        sv.plannedDestId,
+        sv.unlockedSectors,
+        sv.frontierCount
+      );
+      const target = getDestination(targetId);
 
       if (prevPhase === "focus" && live.phase === "rest") {
         const p = flightPos(vr, 1);
@@ -1840,17 +1994,21 @@ export default function SpaceCanvas({
         ctx.clip();
       }
 
-      // 检测星图进度或显示模式变化（3 次原始值/引用比较，零分配）
+      const activeSector: SectorId = live.phase === "focus" ? target.sector : origin.sector;
+
+      // 检测星图进度、显示模式或所在星域变化（零每帧分配）
       if (
         sv.sessions !== lastChartSessions ||
         sv.starChartMode !== lastChartMode ||
         sv.focusHistory !== lastChartHistRef ||
-        sv.today.sessions !== lastChartTodaySessions
+        sv.today.sessions !== lastChartTodaySessions ||
+        activeSector !== lastSector
       ) {
         lastChartSessions = sv.sessions;
         lastChartMode = sv.starChartMode;
         lastChartHistRef = sv.focusHistory;
         lastChartTodaySessions = sv.today.sessions;
+        lastSector = activeSector;
         cachedResonanceTier = getConsistencyStats(sv.focusHistory, sv.today.date, sv.today.sessions).resonanceTier;
         backdropValid = false;
       }
@@ -1870,8 +2028,8 @@ export default function SpaceCanvas({
         activePulse = null;
       }
 
-      if (!backdropValid || Math.abs(tt - lastBackdropT) >= 2.0) {
-        renderBackdrop(sv.sessions, sv.starChartMode, cachedResonanceTier);
+      if (!backdropValid || Math.abs(tt - lastBackdropT) >= (sv.ecoSky ? 3.5 : 2.0)) {
+        renderBackdrop(sv.sessions, sv.starChartMode, cachedResonanceTier, activeSector);
       }
       const offPxX = clamp(Math.round(par.x * W * 0.009 * dpr), -backdropPadPx, backdropPadPx);
       const offPxY = clamp(Math.round(par.y * H * 0.009 * dpr), -backdropPadPx, backdropPadPx);
@@ -1979,12 +2137,13 @@ export default function SpaceCanvas({
       drawMeteors(dt);
 
       const TRAVEL_BELT_SCALE = 0.2;
-      const tAlpha = 1 - e;
+      const warpVis = live.warping ? 1 - Math.sin(clamp(live.warpPhase, 0, 1) * Math.PI) * 0.92 : 1;
+      const tAlpha = (1 - e) * warpVis;
       if (tAlpha > 0.02) {
         const p = live.phase === "focus" ? live.legP : sv.legFrac;
         const pos = flightPos(vr, p);
         const r = flightR(vr, target.scale, p);
-        drawBodyAt(targetIdx(sv.arrived), pos.x, pos.y, r, tAlpha, vr, maxR(vr, target.scale), TRAVEL_BELT_SCALE);
+        drawBodyAt(target, pos.x, pos.y, r, tAlpha, vr, maxR(vr, target.scale), TRAVEL_BELT_SCALE, sv.ecoSky, red);
       }
       {
         const B = dockPos(vr);
@@ -1992,13 +2151,18 @@ export default function SpaceCanvas({
         const x = lerp(oFrom.x, B.x, e);
         const y = lerp(oFrom.y, B.y, e);
         const r = lerp(oFrom.r, dr, e);
-        if (r > 0.5) drawBodyAt(originIdx(sv.arrived), x, y, r, 1, vr, dr, lerp(TRAVEL_BELT_SCALE, 1, e));
+        if (r > 0.5 && warpVis > 0.02) {
+          drawBodyAt(origin, x, y, r, warpVis, vr, dr, lerp(TRAVEL_BELT_SCALE, 1, e), sv.ecoSky, red);
+        }
       }
 
       const slide = -(1 - e) * vr.w * 0.55;
-      drawStation(vr, e, slide);
-      drawHero(vr, e);
-      hitEnabled = live.phase !== "focus" && e > 0.85;
+      drawStation(vr, e * warpVis, slide);
+      drawHero(vr, e * warpVis);
+      if (live.warping) {
+        drawWarpStreaks(vr, live.warpPhase, live.warpTargetSector, red);
+      }
+      hitEnabled = live.phase !== "focus" && !live.warping && e > 0.85;
 
       // 悬停星座时的轻声标注（位于前景之上以保持清晰，勿扰模式隐藏）
       if (lastDrawnHoverIdx >= 0 && lastDrawnHoverIdx !== selectedIdx && hoverFade > 0.02 && !propsRef.current.dnd) {

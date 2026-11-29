@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { BODIES, type BodyKind } from "../data/bodies";
+import { fmtLyLocalized, getDestination, type KeepsakeId } from "../data/destinations";
 import { useSave } from "../game/save";
-import { BODY_TEXT, UI, fmtKmLocalized } from "../i18n";
+import { UI, fmtKmLocalized } from "../i18n";
 
 export interface ArrivalCeremonyData {
   id: number;
-  bodyIdx: number;
+  destId: string;
   isNew: boolean;
   newConstellationName?: string;
+  gateReady?: "heliopause" | "horizon";
+  unlockedKeepsake?: KeepsakeId;
   durationMin: number;
 }
 
@@ -74,7 +76,8 @@ interface ArrivalCeremonyProps {
   dnd: boolean;
   onStamp: (text: string) => void;
   onSkip: () => void;
-  onViewPostcard: (bodyId: BodyKind) => void;
+  onViewPostcard: (destId: string) => void;
+  onEngageWarp?: (gate: "heliopause" | "horizon") => void;
 }
 
 export function ArrivalCeremony({
@@ -84,11 +87,12 @@ export function ArrivalCeremony({
   onStamp,
   onSkip,
   onViewPostcard,
+  onEngageWarp,
 }: ArrivalCeremonyProps) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
-  const body = BODIES[ceremony.bodyIdx];
-  const bt = BODY_TEXT[body.id][lang];
+  const dest = getDestination(ceremony.destId);
+  const bt = dest.text[lang];
   const [note, setNote] = useState("");
   const [stamped, setStamped] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -100,8 +104,12 @@ export function ArrivalCeremony({
 
   if (dnd) return null;
 
-  const rimRgb = body.atmosphere.rim.join(", ");
-  const accent = body.atmosphere.accent;
+  const rimRgb = dest.atmosphere.rim.join(", ");
+  const accent = dest.atmosphere.accent;
+  const distText =
+    dest.sector === "sol"
+      ? `+${fmtKmLocalized(dest.legKm, lang)}`
+      : `+${fmtLyLocalized(dest.legLy, lang)}`;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -193,13 +201,11 @@ export function ArrivalCeremony({
           boxShadow: `0 18px 46px rgba(0,0,0,0.68), inset 0 1px 0 rgba(${rimRgb}, 0.25), 0 0 36px rgba(${rimRgb}, 0.12)`,
         }}
       >
-        {/* Engraved brass corner ticks */}
         <span aria-hidden="true" className="pointer-events-none absolute left-1.5 top-1.5 h-2.5 w-2.5 border-l border-t border-[#d8b27f]/45" />
         <span aria-hidden="true" className="pointer-events-none absolute right-1.5 top-1.5 h-2.5 w-2.5 border-r border-t border-[#d8b27f]/45" />
         <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 left-1.5 h-2.5 w-2.5 border-b border-l border-[#d8b27f]/45" />
         <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 right-1.5 h-2.5 w-2.5 border-b border-r border-[#d8b27f]/45" />
 
-        {/* Planet-tinted luminous hairline at top */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px]"
@@ -208,7 +214,7 @@ export function ArrivalCeremony({
           }}
         />
 
-        {/* Header row: Planet name + Station + Distance + Postcard unlock */}
+        {/* Header row */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-2">
@@ -218,9 +224,9 @@ export function ArrivalCeremony({
               <span className="text-[11.5px] tracking-[0.06em] text-[#9eb0c2]">{bt.station}</span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2 font-mono-tech text-[10px] tracking-[0.08em] text-[#7c8c9c] tabular-nums">
-              <span style={{ color: accent }}>● SOL-{String(ceremony.bodyIdx).padStart(2, "0")}</span>
+              <span style={{ color: accent }}>● {dest.code}</span>
               <span>·</span>
-              <span>+{fmtKmLocalized(body.legKm, lang)}</span>
+              <span>{distText}</span>
               {ceremony.durationMin > 0 && (
                 <>
                   <span>·</span>
@@ -236,8 +242,8 @@ export function ArrivalCeremony({
             {ceremony.isNew && (
               <button
                 type="button"
-                onClick={() => onViewPostcard(body.id)}
-                className="flex items-center gap-1.5 rounded-[5px] border border-[#d8b27f]/40 bg-[#d8b27f]/12 px-2.5 py-1 text-[10.5px] tracking-[0.06em] text-[#ebd2a7] transition hover:border-[#e6c58f]/65 hover:bg-[#d8b27f]/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/70"
+                onClick={() => onViewPostcard(dest.id)}
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-[5px] border border-[#d8b27f]/40 bg-[#d8b27f]/12 px-2.5 py-1 text-[10.5px] tracking-[0.06em] text-[#ebd2a7] transition hover:border-[#e6c58f]/65 hover:bg-[#d8b27f]/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/70"
               >
                 <span>{t.arrivalNewPostcard}</span>
                 <span className="text-[#c9ab7a]">→</span>
@@ -258,6 +264,34 @@ export function ArrivalCeremony({
           <div className="mt-2 flex items-center gap-1.5 rounded-[5px] border border-[#e4c389]/28 bg-[#e4c389]/[0.06] px-2.5 py-1 text-[11px] text-[#e6cf9f]">
             <span aria-hidden="true">✦</span>
             <span>{t.arrivalConstellationLit(ceremony.newConstellationName)}</span>
+          </div>
+        )}
+
+        {ceremony.unlockedKeepsake && (
+          <div className="mt-2 flex items-center gap-1.5 rounded-[5px] border border-[#96c4ea]/30 bg-[#96c4ea]/[0.08] px-2.5 py-1 text-[11px] text-[#d6eafc]">
+            <span aria-hidden="true">◈</span>
+            <span>{t.keepsakeUnlockedLabel(t.keepsakeNames[ceremony.unlockedKeepsake])}</span>
+          </div>
+        )}
+
+        {/* Sector Gate Threshold Callout (Heliopause at Pluto or Event Horizon at Gargantua) */}
+        {ceremony.gateReady && onEngageWarp && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[#e2bd7e]/45 bg-gradient-to-r from-[#241c13]/90 via-[#151e2c]/90 to-[#1a1824]/90 px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <div className="font-mono-tech text-[10px] uppercase tracking-[0.14em] text-[#f2d6a0]">
+                {ceremony.gateReady === "heliopause" ? t.gateReadyHeliopauseTitle : t.gateReadyHorizonTitle}
+              </div>
+              <div className="mt-0.5 text-[11px] leading-snug text-[#b9cadb]">
+                {ceremony.gateReady === "heliopause" ? t.gateReadyHeliopauseDesc : t.gateReadyHorizonDesc}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onEngageWarp(ceremony.gateReady!)}
+              className="hud-key hud-key-warp shrink-0"
+            >
+              {ceremony.gateReady === "heliopause" ? t.btnWarpJump : t.btnHorizonJump}
+            </button>
           </div>
         )}
 
@@ -296,14 +330,14 @@ export function ArrivalCeremony({
                 <button
                   type="button"
                   onClick={onSkip}
-                  className="rounded-[5px] border border-white/[0.09] px-2.5 py-1.5 text-[11.5px] tracking-[0.04em] text-[#8493a2] transition hover:border-white/20 hover:bg-white/[0.04] hover:text-[#cfd8e0]"
+                  className="whitespace-nowrap rounded-[5px] border border-white/[0.09] px-2.5 py-1.5 text-[11.5px] tracking-[0.04em] text-[#8493a2] transition hover:border-white/20 hover:bg-white/[0.04] hover:text-[#cfd8e0]"
                 >
                   {t.arrivalSkipBtn}
                 </button>
                 <button
                   type="submit"
                   disabled={!note.trim()}
-                  className="rounded-[5px] border border-[#d8b27f]/50 bg-[#d8b27f]/16 px-3 py-1.5 text-[11.5px] font-medium tracking-[0.06em] text-[#f2dbb3] transition hover:bg-[#d8b27f]/25 disabled:border-white/[0.08] disabled:bg-white/[0.03] disabled:text-[#63717e]"
+                  className="whitespace-nowrap rounded-[5px] border border-[#d8b27f]/50 bg-[#d8b27f]/16 px-3 py-1.5 text-[11.5px] font-medium tracking-[0.06em] text-[#f2dbb3] transition hover:bg-[#d8b27f]/25 disabled:border-white/[0.08] disabled:bg-white/[0.03] disabled:text-[#63717e]"
                 >
                   {t.arrivalStampBtn}
                 </button>

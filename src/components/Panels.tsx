@@ -1,9 +1,16 @@
 import { useState, type ReactNode } from "react";
 import { audio } from "../audio/engine";
-import { BODIES, CHANNELS, N, originIdx, targetIdx, type BodyKind } from "../data/bodies";
+import { CHANNELS } from "../data/bodies";
+import {
+  EXPANSE_DESTINATIONS,
+  SOL_DESTINATIONS,
+  fmtLyLocalized,
+  getDestination,
+  resolveTargetDestId,
+} from "../data/destinations";
 import { formatShortDate, getDayContinuity, shiftDayKey } from "../game/ritual";
 import { DEBUG, addTakeaway, removeTakeaway, updateSave, useSave, type Volumes } from "../game/save";
-import { BODY_TEXT, CHANNEL_TEXT, UI, fmtDurationLocalized, fmtKmLocalized } from "../i18n";
+import { CHANNEL_TEXT, UI, fmtDurationLocalized, fmtKmLocalized } from "../i18n";
 import { getRitualUI } from "../ritualI18n";
 
 export function Drawer({
@@ -404,15 +411,16 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
   const t = UI[lang];
   const r = getRitualUI(lang);
   const [quickNote, setQuickNote] = useState("");
-  const unlocked = Math.min(N, Object.keys(s.unlockedAt).length);
-  const hereBody = BODIES[originIdx(s.arrived)];
-  const here = BODY_TEXT[hereBody.id][lang];
-  const next = BODY_TEXT[BODIES[targetIdx(s.arrived)].id][lang];
-  const lap = Math.floor(s.arrived / N);
 
-  const bodyAccentMap: Record<BodyKind, string> = Object.fromEntries(
-    BODIES.map((b) => [b.id, b.atmosphere.accent])
-  ) as Record<BodyKind, string>;
+  const unlockedTotal = Object.keys(s.unlockedAt).length;
+  const baseCatalogSize = SOL_DESTINATIONS.length + (s.unlockedSectors.includes("expanse") ? EXPANSE_DESTINATIONS.length : 0);
+  const hereDest = getDestination(s.currentDestId);
+  const nextDest = getDestination(
+    resolveTargetDestId(s.currentDestId, s.plannedDestId, s.unlockedSectors, s.frontierCount)
+  );
+  const here = hereDest.text[lang];
+  const next = nextDest.text[lang];
+  const hasInterstellar = s.totalLy > 0 || s.unlockedSectors.length > 1;
 
   const trail = Array.from({ length: 14 }, (_, i) => {
     const offset = i - 13;
@@ -425,7 +433,7 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
   const handleQuickStamp = (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickNote.trim()) return;
-    addTakeaway(quickNote, hereBody.id, s.focusMin);
+    addTakeaway(quickNote, hereDest.id, s.focusMin);
     audio.poke("journal");
     setQuickNote("");
   };
@@ -437,7 +445,15 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
       </div>
       <div className="grid grid-cols-2 gap-2">
         <Stat label={t.logFocus} value={fmtDurationLocalized(s.today.focusSec, lang)} />
-        <Stat label={t.logDistance} value={fmtKmLocalized(s.today.km, lang)} />
+        <Stat
+          label={t.logDistance}
+          value={
+            s.today.ly > 0
+              ? fmtLyLocalized(s.today.ly, lang)
+              : fmtKmLocalized(s.today.km, lang)
+          }
+          sub={s.today.ly > 0 && s.today.km > 0 ? fmtKmLocalized(s.today.km, lang) : undefined}
+        />
         <Stat label={t.logLegs} value={lang === "en" ? `${s.today.sessions}` : `${s.today.sessions} 段`} />
         <Stat label={t.logCurrent} value={here.name} sub={t.logNext(next.name)} />
       </div>
@@ -471,8 +487,9 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
         ) : (
           <ul className="mt-2.5 max-h-[210px] divide-y divide-white/[0.05] overflow-y-auto pr-0.5">
             {s.takeaways.slice(0, 30).map((item) => {
-              const bName = BODY_TEXT[item.bodyId]?.[lang]?.name ?? item.bodyId;
-              const accent = bodyAccentMap[item.bodyId] ?? "#d8b27f";
+              const dest = getDestination(item.bodyId);
+              const bName = dest.text[lang].name;
+              const accent = dest.atmosphere.accent;
               return (
                 <li key={item.id} className="group py-2 first:pt-1 last:pb-0.5">
                   <div className="flex items-start justify-between gap-2">
@@ -574,8 +591,20 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
       </div>
       <div className="grid grid-cols-2 gap-2">
         <Stat label={t.logTotalFocus} value={fmtDurationLocalized(s.totalFocusSec, lang)} />
-        <Stat label={t.logTotalDist} value={fmtKmLocalized(s.totalKm, lang)} />
-        <Stat label={t.logUnlocked} value={`${unlocked} / ${N}`} sub={lap > 0 ? t.logLaps(lap) : undefined} />
+        <Stat
+          label={hasInterstellar ? t.logInterstellar : t.logTotalDist}
+          value={hasInterstellar ? fmtLyLocalized(s.totalLy, lang) : fmtKmLocalized(s.totalKm, lang)}
+          sub={hasInterstellar ? fmtKmLocalized(s.totalKm, lang) : undefined}
+        />
+        <Stat
+          label={t.logUnlocked}
+          value={
+            s.unlockedSectors.includes("frontier")
+              ? `${unlockedTotal}`
+              : `${Math.min(unlockedTotal, baseCatalogSize)} / ${baseCatalogSize}`
+          }
+          sub={hasInterstellar ? `${t.logSectors} ${s.unlockedSectors.length} / 3` : undefined}
+        />
         <Stat label={t.logLegs} value={lang === "en" ? `${s.sessions}` : `${s.sessions} 段`} />
       </div>
 
@@ -614,6 +643,12 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
         desc={t.setStarChartDesc}
         on={s.starChartMode !== "stars"}
         onChange={(v) => updateSave({ starChartMode: v ? "subtle" : "stars" })}
+      />
+      <Toggle
+        label={t.setEcoSky}
+        desc={t.setEcoSkyDesc}
+        on={s.ecoSky}
+        onChange={(v) => updateSave({ ecoSky: v })}
       />
       {reduced && <p className="mt-2 text-[11px] text-[#667480]">{t.setReducedMotion}</p>}
     </Drawer>

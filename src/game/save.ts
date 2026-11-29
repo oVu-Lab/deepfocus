@@ -1,6 +1,13 @@
 import { useSyncExternalStore } from "react";
-import { BODIES, type BodyKind } from "../data/bodies";
+import { BODIES } from "../data/bodies";
 import type { StarChartMode } from "../data/constellations";
+import {
+  deriveKeepsakes,
+  isValidDestinationId,
+  parseFrontierIndex,
+  type KeepsakeId,
+  type SectorId,
+} from "../data/destinations";
 import type { Lang } from "../i18n";
 import { emptyDailyPlan, sanitizeDailyPlan, type DailyPlan } from "./ritual";
 
@@ -9,7 +16,6 @@ export const DEBUG =
   new URLSearchParams(location.search).get("debug") === "1";
 
 const KEY = DEBUG ? "deep-space-freight:v1:debug" : "deep-space-freight:v1";
-const VALID_BODIES = new Set<string>(BODIES.map((b) => b.id));
 const MAX_TAKEAWAYS = 200;
 
 export interface Todo {
@@ -22,7 +28,7 @@ export interface LearningTakeaway {
   id: string;
   dateKey: string;
   createdAt: number;
-  bodyId: BodyKind;
+  bodyId: string;
   durationMin: number;
   text: string;
 }
@@ -39,6 +45,7 @@ export interface Today {
   date: string;
   focusSec: number;
   km: number;
+  ly: number;
   sessions: number;
 }
 
@@ -49,23 +56,36 @@ export interface SaveData {
   breakMin: number;
   autoPause: boolean;
   showTime: boolean;
+  /** 低功耗星野模式：限制像素比与星体缓存尺寸以降低 CPU/GPU 占用 */
+  ecoSky: boolean;
   /** 背景星座星图显示档位：subtle（默认柔和连线）/ clear（清晰观测）/ stars（仅星点） */
   starChartMode: StarChartMode;
   vol: Volumes;
   muted: boolean;
   channel: number;
-  /** 已完成的航段数（= 已抵达的天体序号） */
+  /** 已完成的航段数 */
   arrived: number;
+  /** 当前停泊或出发的天体 ID（支持 Sol / Expanse / Deep Frontier） */
+  currentDestId: string;
+  /** 自定义航线目标 ID（为空时按星域主线顺序航行） */
+  plannedDestId: string | null;
+  /** 已解锁星域 */
+  unlockedSectors: SectorId[];
+  /** 已测绘的深空边疆站点数量 */
+  frontierCount: number;
+  /** 驾驶台已解锁的星际纪念物 */
+  keepsakes: KeepsakeId[];
   /** 当前航段已完成的比例 0..1（中途停止也会保留） */
   legFrac: number;
   totalKm: number;
+  totalLy: number;
   totalFocusSec: number;
   sessions: number;
   today: Today;
   /** 按日期记录每日完成的专注段数（保留最近 365 天，用于长期连续性与星图共鸣） */
   focusHistory: Record<string, number>;
   unlockedAt: Record<string, number>;
-  /** 浇水次数，决定叶子数量与是否开花 */
+  /** 浇水次数，决定叶子数量与花朵形态 */
   waters: number;
   /** 驾驶台台灯是否开启 */
   lampOn: boolean;
@@ -92,16 +112,23 @@ function fresh(): SaveData {
     breakMin: 5,
     autoPause: true,
     showTime: true,
+    ecoSky: false,
     starChartMode: "subtle",
     vol: { master: 0.75, music: 0.75, engine: 0.08, pad: 0.06, spark: 0.08 },
     muted: false,
     channel: 0,
     arrived: 0,
+    currentDestId: "earth",
+    plannedDestId: null,
+    unlockedSectors: ["sol"],
+    frontierCount: 0,
+    keepsakes: [],
     legFrac: 0,
     totalKm: 0,
+    totalLy: 0,
     totalFocusSec: 0,
     sessions: 0,
-    today: { date: dayKey(), focusSec: 0, km: 0, sessions: 0 },
+    today: { date: dayKey(), focusSec: 0, km: 0, ly: 0, sessions: 0 },
     focusHistory: {},
     unlockedAt: { earth: Date.now() },
     waters: 0,
@@ -162,8 +189,8 @@ function sanitizeTakeaways(raw: unknown): LearningTakeaway[] {
     const rec = item as Partial<LearningTakeaway>;
     const text = typeof rec.text === "string" ? rec.text.trim().slice(0, 140) : "";
     if (!text) continue;
-    const bodyId: BodyKind =
-      typeof rec.bodyId === "string" && VALID_BODIES.has(rec.bodyId) ? (rec.bodyId as BodyKind) : "earth";
+    const bodyId =
+      typeof rec.bodyId === "string" && isValidDestinationId(rec.bodyId) ? rec.bodyId : "earth";
     const createdAt =
       typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt) ? rec.createdAt : Date.now();
     const dateKeyStr =
@@ -195,6 +222,51 @@ function load(): SaveData {
       p.starChartMode === "subtle" || p.starChartMode === "clear" || p.starChartMode === "stars"
         ? p.starChartMode
         : base.starChartMode;
+    const arrived = Math.round(num(p.arrived, 0, 0));
+    const unlockedAt: Record<string, number> = { ...base.unlockedAt, ...(p.unlockedAt ?? {}) };
+
+    // Backward-compatible migration for currentDestId
+    const migratedDestId = BODIES[arrived % BODIES.length].id;
+    const currentDestId =
+      typeof p.currentDestId === "string" && isValidDestinationId(p.currentDestId)
+        ? p.currentDestId
+        : migratedDestId;
+    const plannedDestId =
+      typeof p.plannedDestId === "string" &&
+      isValidDestinationId(p.plannedDestId) &&
+      p.plannedDestId !== currentDestId
+        ? p.plannedDestId
+        : null;
+
+    // Derive unlocked sectors smoothly for both fresh and pre-existing saves
+    const sectorSet = new Set<SectorId>(["sol"]);
+    if (Array.isArray(p.unlockedSectors)) {
+      for (const sec of p.unlockedSectors) {
+        if (sec === "sol" || sec === "expanse" || sec === "frontier") sectorSet.add(sec);
+      }
+    }
+    if (arrived > BODIES.length - 1 || Object.keys(unlockedAt).some((k) => k.startsWith("exo_"))) {
+      sectorSet.add("expanse");
+    }
+    if (Object.keys(unlockedAt).some((k) => k.startsWith("drift:"))) {
+      sectorSet.add("expanse");
+      sectorSet.add("frontier");
+    }
+    const unlockedSectors = Array.from(sectorSet);
+
+    let maxFrontier = Math.round(num(p.frontierCount, 0, 0, 9999));
+    for (const k of Object.keys(unlockedAt)) {
+      const fi = parseFrontierIndex(k);
+      if (fi !== null && fi > maxFrontier) maxFrontier = fi;
+    }
+
+    const existingKeepsakes: KeepsakeId[] = Array.isArray(p.keepsakes)
+      ? p.keepsakes.filter(
+          (k): k is KeepsakeId => k === "astrolabe" || k === "prism" || k === "horizon_seal"
+        )
+      : [];
+    const keepsakes = deriveKeepsakes(unlockedSectors, unlockedAt, existingKeepsakes);
+
     return {
       v: 1,
       lang: p.lang === "zh" || p.lang === "en" ? p.lang : base.lang,
@@ -202,6 +274,7 @@ function load(): SaveData {
       breakMin: num(p.breakMin, base.breakMin, 1, 60),
       autoPause: typeof p.autoPause === "boolean" ? p.autoPause : base.autoPause,
       showTime: typeof p.showTime === "boolean" ? p.showTime : base.showTime,
+      ecoSky: typeof p.ecoSky === "boolean" ? p.ecoSky : base.ecoSky,
       starChartMode: chartMode,
       vol: {
         master: num(vol.master, base.vol.master, 0, 1),
@@ -212,9 +285,15 @@ function load(): SaveData {
       },
       muted: !!p.muted,
       channel: Math.round(num(p.channel, 0, 0, 3)),
-      arrived: Math.round(num(p.arrived, 0, 0)),
+      arrived,
+      currentDestId,
+      plannedDestId,
+      unlockedSectors,
+      frontierCount: maxFrontier,
+      keepsakes,
       legFrac: num(p.legFrac, 0, 0, 0.999),
       totalKm: num(p.totalKm, 0, 0),
+      totalLy: num(p.totalLy, 0, 0),
       totalFocusSec: num(p.totalFocusSec, 0, 0),
       sessions: Math.round(num(p.sessions, 0, 0)),
       today:
@@ -223,11 +302,12 @@ function load(): SaveData {
               date: today.date,
               focusSec: num(today.focusSec, 0, 0),
               km: num(today.km, 0, 0),
+              ly: num(today.ly, 0, 0),
               sessions: Math.round(num(today.sessions, 0, 0)),
             }
           : base.today,
       focusHistory: sanitizeFocusHistory(p.focusHistory),
-      unlockedAt: { ...base.unlockedAt, ...(p.unlockedAt ?? {}) },
+      unlockedAt,
       waters: Math.round(num(p.waters, 0, 0)),
       lampOn: typeof p.lampOn === "boolean" ? p.lampOn : base.lampOn,
       todos: Array.isArray(p.todos)
@@ -280,7 +360,7 @@ export const getSave = () => state;
 export function updateSave(patch: Partial<SaveData> | ((s: SaveData) => Partial<SaveData>)) {
   let next = state;
   if (next.today.date !== dayKey()) {
-    next = { ...next, today: { date: dayKey(), focusSec: 0, km: 0, sessions: 0 } };
+    next = { ...next, today: { date: dayKey(), focusSec: 0, km: 0, ly: 0, sessions: 0 } };
   }
   const p = typeof patch === "function" ? patch(next) : patch;
   state = { ...next, ...p };
@@ -289,7 +369,7 @@ export function updateSave(patch: Partial<SaveData> | ((s: SaveData) => Partial<
 }
 
 /** 记录一条航段学习收获（自动裁剪长度并保留最新 200 条） */
-export function addTakeaway(text: string, bodyId: BodyKind, durationMin: number): LearningTakeaway | null {
+export function addTakeaway(text: string, bodyId: string, durationMin: number): LearningTakeaway | null {
   const clean = text.trim().slice(0, 140);
   if (!clean) return null;
   const now = Date.now();
@@ -297,7 +377,7 @@ export function addTakeaway(text: string, bodyId: BodyKind, durationMin: number)
     id: `${now}-${Math.random().toString(36).slice(2, 6)}`,
     dateKey: dayKey(new Date(now)),
     createdAt: now,
-    bodyId,
+    bodyId: isValidDestinationId(bodyId) ? bodyId : "earth",
     durationMin: Math.max(0, Math.round(durationMin)),
     text: clean,
   };

@@ -1,13 +1,44 @@
 import { useSyncExternalStore } from "react";
-import { BODIES, N, targetIdx } from "../data/bodies";
 import { getNewlyUnlockedConstellation } from "../data/constellations";
+import {
+  deriveKeepsakes,
+  getDestination,
+  getSectorGateInfo,
+  isValidDestinationId,
+  parseFrontierIndex,
+  resolveTargetDestId,
+  type KeepsakeId,
+  type SectorId,
+} from "../data/destinations";
 import { DEBUG, dayKey, flushSave, getSave, updateSave } from "./save";
 
 export type Phase = "idle" | "focus" | "rest";
 
 export type VoyageEvent =
-  | { type: "depart"; auto: boolean }
-  | { type: "arrive"; idx: number; isNew: boolean; newConstellationId?: string }
+  | { type: "depart"; auto: boolean; targetDestId: string }
+  | {
+      type: "arrive";
+      destId: string;
+      isNew: boolean;
+      newConstellationId?: string;
+      gateReady?: "heliopause" | "horizon";
+      unlockedKeepsake?: KeepsakeId;
+    }
+  | {
+      type: "warpStart";
+      fromId: string;
+      toId: string;
+      toSector: SectorId;
+      gate?: "heliopause" | "horizon";
+      durMs: number;
+    }
+  | {
+      type: "warpEnd";
+      destId: string;
+      sector: SectorId;
+      gate?: "heliopause" | "horizon";
+      unlockedKeepsake?: KeepsakeId;
+    }
   | { type: "breakStart" }
   | { type: "restEnd" }
   | { type: "pause"; auto: boolean }
@@ -24,6 +55,9 @@ export interface Snap {
   /** 当前航段（去往下一个天体）的进度 0..1 */
   legP: number;
   autoPaused: boolean;
+  warping: boolean;
+  warpTargetSector: SectorId | null;
+  warpGate: "heliopause" | "horizon" | null;
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -41,6 +75,16 @@ class Voyage {
   private legStart = 0;
   private autoPaused = false;
   private timer: number | null = null;
+
+  // Warp jump state (managed cleanly outside React's render loop for 0 extra re-renders per frame)
+  private warping = false;
+  private warpStartAt = 0;
+  private warpDurMs = 0;
+  private warpTargetSector: SectorId | null = null;
+  private warpGate: "heliopause" | "horizon" | null = null;
+  private warpMidTimer: number | null = null;
+  private warpEndTimer: number | null = null;
+
   private snap!: Snap;
   private subs = new Set<() => void>();
   private evs = new Set<(e: VoyageEvent) => void>();
@@ -102,6 +146,9 @@ class Voyage {
       sp,
       legP,
       autoPaused: this.autoPaused,
+      warping: this.warping,
+      warpTargetSector: this.warpTargetSector,
+      warpGate: this.warpGate,
     };
   }
 
@@ -113,7 +160,19 @@ class Voyage {
   /** 每帧可调用的实时读数（不触发 React 更新） */
   getLive() {
     const s = this.makeSnap();
-    return { phase: s.phase, running: s.running, sp: s.sp, legP: s.legP };
+    const warpPhase =
+      this.warping && this.warpDurMs > 0
+        ? clamp01((Date.now() - this.warpStartAt) / this.warpDurMs)
+        : 0;
+    return {
+      phase: s.phase,
+      running: s.running,
+      sp: s.sp,
+      legP: s.legP,
+      warping: this.warping,
+      warpPhase,
+      warpTargetSector: this.warpTargetSector,
+    };
   }
 
   /* ---------- 进度记账：中途停止/暂停都不会扣分 ---------- */
@@ -123,19 +182,28 @@ class Voyage {
     if (dMs <= 0) return;
     this.credited = elapsed;
     const s = getSave();
-    const tgt = BODIES[targetIdx(s.arrived)];
-    const sp = clamp01(elapsed / this.durationMs);
+    const targetId = resolveTargetDestId(
+      s.currentDestId,
+      s.plannedDestId,
+      s.unlockedSectors,
+      s.frontierCount
+    );
+    const tgt = getDestination(targetId);
+    const sp = clamp01(elapsed / Math.max(1, this.durationMs));
     const newFrac = forceFull ? 1 : this.legStart + (1 - this.legStart) * sp;
     const dFrac = Math.max(0, newFrac - s.legFrac);
     const km = dFrac * tgt.legKm;
+    const ly = dFrac * tgt.legLy;
     updateSave((st) => ({
       legFrac: Math.min(newFrac, 0.999),
       totalKm: st.totalKm + km,
+      totalLy: st.totalLy + ly,
       totalFocusSec: st.totalFocusSec + dMs / 1000,
       today: {
         ...st.today,
         focusSec: st.today.focusSec + dMs / 1000,
         km: st.today.km + km,
+        ly: st.today.ly + ly,
       },
     }));
   }
@@ -144,10 +212,138 @@ class Voyage {
     return this.liveRemaining();
   }
 
-  /* ---------- 控制 ---------- */
-  startFocus(auto = false, customFocusMin?: number) {
+  /* ---------- 自定义航线 ---------- */
+  plotCourse(destId: string | null) {
+    if (this.warping || this.phase === "focus") return;
+    const s = getSave();
+    if (!destId || destId === s.currentDestId || !isValidDestinationId(destId)) {
+      updateSave({ plannedDestId: null });
+      return;
+    }
+    const curPlanned = resolveTargetDestId(
+      s.currentDestId,
+      s.plannedDestId,
+      s.unlockedSectors,
+      s.frontierCount
+    );
+    updateSave({
+      plannedDestId: destId,
+      legFrac: curPlanned === destId ? s.legFrac : 0,
+    });
+  }
+
+  /* ---------- 跃迁仪式（日球层 / 视界门 / 跨星域直达） ---------- */
+  triggerWarp(
+    targetDestId: string,
+    opts?: {
+      gate?: "heliopause" | "horizon";
+      autoFocusAfter?: boolean;
+      customFocusMin?: number;
+      reduced?: boolean;
+    }
+  ) {
+    if (this.warping || !isValidDestinationId(targetDestId)) return;
     if (this.phase === "focus") return;
+
+    if (this.phase === "rest") {
+      this.phase = "idle";
+      this.running = false;
+      this.durationMs = 0;
+      this.remainingMs = 0;
+      this.syncTimer();
+    }
+
+    const s = getSave();
+    const fromId = s.currentDestId;
+    const targetDest = getDestination(targetDestId);
+    const isGate = !!opts?.gate;
+    const durMs = opts?.reduced ? 1150 : isGate ? 3600 : 2100;
+
+    if (this.warpMidTimer !== null) window.clearTimeout(this.warpMidTimer);
+    if (this.warpEndTimer !== null) window.clearTimeout(this.warpEndTimer);
+
+    this.warping = true;
+    this.warpStartAt = Date.now();
+    this.warpDurMs = durMs;
+    this.warpTargetSector = targetDest.sector;
+    this.warpGate = opts?.gate ?? null;
+    this.publish();
+    this.emit({
+      type: "warpStart",
+      fromId,
+      toId: targetDestId,
+      toSector: targetDest.sector,
+      gate: opts?.gate,
+      durMs,
+    });
+
+    let newlyUnlockedKeepsake: KeepsakeId | undefined;
+
+    this.warpMidTimer = window.setTimeout(() => {
+      this.warpMidTimer = null;
+      if (opts?.autoFocusAfter) {
+        // Cross-sector launch: keep origin or jump smoothly into target sector's approach
+        return;
+      }
+      // Direct gate breach or sector jump arrival
+      const cur = getSave();
+      const prevKeepsakes = new Set(cur.keepsakes);
+      const nextSectors = cur.unlockedSectors.includes(targetDest.sector)
+        ? cur.unlockedSectors
+        : [...cur.unlockedSectors, targetDest.sector];
+      const nextUnlockedAt = cur.unlockedAt[targetDest.id]
+        ? cur.unlockedAt
+        : { ...cur.unlockedAt, [targetDest.id]: Date.now() };
+      const fi = parseFrontierIndex(targetDest.id);
+      const nextFrontierCount = fi !== null ? Math.max(cur.frontierCount, fi) : cur.frontierCount;
+      const nextKeepsakes = deriveKeepsakes(nextSectors, nextUnlockedAt, cur.keepsakes);
+      newlyUnlockedKeepsake = nextKeepsakes.find((k) => !prevKeepsakes.has(k));
+
+      updateSave({
+        currentDestId: targetDest.id,
+        plannedDestId: null,
+        legFrac: 0,
+        unlockedSectors: nextSectors,
+        unlockedAt: nextUnlockedAt,
+        frontierCount: nextFrontierCount,
+        keepsakes: nextKeepsakes,
+      });
+      flushSave();
+    }, Math.round(durMs * 0.56));
+
+    this.warpEndTimer = window.setTimeout(() => {
+      this.warpEndTimer = null;
+      this.warping = false;
+      this.warpDurMs = 0;
+      const doneSector = this.warpTargetSector ?? targetDest.sector;
+      const doneGate = this.warpGate ?? undefined;
+      this.warpTargetSector = null;
+      this.warpGate = null;
+      this.publish();
+      this.emit({
+        type: "warpEnd",
+        destId: targetDest.id,
+        sector: doneSector,
+        gate: doneGate,
+        unlockedKeepsake: newlyUnlockedKeepsake,
+      });
+
+      if (opts?.autoFocusAfter) {
+        this.launchFocusNow(false, opts.customFocusMin);
+      }
+    }, durMs);
+  }
+
+  /* ---------- 控制 ---------- */
+  private launchFocusNow(auto = false, customFocusMin?: number) {
     const now = Date.now();
+    const s = getSave();
+    const targetDestId = resolveTargetDestId(
+      s.currentDestId,
+      s.plannedDestId,
+      s.unlockedSectors,
+      s.frontierCount
+    );
     this.phase = "focus";
     this.durationMs =
       typeof customFocusMin === "number" && customFocusMin > 0
@@ -159,17 +355,46 @@ class Voyage {
     this.endAt = now + this.durationMs;
     this.running = true;
     this.credited = 0;
-    this.legStart = getSave().legFrac;
+    this.legStart = s.legFrac;
     this.autoPaused = false;
     this.lastPubSec = -1;
     this.lastPubLeg = -1;
     this.syncTimer();
     this.publish();
-    this.emit({ type: "depart", auto });
+    this.emit({ type: "depart", auto, targetDestId });
+  }
+
+  startFocus(auto = false, customFocusMin?: number) {
+    if (this.phase === "focus" || this.warping) return;
+    const s = getSave();
+    const origin = getDestination(s.currentDestId);
+    const targetId = resolveTargetDestId(
+      s.currentDestId,
+      s.plannedDestId,
+      s.unlockedSectors,
+      s.frontierCount
+    );
+    const target = getDestination(targetId);
+
+    // If launching across sectors, run a brief scenic warp streak before cruising into focus
+    if (!auto && origin.sector !== target.sector && s.legFrac <= 0.001) {
+      const reduced =
+        typeof matchMedia !== "undefined" &&
+        matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.triggerWarp(target.id, {
+        autoFocusAfter: true,
+        customFocusMin,
+        reduced,
+      });
+      return;
+    }
+
+    this.launchFocusNow(auto, customFocusMin);
   }
 
   /** 手动切入短休计时（若有进行中的专注，先温和结算已航行进度） */
   startBreak(customBreakMin?: number) {
+    if (this.warping) return;
     if (this.phase === "focus") {
       this.remainingMs = this.liveRemaining();
       this.credit();
@@ -196,7 +421,7 @@ class Voyage {
   }
 
   pause(auto = false) {
-    if (!this.running || this.phase === "idle") return;
+    if (!this.running || this.phase === "idle" || this.warping) return;
     this.remainingMs = Math.max(0, this.endAt - Date.now());
     this.running = false;
     this.autoPaused = auto;
@@ -208,7 +433,7 @@ class Voyage {
   }
 
   resume() {
-    if (this.running || this.phase === "idle") return;
+    if (this.running || this.phase === "idle" || this.warping) return;
     this.endAt = Date.now() + this.remainingMs;
     this.running = true;
     this.autoPaused = false;
@@ -218,6 +443,7 @@ class Voyage {
   }
 
   toggle() {
+    if (this.warping) return;
     if (this.phase === "idle") this.startFocus();
     else if (this.running) this.pause();
     else this.resume();
@@ -225,7 +451,7 @@ class Voyage {
 
   /** 温和地停下：已航行的部分全部保留 */
   stop(silent = false) {
-    if (this.phase === "idle") return;
+    if (this.phase === "idle" || this.warping) return;
     const from = this.phase;
     if (from === "focus") {
       this.remainingMs = this.liveRemaining();
@@ -245,7 +471,7 @@ class Voyage {
   }
 
   skipRest() {
-    if (this.phase !== "rest") return;
+    if (this.phase !== "rest" || this.warping) return;
     this.emit({ type: "restEnd" });
     this.phase = "idle";
     this.startFocus(true);
@@ -264,7 +490,11 @@ class Voyage {
       this.credit();
     }
     const sec = Math.ceil(this.remainingMs / 1000);
-    const leg = Math.round((this.phase === "focus" ? this.legStart + (1 - this.legStart) * clamp01(1 - this.remainingMs / Math.max(1, this.durationMs)) : getSave().legFrac) * 100);
+    const leg = Math.round(
+      (this.phase === "focus"
+        ? this.legStart + (1 - this.legStart) * clamp01(1 - this.remainingMs / Math.max(1, this.durationMs))
+        : getSave().legFrac) * 100
+    );
     if (sec !== this.lastPubSec || leg !== this.lastPubLeg) {
       this.lastPubSec = sec;
       this.lastPubLeg = leg;
@@ -277,16 +507,41 @@ class Voyage {
       this.remainingMs = 0;
       this.credit(true);
       const s = getSave();
+      const targetId = resolveTargetDestId(
+        s.currentDestId,
+        s.plannedDestId,
+        s.unlockedSectors,
+        s.frontierCount
+      );
+      const targetDest = getDestination(targetId);
       const arrived = s.arrived + 1;
-      const idx = arrived % N;
-      const body = BODIES[idx];
-      const isNew = arrived <= N - 1 && !s.unlockedAt[body.id];
+      const isNew = !s.unlockedAt[targetDest.id];
       const prevSessions = s.sessions;
       const nextSessions = prevSessions + 1;
       const unlockedConstellation = getNewlyUnlockedConstellation(prevSessions, nextSessions);
       const todayKey = dayKey();
+
+      const nextUnlockedAt = isNew
+        ? { ...s.unlockedAt, [targetDest.id]: Date.now() }
+        : s.unlockedAt;
+      const nextSectors = s.unlockedSectors.includes(targetDest.sector)
+        ? s.unlockedSectors
+        : [...s.unlockedSectors, targetDest.sector];
+      const fi = parseFrontierIndex(targetDest.id);
+      const nextFrontierCount = fi !== null ? Math.max(s.frontierCount, fi) : s.frontierCount;
+      const prevKeepsakes = new Set(s.keepsakes);
+      const nextKeepsakes = deriveKeepsakes(nextSectors, nextUnlockedAt, s.keepsakes);
+      const unlockedKeepsake = nextKeepsakes.find((k) => !prevKeepsakes.has(k));
+
+      const gateInfo = getSectorGateInfo(targetDest.id, nextSectors);
+
       updateSave((st) => ({
         arrived,
+        currentDestId: targetDest.id,
+        plannedDestId: null,
+        unlockedSectors: nextSectors,
+        frontierCount: nextFrontierCount,
+        keepsakes: nextKeepsakes,
         legFrac: 0,
         sessions: st.sessions + 1,
         today: { ...st.today, sessions: st.today.sessions + 1 },
@@ -294,7 +549,7 @@ class Voyage {
           ...st.focusHistory,
           [todayKey]: (st.focusHistory[todayKey] ?? 0) + 1,
         },
-        unlockedAt: isNew ? { ...st.unlockedAt, [body.id]: Date.now() } : st.unlockedAt,
+        unlockedAt: nextUnlockedAt,
       }));
       flushSave();
       const now = Date.now();
@@ -306,7 +561,14 @@ class Voyage {
       this.running = true;
       this.autoPaused = false;
       this.publish();
-      this.emit({ type: "arrive", idx, isNew, newConstellationId: unlockedConstellation?.id });
+      this.emit({
+        type: "arrive",
+        destId: targetDest.id,
+        isNew,
+        newConstellationId: unlockedConstellation?.id,
+        gateReady: gateInfo?.gate,
+        unlockedKeepsake,
+      });
     } else if (this.phase === "rest") {
       this.emit({ type: "restEnd" });
       this.phase = "idle";

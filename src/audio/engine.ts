@@ -800,8 +800,39 @@ class AmbientEngine {
     this.chime("A5", now + 1.2, 0.65);
   }
 
+  /** 星际跃迁过渡音效：轻柔带通噪声推进 + 上升 D 利底亚泛音列（一次性节点，播毕即释放） */
+  warpJump(durSec = 3.2) {
+    if (!this.ready || this.muted) return;
+    const now = this.ctx.currentTime + 0.03;
+    const dur = Math.max(1.0, Math.min(4.5, durSec));
+
+    // Soft rising bandpass wind sweep
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.tuneBuf;
+    src.loop = true;
+    const bp = this.filt("bandpass", 220, 1.4);
+    bp.frequency.setValueAtTime(220, now);
+    bp.frequency.exponentialRampToValueAtTime(1650, now + dur * 0.56);
+    bp.frequency.exponentialRampToValueAtTime(340, now + dur);
+
+    const env = this.g(0);
+    env.gain.setValueAtTime(0.001, now);
+    env.gain.linearRampToValueAtTime(0.16, now + dur * 0.52);
+    env.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(bp).connect(env).connect(this.master);
+    src.start(now);
+    src.stop(now + dur + 0.08);
+
+    // Rising D-Lydian crystal chord bloom
+    const notes = ["D4", "A4", "E5", "F#5", "A5", "D6"];
+    notes.forEach((n, i) => {
+      const t = now + (dur * 0.12) + i * (dur * 0.11);
+      this.chime(n, t, 0.42 + (i % 2) * 0.14);
+    });
+  }
+
   /** 互动音效（可点击的物件） */
-  poke(kind: "rock" | "station" | "cup" | "water" | "lamp" | "journal" | "check" | "seal") {
+  poke(kind: "rock" | "station" | "cup" | "water" | "lamp" | "journal" | "check" | "seal" | "astrolabe" | "prism") {
     if (!this.ready) return;
     const now = this.ctx.currentTime + 0.03;
     switch (kind) {
@@ -830,6 +861,12 @@ class AmbientEngine {
         break;
       case "seal":
         ["D5", "F#5", "A5"].forEach((n, i) => this.chime(n, now + i * 0.22, 0.72 - i * 0.1));
+        break;
+      case "astrolabe":
+        ["D5", "A5", "F#5"].forEach((n, i) => this.bellNote(n, 0.58 - i * 0.08, now + i * 0.14));
+        break;
+      case "prism":
+        ["F#5", "C#6", "D6"].forEach((n, i) => this.bellNote(n, 0.54 - i * 0.06, now + i * 0.12));
         break;
     }
   }

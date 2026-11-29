@@ -9,17 +9,25 @@ import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { PhaseChronometer } from "./components/PhaseChronometer";
 import { RitualPanel } from "./components/RitualPanel";
 import { StarChartPanel } from "./components/StarChartPanel";
-import { BODIES, CHANNELS, N, getBlendedAtmosphere, originIdx, targetIdx, type BodyKind } from "./data/bodies";
+import { CHANNELS } from "./data/bodies";
 import {
   CONSTELLATIONS,
   getActiveFrontierIndex,
   getConstellationProgress,
   getLitConstellationCount,
 } from "./data/constellations";
+import {
+  fmtLyLocalized,
+  getBlendedDestAtmosphere,
+  getBotanicalTier,
+  getDestination,
+  getSectorGateInfo,
+  resolveTargetDestId,
+} from "./data/destinations";
 import { emptyDailyPlan, getCurrentPhase, getHudAnchor, getPhaseProgress, shiftDayKey } from "./game/ritual";
 import { DEBUG, addTakeaway, getSave, updateSave, useSave } from "./game/save";
 import { useVoyage, voyage } from "./game/voyage";
-import { BODY_TEXT, CHANNEL_TEXT, UI } from "./i18n";
+import { CHANNEL_TEXT, UI } from "./i18n";
 import { getRitualUI } from "./ritualI18n";
 import Cockpit, { BLOOM_AT } from "./scene/Cockpit";
 import SpaceCanvas, { type ConstellationPulseReq } from "./scene/SpaceCanvas";
@@ -67,8 +75,13 @@ export default function App() {
   const muted = useSave((s) => s.muted);
   const waters = useSave((s) => s.waters);
   const lampOn = useSave((s) => s.lampOn);
-  const arrived = useSave((s) => s.arrived);
-  const cardCount = useSave((s) => Math.min(N, Object.keys(s.unlockedAt).length));
+  const currentDestId = useSave((s) => s.currentDestId);
+  const plannedDestId = useSave((s) => s.plannedDestId);
+  const unlockedSectors = useSave((s) => s.unlockedSectors);
+  const frontierCount = useSave((s) => s.frontierCount);
+  const keepsakes = useSave((s) => s.keepsakes);
+  const unlockedAt = useSave((s) => s.unlockedAt);
+  const cardCount = Object.keys(unlockedAt).length;
   const seenCards = useSave((s) => s.seenCards);
   const litConstellations = useSave((s) => getLitConstellationCount(s.sessions));
   const seenConstellations = useSave((s) => s.seenConstellations);
@@ -77,14 +90,20 @@ export default function App() {
   const phase = useVoyage((s) => s.phase);
   const legStep = useVoyage((s) => Math.round(s.legP * 20) / 20);
 
+  const botanicalTier = useMemo(
+    () => getBotanicalTier(waters, unlockedSectors, unlockedAt),
+    [waters, unlockedSectors, unlockedAt]
+  );
+
   const atmosphereStyle = useMemo(() => {
-    const atmo = getBlendedAtmosphere(originIdx(arrived), targetIdx(arrived), phase === "focus" ? legStep : 0);
+    const targetId = resolveTargetDestId(currentDestId, plannedDestId, unlockedSectors, frontierCount);
+    const atmo = getBlendedDestAtmosphere(currentDestId, targetId, phase === "focus" ? legStep : 0);
     return {
       "--planet-rim": atmo.rimRgb,
       "--planet-glow": atmo.glowRgb,
       "--planet-accent": atmo.accentHex,
     } as CSSProperties;
-  }, [arrived, phase, legStep]);
+  }, [currentDestId, plannedDestId, unlockedSectors, frontierCount, phase, legStep]);
 
   const todayPlan = dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
   const journalPulse = todayPlan.emergency.active;
@@ -117,7 +136,7 @@ export default function App() {
     }, 2000);
   }, [started, say]);
 
-  /* ---------- 航行事件 → 声音与抵达仪式 ---------- */
+  /* ---------- 航行事件 → 声音、跃迁与抵达仪式 ---------- */
   useEffect(() => {
     return voyage.on((e) => {
       const s = getSave();
@@ -128,7 +147,7 @@ export default function App() {
         case "depart": {
           setCeremony(null);
           setPendingTakeaway(null);
-          const tgtName = BODY_TEXT[BODIES[targetIdx(s.arrived)].id][l].name;
+          const tgtName = getDestination(e.targetDestId).text[l].name;
           audio.setPhase("focus");
           if (e.auto) audio.departChime();
           const plan = s.dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
@@ -141,10 +160,10 @@ export default function App() {
           break;
         }
         case "arrive": {
-          const b = BODIES[e.idx];
-          const bName = BODY_TEXT[b.id][l].name;
+          const dest = getDestination(e.destId);
+          const bName = dest.text[l].name;
           audio.setPhase("rest");
-          audio.arrive(b.chord);
+          audio.arrive(dest.chord);
           let newConstellationName: string | undefined;
           if (e.newConstellationId) {
             const cDef = CONSTELLATIONS.find((c) => c.id === e.newConstellationId);
@@ -164,13 +183,33 @@ export default function App() {
           }
           const arrivalData: ArrivalCeremonyData = {
             id: Date.now(),
-            bodyIdx: e.idx,
+            destId: e.destId,
             isNew: e.isNew,
             newConstellationName,
+            gateReady: e.gateReady,
+            unlockedKeepsake: e.unlockedKeepsake,
             durationMin: s.focusMin,
           };
           setCeremony(arrivalData);
           setPendingTakeaway(arrivalData);
+          break;
+        }
+        case "warpStart": {
+          setCeremony(null);
+          setPendingTakeaway(null);
+          setPanel(null);
+          audio.warpJump(e.durMs / 1000);
+          say(ui.warpStartWhisper(ui.sectorNames[e.toSector]));
+          break;
+        }
+        case "warpEnd": {
+          const dest = getDestination(e.destId);
+          audio.arrive(dest.chord);
+          if (e.unlockedKeepsake) {
+            say(ui.keepsakeUnlockedLabel(ui.keepsakeNames[e.unlockedKeepsake]));
+          } else {
+            say(ui.warpEndWhisper(dest.text[l].name, ui.sectorNames[e.sector]));
+          }
           break;
         }
         case "pause":
@@ -242,8 +281,7 @@ export default function App() {
     (text: string) => {
       const targetData = ceremony ?? pendingTakeaway;
       if (targetData) {
-        const body = BODIES[targetData.bodyIdx];
-        addTakeaway(text, body.id, targetData.durationMin);
+        addTakeaway(text, targetData.destId, targetData.durationMin);
       }
       audio.poke("journal");
       setCeremony(null);
@@ -256,13 +294,25 @@ export default function App() {
     [ceremony, pendingTakeaway, say]
   );
 
-  const handleViewPostcardFromCeremony = useCallback((bodyId: BodyKind) => {
+  const handleViewPostcardFromCeremony = useCallback((destId: string) => {
     setCeremony(null);
-    setAlbumFocus(bodyId);
+    setAlbumFocus(destId);
     setPanel("album");
   }, []);
 
-  /* ---------- 驾驶台互动 ---------- */
+  const handleEngageWarp = useCallback(
+    (gate: "heliopause" | "horizon") => {
+      const s = getSave();
+      const gateInfo = getSectorGateInfo(s.currentDestId, s.unlockedSectors);
+      if (!gateInfo || gateInfo.gate !== gate) return;
+      setCeremony(null);
+      setPanel(null);
+      voyage.triggerWarp(gateInfo.targetDestId, { gate: gateInfo.gate, reduced });
+    },
+    [reduced]
+  );
+
+  /* ---------- 驾驶台互动与星际纪念物 ---------- */
   const onRadio = useCallback(() => {
     const s = getSave();
     const next = (s.channel + 1) % CHANNELS.length;
@@ -291,9 +341,13 @@ export default function App() {
     const ui = UI[s.lang];
     if (now - lastGrow.current >= cd) {
       lastGrow.current = now;
+      const prevTier = getBotanicalTier(s.waters, s.unlockedSectors, s.unlockedAt);
       const w = s.waters + 1;
+      const nextTier = getBotanicalTier(w, s.unlockedSectors, s.unlockedAt);
       updateSave({ waters: w });
-      if (w === BLOOM_AT) say(ui.bloomWhisper);
+      if (nextTier === 3 && prevTier < 3) say(ui.plantTier3Whisper);
+      else if (nextTier === 2 && prevTier < 2) say(ui.plantTier2Whisper);
+      else if (w === BLOOM_AT) say(ui.bloomWhisper);
       else if (w > BLOOM_AT) say(ui.bloomedWhisper);
       else say(pick(ui.waterGrowWhispers));
     } else {
@@ -322,6 +376,28 @@ export default function App() {
       }
       return opening ? "ritual" : null;
     });
+  }, [say]);
+
+  const onAstrolabe = useCallback(() => {
+    audio.poke("astrolabe");
+    setAlbumFocus(null);
+    setPanel((cur) => (cur === "album" ? null : "album"));
+  }, []);
+
+  const onPrism = useCallback(() => {
+    audio.poke("prism");
+    const s = getSave();
+    const curDest = getDestination(s.currentDestId);
+    const dt = curDest.text[s.lang];
+    say(UI[s.lang].prismWhisper(dt.name, dt.spectrum));
+  }, [say]);
+
+  const onHorizonSeal = useCallback(() => {
+    audio.poke("seal");
+    const s = getSave();
+    const worlds = Object.keys(s.unlockedAt).length;
+    const sectors = s.unlockedSectors.length;
+    say(UI[s.lang].sealWhisper(worlds, sectors, fmtLyLocalized(s.totalLy, s.lang)));
   }, [say]);
 
   const onSealReward = useCallback(() => {
@@ -411,6 +487,7 @@ export default function App() {
             canAddTakeaway={!ceremony && !!pendingTakeaway}
             onOpenTakeaway={() => pendingTakeaway && setCeremony(pendingTakeaway)}
             onOpenJournal={() => setPanel("ritual")}
+            onEngageWarp={handleEngageWarp}
           />
           {ceremony && (
             <ArrivalCeremony
@@ -420,6 +497,7 @@ export default function App() {
               onStamp={handleStampTakeaway}
               onSkip={() => setCeremony(null)}
               onViewPostcard={handleViewPostcardFromCeremony}
+              onEngageWarp={handleEngageWarp}
             />
           )}
         </div>
@@ -467,6 +545,8 @@ export default function App() {
             muted={muted}
             channel={channel}
             waters={waters}
+            botanicalTier={botanicalTier}
+            keepsakes={keepsakes}
             waterKey={waterKey}
             radioKey={radioKey}
             sipKey={sipKey}
@@ -477,6 +557,9 @@ export default function App() {
             onWater={onWater}
             onCup={onCup}
             onJournal={onJournal}
+            onAstrolabe={onAstrolabe}
+            onPrism={onPrism}
+            onHorizonSeal={onHorizonSeal}
           />
         </section>
 
@@ -510,7 +593,16 @@ export default function App() {
             }}
           />
         )}
-        {panel === "album" && <AlbumPanel focusId={albumFocus} onClose={() => { setPanel(null); setAlbumFocus(null); }} />}
+        {panel === "album" && (
+          <AlbumPanel
+            focusId={albumFocus}
+            onEngageWarp={handleEngageWarp}
+            onClose={() => {
+              setPanel(null);
+              setAlbumFocus(null);
+            }}
+          />
+        )}
         {panel === "log" && <LogPanel reduced={reduced} onClose={() => setPanel(null)} />}
 
         {dnd && (

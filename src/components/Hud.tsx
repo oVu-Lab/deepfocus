@@ -1,9 +1,15 @@
 import { useSyncExternalStore } from "react";
-import { BODIES, fmtClock, originIdx, targetIdx } from "../data/bodies";
+import { fmtClock } from "../data/bodies";
+import {
+  fmtLyLocalized,
+  getDestination,
+  getSectorGateInfo,
+  resolveTargetDestId,
+} from "../data/destinations";
 import { emptyDailyPlan, getClockSnap, getHudAnchor, subscribeClock } from "../game/ritual";
 import { DEBUG, updateSave, useSave } from "../game/save";
 import { useVoyage, voyage } from "../game/voyage";
-import { BODY_TEXT, UI, fmtKmLocalized } from "../i18n";
+import { UI, fmtKmLocalized } from "../i18n";
 import { getRitualUI } from "../ritualI18n";
 
 interface HudProps {
@@ -13,6 +19,7 @@ interface HudProps {
   canAddTakeaway?: boolean;
   onOpenTakeaway?: () => void;
   onOpenJournal: () => void;
+  onEngageWarp?: (gate: "heliopause" | "horizon") => void;
 }
 
 export function Hud({
@@ -22,24 +29,34 @@ export function Hud({
   canAddTakeaway = false,
   onOpenTakeaway,
   onOpenJournal,
+  onEngageWarp,
 }: HudProps) {
   const phase = useVoyage((s) => s.phase);
   const running = useVoyage((s) => s.running);
   const autoPaused = useVoyage((s) => s.autoPaused);
+  const warping = useVoyage((s) => s.warping);
+  const warpTargetSector = useVoyage((s) => s.warpTargetSector);
+  const warpGate = useVoyage((s) => s.warpGate);
   const secsLeft = useVoyage((s) => Math.ceil(s.remainingMs / 1000));
   const legP1000 = useVoyage((s) => Math.round(s.legP * 1000));
   const showTime = useSave((s) => s.showTime);
-  const arrived = useSave((s) => s.arrived);
+  const currentDestId = useSave((s) => s.currentDestId);
+  const plannedDestId = useSave((s) => s.plannedDestId);
+  const unlockedSectors = useSave((s) => s.unlockedSectors);
+  const frontierCount = useSave((s) => s.frontierCount);
   const focusMin = useSave((s) => s.focusMin);
   const lang = useSave((s) => s.lang);
   const dailyPlans = useSave((s) => s.dailyPlans);
   const t = UI[lang];
   const r = getRitualUI(lang);
 
-  const origin = BODIES[originIdx(arrived)];
-  const target = BODIES[targetIdx(arrived)];
-  const originText = BODY_TEXT[origin.id][lang];
-  const targetText = BODY_TEXT[target.id][lang];
+  const origin = getDestination(currentDestId);
+  const targetId = resolveTargetDestId(currentDestId, plannedDestId, unlockedSectors, frontierCount);
+  const target = getDestination(targetId);
+  const originText = origin.text[lang];
+  const targetText = target.text[lang];
+  const gateInfo = getSectorGateInfo(currentDestId, unlockedSectors);
+
   const idleSecs = DEBUG ? 10 : focusMin * 60;
   const shownSecs = phase === "idle" ? idleSecs : secsLeft;
   const paused = phase !== "idle" && !running;
@@ -51,12 +68,24 @@ export function Hud({
   const anchor = getHudAnchor(todayPlan, clock.phase);
 
   let caption = "";
-  if (autoPaused) caption = t.hudAutoPaused;
-  else if (phase === "idle") caption = t.hudDockedAt(originText.station);
-  else if (phase === "focus") {
-    const remainKm = (1 - legP1000 / 1000) * target.legKm;
-    caption = t.hudToTarget(paused, targetText.name, fmtKmLocalized(remainKm, lang));
-  } else caption = t.hudResting(paused, originText.station);
+  if (warping) {
+    if (warpGate === "heliopause") caption = t.hudWarpingHeliopause;
+    else if (warpGate === "horizon") caption = t.hudWarpingHorizon;
+    else caption = t.hudWarpingTransit(t.sectorNames[warpTargetSector ?? target.sector]);
+  } else if (autoPaused) {
+    caption = t.hudAutoPaused;
+  } else if (phase === "idle") {
+    caption = t.hudDockedAt(originText.station);
+  } else if (phase === "focus") {
+    const remainFrac = Math.max(0, 1 - legP1000 / 1000);
+    const remainLabel =
+      target.sector === "sol"
+        ? fmtKmLocalized(remainFrac * target.legKm, lang)
+        : fmtLyLocalized(remainFrac * target.legLy, lang);
+    caption = t.hudToTarget(paused, targetText.name, remainLabel);
+  } else {
+    caption = t.hudResting(paused, originText.station);
+  }
 
   const mainLabel = phase === "idle" ? t.btnLaunch : running ? t.btnPause : t.btnResume;
 
@@ -94,8 +123,22 @@ export function Hud({
         )}
       </div>
 
-      {/* Unboxed hairline brass ritual anchor (zero pill clutter, zero backdrop blur) */}
-      {!dnd && !ceremonyOpen && anchor && anchorText && (
+      {/* Quiet custom-course inline strip when a custom destination is plotted */}
+      {!dnd && !ceremonyOpen && !warping && phase !== "focus" && plannedDestId && (
+        <div className="pointer-events-auto mb-0.5 inline-flex items-center gap-2 text-[10.5px] tracking-[0.08em] text-[#d8c39d]/90">
+          <span className="font-mono-tech text-[#e8c68b]">✦ {t.hudCustomCourse(targetText.name)}</span>
+          <button
+            type="button"
+            onClick={() => voyage.plotCourse(null)}
+            className="text-[10px] text-[#8da0b2] underline-offset-4 transition hover:text-[#e5cfa8] hover:underline"
+          >
+            {t.hudClearCourse}
+          </button>
+        </div>
+      )}
+
+      {/* Unboxed hairline brass ritual anchor */}
+      {!dnd && !ceremonyOpen && !warping && anchor && anchorText && (
         <button
           type="button"
           onClick={onOpenJournal}
@@ -136,43 +179,52 @@ export function Hud({
 
       {/* Clean Centered Horizon Timer & Route Telemetry */}
       <div className="relative flex flex-col items-center">
-        {/* Subtle zero-blur radial scrim keeping clock & caption crisp over bright planets */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -inset-x-10 -inset-y-2 bg-[radial-gradient(ellipse_70%_80%_at_50%_55%,rgba(4,8,16,0.58)_0%,rgba(5,9,18,0.22)_58%,transparent_82%)]"
         />
 
-        <button
-          type="button"
-          onClick={toggleTime}
-          aria-label={showTime ? t.hideTime : t.showTime}
-          title={showTime ? t.hideTime : t.showTime}
-          className={`relative pointer-events-auto rounded-[5px] px-2.5 py-0.5 font-mono-tech font-normal leading-none tabular-nums text-[#f2f7fc] transition-opacity duration-500 [text-shadow:0_2px_12px_rgba(2,5,10,0.98)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e2c088]/65 ${
-            dnd
-              ? "opacity-[0.22] hover:opacity-[0.38]"
-              : showTime
-                ? "opacity-[0.95] hover:opacity-100"
-                : "opacity-[0.28] hover:opacity-65"
-          }`}
-          style={{ fontSize: "clamp(19px, 3.2vmin, 25px)", letterSpacing: "0.14em" }}
-        >
-          {showTime || dnd ? fmtClock(shownSecs) : <span className="text-[11px] tracking-[0.32em]">· · ·</span>}
-        </button>
-
-        {/* Quiet route telemetry caption */}
-        {!dnd && (
-          <div
-            className={`hud-caption relative mt-1 text-[10.5px] text-[#c8d8e8]/90 [text-shadow:0_1px_8px_rgba(2,5,10,0.98)] ${
-              lang === "en" ? "tracking-[0.12em]" : "tracking-[0.18em]"
-            }`}
-          >
-            {caption}
+        {warping ? (
+          <div className="relative flex flex-col items-center py-1">
+            <div className="warp-pulse-line h-[1.5px] w-36 bg-gradient-to-r from-transparent via-[#f3d49a] to-transparent" />
+            <div className="mt-1.5 font-mono-tech text-[11px] tracking-[0.2em] text-[#f2dfb9]">
+              {caption}
+            </div>
           </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={toggleTime}
+              aria-label={showTime ? t.hideTime : t.showTime}
+              title={showTime ? t.hideTime : t.showTime}
+              className={`relative pointer-events-auto rounded-[5px] px-2.5 py-0.5 font-mono-tech font-normal leading-none tabular-nums text-[#f2f7fc] transition-opacity duration-500 [text-shadow:0_2px_12px_rgba(2,5,10,0.98)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e2c088]/65 ${
+                dnd
+                  ? "opacity-[0.22] hover:opacity-[0.38]"
+                  : showTime
+                    ? "opacity-[0.95] hover:opacity-100"
+                    : "opacity-[0.28] hover:opacity-65"
+              }`}
+              style={{ fontSize: "clamp(19px, 3.2vmin, 25px)", letterSpacing: "0.14em" }}
+            >
+              {showTime || dnd ? fmtClock(shownSecs) : <span className="text-[11px] tracking-[0.32em]">· · ·</span>}
+            </button>
+
+            {!dnd && (
+              <div
+                className={`hud-caption relative mt-1 text-[10.5px] text-[#c8d8e8]/90 [text-shadow:0_1px_8px_rgba(2,5,10,0.98)] ${
+                  lang === "en" ? "tracking-[0.12em]" : "tracking-[0.18em]"
+                }`}
+              >
+                {caption}
+              </div>
+            )}
+          </>
         )}
       </div>
 
-      {/* Unified Sculpted Brass & Obsidian Instrument Controls flanked by hairline brass filigrees */}
-      {!dnd && !ceremonyOpen && (
+      {/* Unified Sculpted Brass & Obsidian Instrument Controls */}
+      {!dnd && !ceremonyOpen && !warping && (
         <div className="relative mt-1.5 flex flex-wrap items-center justify-center gap-2">
           <span
             aria-hidden="true"
@@ -202,6 +254,20 @@ export function Hud({
             )}
             <span>{mainLabel}</span>
           </button>
+
+          {/* Interactive Sector Gate Warp Jump button when docked at Pluto or Gargantua Horizon */}
+          {phase !== "focus" && gateInfo && onEngageWarp && (
+            <button
+              type="button"
+              onClick={() => onEngageWarp(gateInfo.gate)}
+              className="hud-key hud-key-warp"
+            >
+              <svg viewBox="0 0 12 12" className="h-2.5 w-2.5 shrink-0 fill-current" aria-hidden="true">
+                <path d="M6 0.8L7.4 4.6L11.2 6L7.4 7.4L6 11.2L4.6 7.4L0.8 6L4.6 4.6Z" />
+              </svg>
+              <span>{gateInfo.gate === "heliopause" ? t.btnWarpJump : t.btnHorizonJump}</span>
+            </button>
+          )}
 
           {phase === "rest" && (
             <button
