@@ -191,8 +191,9 @@ function ringMipFor(p: RingProfile, Ri: number) {
 }
 
 /* ---------------- 几何缓存（按天体 + 半径档位） ---------------- */
-const BUCKETS = [20, 26, 32, 40, 50, 62, 76, 92, 112, 136, 164, 196, 224, 256];
+const BUCKETS = [20, 26, 32, 40, 50, 62, 76, 92, 112, 136, 164, 196, 224, 256, 320];
 const MAX_RI = BUCKETS[BUCKETS.length - 1];
+const ECO_MAX_RI = 224;
 const LUTN = 512;
 const LUT_LO = -1.3;
 const LUT_K = (LUTN - 1) / 2.6;
@@ -559,9 +560,12 @@ function govern(now: number) {
     winStart = now;
   }
 }
-function pickBucket(need: number) {
-  for (const b of BUCKETS) if (b >= need) return b;
-  return MAX_RI;
+function pickBucket(need: number, maxRi = MAX_RI) {
+  for (const b of BUCKETS) {
+    if (b >= maxRi) return maxRi;
+    if (b >= need) return b;
+  }
+  return maxRi;
 }
 function getGeo(kind: PlanetKind, Ri: number): Geo {
   const key = `${kind}:${Ri}`;
@@ -810,7 +814,8 @@ export function drawSphere(
   cy: number,
   r: number,
   t: number,
-  alpha = 1
+  alpha = 1,
+  eco = false
 ) {
   if (alpha <= 0.01) return;
   const pal = PAL[kind];
@@ -830,21 +835,29 @@ export function drawSphere(
   govern(now);
   const cfg = CFG[kind];
   const need = r * ctxScale(ctx) * QS;
-  const Ri = pickBucket(need);
-  const tex = getPlanetTex(kind, Math.ceil(TAU * Ri * 0.8));
+  const Ri = pickBucket(need, eco ? ECO_MAX_RI : MAX_RI);
+  const tex = getPlanetTex(kind, Math.ceil(TAU * Ri * 0.85));
 
   // 几何：分帧构建；未完成时先用相近档位的旧几何
   const t0 = now;
   let geo: Geo | null = getGeo(kind, Ri);
   geo.used = now;
-  if (!geo.done) buildRows(geo, 6);
-  if (!geo.done) geo = fallbackGeo(kind, Ri);
+  if (!geo.done) {
+    const fb = fallbackGeo(kind, Ri);
+    buildRows(geo, fb ? 5 : 18);
+    if (!geo.done) geo = fb;
+  }
   let ringG: RingGeo | null = null;
   if (cfg.ring) {
     ringG = getRing(Ri);
     ringG.used = now;
-    if (!ringG.done && geo && geo.done) buildRing(ringG, 5);
-    if (!ringG.done) ringG = fallbackRing(Ri);
+    if (!ringG.done && geo && geo.done) {
+      const rfb = fallbackRing(Ri);
+      buildRing(ringG, rfb ? 4 : 14);
+      if (!ringG.done) ringG = rfb;
+    } else if (!ringG.done) {
+      ringG = fallbackRing(Ri);
+    }
   }
 
   ctx.imageSmoothingEnabled = true;
@@ -866,7 +879,10 @@ export function drawSphere(
     const dC = Math.abs(t * cfg.spin * (cfg.cloudSpin ?? 1) - geo.lastC);
     const dS = cfg.shear ? Math.abs(t - geo.lastT) * cfg.spin * (cfg.shearW ?? 0.5) * cfg.shear * TAU : 0;
     const motion = geo.Ri * Math.max(dG, cfg.cloud ? dC : 0) + geo.Ri * TAU * dS;
-    if (geo.key !== key || motion >= 0.6 / Math.max(0.6, QS)) {
+    // Scale re-shade threshold proportionally to surface area above 224px so higher sharpness never raises CPU/s
+    const areaRatio = geo.Ri > 224 ? (geo.Ri / 224) * (geo.Ri / 224) : 1;
+    const step = (0.65 * areaRatio) / Math.max(0.6, QS);
+    if (geo.key !== key || motion >= step) {
       const a = performance.now();
       renderFrame(geo, cfg, lvl, t);
       lastRenderMs = performance.now() - a;
@@ -878,7 +894,7 @@ export function drawSphere(
     lastRi = geo.Ri;
     let rv = revealAt.get(kind);
     if (rv === undefined) revealAt.set(kind, (rv = now));
-    const reveal = clamp((now - rv) / 700, 0, 1);
+    const reveal = clamp((now - rv) / 420, 0, 1);
     const s = r / geo.Ri;
     const half = geo.S * 0.5 * s;
     if (reveal < 1) drawPlaceholder(ctx, kind, cx, cy, r);

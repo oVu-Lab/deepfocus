@@ -1498,7 +1498,7 @@ export default function SpaceCanvas({
       if (dest.renderKind === "belt") {
         drawBelt(vr, clamp(r / beltRef, 0, 1) * beltScale, alpha);
       } else if (dest.renderKind === "sphere" && dest.solBodyId && dest.solBodyId !== "belt") {
-        drawSphere(ctx, dest.solBodyId, x, y, r, tt, alpha);
+        drawSphere(ctx, dest.solBodyId, x, y, r, tt, alpha, eco);
       } else {
         drawExoticBody(ctx, dest, x, y, r, tt, alpha, eco, red);
       }
