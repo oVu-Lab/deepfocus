@@ -450,7 +450,7 @@ export function PhaseChronometer({
         onPointerDown={handlePointerDown}
         onClickCapture={handleClickCapture}
         style={floatingStyle}
-        className={`chrono-shell chrono-chassis fixed z-20 flex cursor-grab select-none touch-none items-center gap-1.5 rounded-full border border-[#615241]/80 bg-gradient-to-b from-[#332c24] to-[#1e1a15] py-1 pl-2 pr-2 shadow-[0_6px_16px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,232,196,0.14)] ${
+        className={`chrono-shell chrono-chassis fixed z-20 flex cursor-grab select-none touch-none items-center gap-1.5 rounded-full border border-[#756147]/80 bg-gradient-to-b from-[#332c24] to-[#1c1814] py-1 pl-2 pr-2 shadow-[0_6px_14px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(248,224,182,0.16)] ${
           anchorPos ? "" : "bottom-2.5 left-3 md:bottom-3.5 md:left-4"
         }`}
       >
@@ -542,15 +542,21 @@ export function PhaseChronometer({
     >
       {/* Sculpted Bakelite & Aged-Brass Desk Instrument Chassis (compact ~224–238px wide) */}
       <div
-        className="chrono-chassis relative w-[224px] overflow-hidden rounded-[14px] border bg-gradient-to-br from-[#3b332a] via-[#28231d] to-[#191613] p-[7px] transition-colors duration-300 md:w-[238px]"
+        className="chrono-chassis relative w-[224px] overflow-hidden rounded-[13px] border bg-gradient-to-br from-[#373028] via-[#25201b] to-[#171411] p-[7px] transition-colors duration-300 md:w-[238px]"
         style={{
           borderColor: highUrgency
-            ? `rgba(246, 198, 126, ${(0.45 + urgency * 0.35).toFixed(2)})`
-            : "rgba(var(--planet-rim), 0.32)",
+            ? `rgba(246, 198, 126, ${(0.46 + urgency * 0.34).toFixed(2)})`
+            : "rgba(216, 178, 127, 0.34)",
           boxShadow:
-            "inset 0 1px 0 rgba(var(--planet-rim), 0.22), inset 0 -2px 6px rgba(0,0,0,0.65), 0 10px 24px rgba(0,0,0,0.68), 0 0 24px rgba(var(--planet-glow), 0.08)",
+            "inset 0 1px 0 rgba(248, 224, 182, 0.16), inset 0 -2px 5px rgba(0,0,0,0.62), 0 10px 22px rgba(0,0,0,0.62)",
         }}
       >
+        {/* Fine machined brass top specular hairline echoing the console sill */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-[#e8c892]/40 to-transparent"
+        />
+
         {/* Warm right-edge rim catchlight when the cockpit desk lamp is switched ON */}
         {lampOn && (
           <span

@@ -38,8 +38,11 @@ function useReducedMotion() {
 }
 
 export default function App() {
-  const [started, setStarted] = useState(false);
-  const [introGone, setIntroGone] = useState(false);
+  const autostart =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("autostart") === "1";
+  const [started, setStarted] = useState(autostart);
+  const [introGone, setIntroGone] = useState(autostart);
   const [panel, setPanel] = useState<PanelId>(null);
   const [dnd, setDnd] = useState(false);
   const [whisper, setWhisper] = useState({ text: "", key: 0 });

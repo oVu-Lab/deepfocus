@@ -15,9 +15,6 @@ interface HudProps {
   onOpenJournal: () => void;
 }
 
-const hudActionBtn =
-  "pointer-events-auto whitespace-nowrap rounded-[5px] border border-white/[0.14] bg-[#090d14]/65 px-3.5 py-1 text-[11.5px] tracking-[0.14em] text-[#b8c4d0] backdrop-blur-sm transition hover:border-[rgba(var(--planet-rim),0.5)] hover:bg-white/[0.08] hover:text-[#edf2f7] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60";
-
 export function Hud({
   dnd,
   whisper,
@@ -30,7 +27,6 @@ export function Hud({
   const running = useVoyage((s) => s.running);
   const autoPaused = useVoyage((s) => s.autoPaused);
   const secsLeft = useVoyage((s) => Math.ceil(s.remainingMs / 1000));
-  const sp1000 = useVoyage((s) => Math.round(s.sp * 1000));
   const legP1000 = useVoyage((s) => Math.round(s.legP * 1000));
   const showTime = useSave((s) => s.showTime);
   const arrived = useSave((s) => s.arrived);
@@ -48,6 +44,7 @@ export function Hud({
   const shownSecs = phase === "idle" ? idleSecs : secsLeft;
   const paused = phase !== "idle" && !running;
   const cruising = phase === "focus" && running;
+  const resting = phase === "rest";
 
   const clock = useSyncExternalStore(subscribeClock, getClockSnap);
   const todayPlan = dailyPlans[clock.todayKey] ?? emptyDailyPlan();
@@ -61,7 +58,6 @@ export function Hud({
     caption = t.hudToTarget(paused, targetText.name, fmtKmLocalized(remainKm, lang));
   } else caption = t.hudResting(paused, originText.station);
 
-  const progress = phase === "idle" ? 0 : sp1000 / 1000;
   const mainLabel = phase === "idle" ? t.btnLaunch : running ? t.btnPause : t.btnResume;
 
   const toggleTime = () => updateSave({ showTime: !showTime });
@@ -84,112 +80,165 @@ export function Hud({
 
   return (
     <div
-      className={`hud-text pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center px-3 text-center transition-opacity duration-700 max-[700px]:bottom-2 ${
+      className={`hud-text pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center px-3 text-center transition-opacity duration-700 max-[700px]:bottom-1.5 ${
         ceremonyOpen ? "opacity-0" : cruising && !dnd ? "hud-cruise-calm" : "opacity-100"
       }`}
       aria-hidden={ceremonyOpen}
     >
       {/* Poetic whisper line */}
-      <div className="relative mb-1 h-5 w-full">
+      <div className="relative mb-0.5 h-5 w-full">
         {whisper.text && !dnd && !ceremonyOpen && (
-          <div key={whisper.key} className="whisper absolute inset-x-0 bottom-0 mx-auto w-full max-w-[540px] text-[12px] leading-snug tracking-[0.06em] text-[#e0caa6]">
+          <div key={whisper.key} className="whisper absolute inset-x-0 bottom-0 mx-auto w-full max-w-[540px] text-[12px] leading-snug tracking-[0.06em] text-[#e5cfa8]">
             {whisper.text}
           </div>
         )}
       </div>
 
-      {/* Hairline brass telemetry anchor */}
+      {/* Unboxed hairline brass ritual anchor (zero pill clutter, zero backdrop blur) */}
       {!dnd && !ceremonyOpen && anchor && anchorText && (
         <button
           type="button"
           onClick={onOpenJournal}
-          className={`pointer-events-auto mb-1.5 inline-flex max-w-[min(520px,90vw)] items-center gap-2 rounded-[5px] border px-2.5 py-0.5 text-left text-[11px] leading-snug backdrop-blur-sm transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/60 ${
+          className={`group pointer-events-auto mb-0.5 inline-flex max-w-[min(480px,88vw)] items-center gap-2 px-1.5 py-0.5 text-left text-[11px] leading-snug transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/60 ${
             anchor.kind === "emergency"
-              ? "border-[#8fb0c9]/35 bg-[#0a131c]/75 text-[#c5e0f4]"
-              : "border-[#d8b27f]/28 bg-[#0c1016]/72 text-[#dfd0b7]"
+              ? "text-[#b8daf0] hover:text-[#e0f2ff]"
+              : "text-[#e3d2b4]/92 hover:text-[#fff0d2]"
           }`}
         >
           <span
-            className={`shrink-0 whitespace-nowrap font-mono-tech text-[9.5px] uppercase tracking-[0.12em] ${
-              anchor.kind === "emergency" ? "text-[#9ccce8]" : "text-[#d8b27f]"
+            aria-hidden="true"
+            className="hidden h-px w-5 shrink-0 bg-gradient-to-r from-transparent to-[#d8b27f]/55 sm:block"
+          />
+          <svg viewBox="0 0 8 8" className="h-2 w-2 shrink-0" aria-hidden="true">
+            <path
+              d="M4 0.4 L5.2 2.8 L7.6 4 L5.2 5.2 L4 7.6 L2.8 5.2 L0.4 4 L2.8 2.8 Z"
+              fill={anchor.kind === "emergency" ? "#9ccce8" : "#e5c38b"}
+              opacity="0.95"
+            />
+          </svg>
+          <span
+            className={`shrink-0 whitespace-nowrap font-mono-tech text-[9.5px] tracking-[0.1em] ${
+              anchor.kind === "emergency" ? "text-[#9ccce8]" : "text-[#e5c38b]"
             }`}
           >
             {anchorTag}
           </span>
-          <span className="h-2.5 w-px shrink-0 bg-white/15" aria-hidden="true" />
-          <span className="truncate">{anchorText}</span>
+          <span className="shrink-0 text-[#d8b27f]/50" aria-hidden="true">
+            ·
+          </span>
+          <span className="truncate underline-offset-4 group-hover:underline">{anchorText}</span>
+          <span
+            aria-hidden="true"
+            className="hidden h-px w-5 shrink-0 bg-gradient-to-l from-transparent to-[#d8b27f]/55 sm:block"
+          />
         </button>
       )}
 
-      {/* Quiet route caption */}
-      {!dnd && (
+      {/* Clean Centered Horizon Timer & Route Telemetry */}
+      <div className="relative flex flex-col items-center">
+        {/* Subtle zero-blur radial scrim keeping clock & caption crisp over bright planets */}
         <div
-          className={`hud-caption mb-0.5 text-[11px] text-[#a5b7c8]/75 ${
-            lang === "en" ? "tracking-[0.14em]" : "tracking-[0.22em]"
-          }`}
-        >
-          {caption}
-        </div>
-      )}
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-x-10 -inset-y-2 bg-[radial-gradient(ellipse_70%_80%_at_50%_55%,rgba(4,8,16,0.58)_0%,rgba(5,9,18,0.22)_58%,transparent_82%)]"
+        />
 
-      {/* Minimalized click-to-hide horizon readout (chronometer holds full Nixie control) */}
-      <div className="flex items-center justify-center gap-3">
         <button
+          type="button"
           onClick={toggleTime}
           aria-label={showTime ? t.hideTime : t.showTime}
           title={showTime ? t.hideTime : t.showTime}
-          className={`pointer-events-auto rounded-[4px] px-2.5 py-0.5 font-mono-tech font-normal tabular-nums text-[#d8e3ed] transition-opacity duration-700 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fb0c9]/40 ${
-            dnd ? "opacity-[0.22] hover:opacity-[0.34]" : showTime ? "opacity-[0.66] hover:opacity-95" : "opacity-[0.24] hover:opacity-60"
+          className={`relative pointer-events-auto rounded-[5px] px-2.5 py-0.5 font-mono-tech font-normal leading-none tabular-nums text-[#f2f7fc] transition-opacity duration-500 [text-shadow:0_2px_12px_rgba(2,5,10,0.98)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e2c088]/65 ${
+            dnd
+              ? "opacity-[0.22] hover:opacity-[0.38]"
+              : showTime
+                ? "opacity-[0.95] hover:opacity-100"
+                : "opacity-[0.28] hover:opacity-65"
           }`}
-          style={{ fontSize: "clamp(18px, 3.2vmin, 25px)", letterSpacing: "0.14em" }}
+          style={{ fontSize: "clamp(19px, 3.2vmin, 25px)", letterSpacing: "0.14em" }}
         >
           {showTime || dnd ? fmtClock(shownSecs) : <span className="text-[11px] tracking-[0.32em]">· · ·</span>}
         </button>
+
+        {/* Quiet route telemetry caption */}
+        {!dnd && (
+          <div
+            className={`hud-caption relative mt-1 text-[10.5px] text-[#c8d8e8]/90 [text-shadow:0_1px_8px_rgba(2,5,10,0.98)] ${
+              lang === "en" ? "tracking-[0.12em]" : "tracking-[0.18em]"
+            }`}
+          >
+            {caption}
+          </div>
+        )}
       </div>
 
-      {/* Slender planet-tinted horizon progress filament */}
-      <div className={`mt-1 h-[1.5px] w-[min(170px,42vw)] overflow-hidden bg-white/[0.08] transition-opacity duration-700 ${dnd ? "opacity-40" : "opacity-100"}`}>
-        <div
-          className="h-full"
-          style={{
-            width: `${progress * 100}%`,
-            background: "linear-gradient(90deg, rgba(var(--planet-rim), 0.35), rgba(var(--planet-rim), 0.92))",
-            boxShadow: "0 0 10px rgba(var(--planet-rim), 0.55)",
-            transition: "width .6s linear",
-          }}
-        />
-      </div>
-
-      {/* Primary cruise controls + Dock + contextual rest actions */}
+      {/* Unified Sculpted Brass & Obsidian Instrument Controls flanked by hairline brass filigrees */}
       {!dnd && !ceremonyOpen && (
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-          <button className={hudActionBtn} onClick={() => voyage.toggle()}>
-            {mainLabel}
+        <div className="relative mt-1.5 flex flex-wrap items-center justify-center gap-2">
+          <span
+            aria-hidden="true"
+            className="hidden h-px w-8 bg-gradient-to-r from-transparent to-[#d8b27f]/45 sm:block"
+          />
+
+          <button
+            type="button"
+            onClick={() => voyage.toggle()}
+            className={`hud-key ${
+              phase === "idle" || paused
+                ? "hud-key-brass"
+                : resting
+                  ? "hud-key-port"
+                  : "hud-key-cruise"
+            }`}
+          >
+            {running ? (
+              <svg viewBox="0 0 10 10" className="h-2.5 w-2.5 shrink-0 fill-current opacity-85" aria-hidden="true">
+                <rect x="2" y="1.6" width="2.1" height="6.8" rx="0.5" />
+                <rect x="5.9" y="1.6" width="2.1" height="6.8" rx="0.5" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 10 10" className="h-2.5 w-2.5 shrink-0 fill-current opacity-90" aria-hidden="true">
+                <path d="M2.2 1.4 L8.6 5 L2.2 8.6 Z" />
+              </svg>
+            )}
+            <span>{mainLabel}</span>
           </button>
+
           {phase === "rest" && (
-            <button className={hudActionBtn} onClick={() => voyage.skipRest()}>
+            <button
+              type="button"
+              className="hud-key hud-key-secondary"
+              onClick={() => voyage.skipRest()}
+            >
               {t.btnSkipRest}
             </button>
           )}
+
           {phase !== "idle" && (
             <button
-              className={hudActionBtn}
+              type="button"
+              className="hud-key hud-key-secondary"
               title={t.btnDockTitle}
               onClick={() => voyage.stop()}
             >
               {t.btnDock}
             </button>
           )}
+
           {phase === "rest" && canAddTakeaway && onOpenTakeaway && (
             <button
               type="button"
               onClick={onOpenTakeaway}
-              className="pointer-events-auto inline-flex items-center gap-1 whitespace-nowrap rounded-[5px] border border-[#d8b27f]/35 bg-[#0c1016]/70 px-2.5 py-1 text-[11px] tracking-[0.06em] text-[#e0c49a] transition hover:border-[#e6c58f]/65 hover:bg-[#d8b27f]/14"
+              className="hud-key hud-key-note"
             >
               <span aria-hidden="true">✎</span>
               <span>{t.hudAddTakeaway}</span>
             </button>
           )}
+
+          <span
+            aria-hidden="true"
+            className="hidden h-px w-8 bg-gradient-to-l from-transparent to-[#d8b27f]/45 sm:block"
+          />
         </div>
       )}
     </div>
