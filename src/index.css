@@ -155,6 +155,7 @@ button:disabled {
   border-radius: inherit;
   pointer-events: none;
   contain: strict;
+  container-type: size;
 }
 
 .shooting-star-anchor {
@@ -267,6 +268,107 @@ button:disabled {
   opacity: 0.55;
   will-change: transform, opacity;
   animation: nebula-spine-glimmer var(--nt-dur, 17s) ease-in-out forwards;
+}
+
+/* 罕见游荡黑洞引力透镜预烘焙叠层（纯 transform/opacity 合成，零 filter 开销） */
+.blackhole-event {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: blackhole-event-drift var(--bh-dur, 21s) linear forwards;
+}
+
+.blackhole-event-ring {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  mix-blend-mode: screen;
+  opacity: 0.78;
+  will-change: transform;
+  animation: blackhole-caustic-spin var(--bh-dur, 21s) linear forwards;
+}
+
+.blackhole-event-tag {
+  position: absolute;
+  left: 50%;
+  top: 78%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  color: rgba(244, 214, 166, 0.82);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+}
+
+/* ============ 冥王星日球层交互式跃迁叠层（纯 transform/opacity，空闲期零 DOM） ============ */
+.warp-threshold-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(232, 198, 138, 0.38);
+  background: rgba(8, 13, 22, 0.76);
+  color: #f3e4c6;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.22s ease, border-color 0.22s ease, background-color 0.22s ease;
+}
+
+.warp-threshold-btn:hover {
+  transform: translateY(-1px) scale(1.02);
+  border-color: rgba(246, 216, 158, 0.72);
+  background: rgba(14, 21, 34, 0.84);
+}
+
+.warp-threshold-btn:active {
+  transform: scale(0.985);
+}
+
+.warp-threshold-ring {
+  transform: rotate(-90deg);
+}
+
+.warp-threshold-progress {
+  transition: stroke-dashoffset 0.12s linear;
+}
+
+.warp-active-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: var(--console-h);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 68px 20px 84px;
+  pointer-events: auto;
+  cursor: crosshair;
+  user-select: none;
+  animation: warp-overlay-fade 0.35s ease-out both;
+}
+
+.warp-telemetry-bar {
+  width: 240px;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.warp-telemetry-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: 0% 50%;
+  background: linear-gradient(90deg, rgba(164, 214, 255, 0.9), rgba(248, 220, 158, 0.98));
+  will-change: transform;
+  animation: warp-progress-sweep var(--warp-dur, 3600ms) linear forwards;
 }
 
 /* ============ 顶栏 ============ */
@@ -1716,6 +1818,54 @@ button:disabled {
   }
 }
 
+@keyframes blackhole-event-drift {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(0.88);
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate3d(calc(-50% + var(--bh-dx, 18%) * 0.5), calc(-50% + var(--bh-dy, 0%) * 0.5), 0) scale(1.04);
+    opacity: 0.96;
+  }
+  78% {
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate3d(calc(-50% + var(--bh-dx, 18%)), calc(-50% + var(--bh-dy, 0%)), 0) scale(0.9);
+    opacity: 0;
+  }
+}
+
+@keyframes blackhole-caustic-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(28deg);
+  }
+}
+
+@keyframes warp-overlay-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes warp-progress-sweep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 @keyframes nebula-veil-drift {
   0% {
     transform: translate3d(-4%, 4%, 0) rotate(-3deg) scale(0.95);
@@ -1872,6 +2022,9 @@ button:disabled {
 .app[data-reduced="true"] .nebula-trail,
 .app[data-reduced="true"] .nebula-trail-veil,
 .app[data-reduced="true"] .nebula-trail-spine,
+.app[data-reduced="true"] .blackhole-event,
+.app[data-reduced="true"] .blackhole-event-ring,
+.app[data-reduced="true"] .warp-telemetry-fill,
 .app[data-reduced="true"] .cabin-mote,
 .app[data-reduced="true"] .radio-vu-bar,
 .app[data-reduced="true"] .arrival-lens-sweep,

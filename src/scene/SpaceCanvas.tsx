@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   CONSTELLATIONS,
   getConsistencyStats,
@@ -11,22 +11,34 @@ import {
   type Destination,
   type SectorId,
 } from "../data/destinations";
-import { getSave } from "../game/save";
-import { voyage } from "../game/voyage";
+import { getSave, useSave } from "../game/save";
+import { useVoyage, voyage } from "../game/voyage";
 import { UI } from "../i18n";
+import {
+  deflectStarAroundLens,
+  getActiveBlackHoleEvent,
+  sampleBlackHoleEventState,
+  type SampledBlackHoleEvent,
+} from "./blackHoleEvent";
 import { drawRock, drawSphere, makeRocks, rng } from "./bodyDraw";
-import { drawExoticBody } from "./exoticDraw";
+import { drawExoticBody, getPrebakedBlackHoleEventAssets } from "./exoticDraw";
 
 const TAU = Math.PI * 2;
+// Precompute cos/sin once at module load to eliminate 112 trig calls per frame during warp jumps
 const WARP_RAYS = (() => {
   const R = rng(317);
-  return Array.from({ length: 42 }, (_, i) => ({
-    ang: (i / 42) * TAU + (R() - 0.5) * 0.14,
-    phase: R(),
-    speed: 0.72 + R() * 0.65,
-    warm: i % 3 === 0,
-    inner: 0.06 + R() * 0.18,
-  }));
+  return Array.from({ length: 56 }, (_, i) => {
+    const ang = (i / 56) * TAU + (R() - 0.5) * 0.12;
+    return {
+      ang,
+      ca: Math.cos(ang),
+      sa: Math.sin(ang),
+      phase: R(),
+      speed: 0.72 + R() * 0.75,
+      tier: i % 5 === 0 ? 2 : i % 3 === 0 ? 1 : 0, // 0: cool sapphire, 1: warm brass, 2: blazing white core
+      inner: 0.04 + R() * 0.18,
+    };
+  });
 })();
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -41,12 +53,14 @@ export interface ConstellationPulseReq {
 
 interface Props {
   windowRef: React.RefObject<HTMLDivElement | null>;
+  started?: boolean;
   reduced: boolean;
   dnd: boolean;
   selectedConstellationId: string | null;
   pulseConstellation: ConstellationPulseReq | null;
   onPoke: (kind: "rock" | "station") => void;
   onSelectConstellation: (id: string | null) => void;
+  onEngageWarp?: (gate: "heliopause" | "horizon") => void;
 }
 
 interface Star {
@@ -535,12 +549,14 @@ function distToSegSq(px: number, py: number, x1: number, y1: number, x2: number,
 
 export default function SpaceCanvas({
   windowRef,
+  started = true,
   reduced,
   dnd,
   selectedConstellationId,
   pulseConstellation,
   onPoke,
   onSelectConstellation,
+  onEngageWarp,
 }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const propsRef = useRef({
@@ -559,6 +575,81 @@ export default function SpaceCanvas({
       onSelectConstellation,
     };
   });
+
+  // Interactive warp-jump surge state kept in ref for ZERO React re-renders per frame
+  const warpInteractRef = useRef<{
+    boost: number;
+    pulses: { startAt: number; nx: number; ny: number }[];
+  }>({ boost: 0, pulses: [] });
+
+  const lang = useSave((s) => s.lang);
+  const currentDestId = useSave((s) => s.currentDestId);
+  const unlockedSectors = useSave((s) => s.unlockedSectors);
+  const phase = useVoyage((s) => s.phase);
+  const warping = useVoyage((s) => s.warping);
+  const warpGate = useVoyage((s) => s.warpGate);
+  const warpTargetSector = useVoyage((s) => s.warpTargetSector);
+
+  // Interactive press-to-charge or click-to-ignite state for the Pluto Heliopause threshold button
+  const [holdCharge, setHoldCharge] = useState(0);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdStartedAtRef = useRef<number>(0);
+
+  const clearHold = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearInterval(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdStartedAtRef.current = 0;
+    setHoldCharge(0);
+  }, []);
+
+  useEffect(() => () => clearHold(), [clearHold]);
+
+  const firePlutoWarp = useCallback(() => {
+    clearHold();
+    warpInteractRef.current.boost = 1.15;
+    warpInteractRef.current.pulses.push({ startAt: performance.now(), nx: 0.5, ny: 0.45 });
+    if (onEngageWarp) {
+      onEngageWarp("heliopause");
+    } else {
+      voyage.triggerWarp("exo_proxima", { gate: "heliopause", reduced });
+    }
+  }, [clearHold, onEngageWarp, reduced]);
+
+  const onThresholdPointerDown = useCallback(() => {
+    holdStartedAtRef.current = performance.now();
+    setHoldCharge(0.18);
+    if (holdTimerRef.current !== null) window.clearInterval(holdTimerRef.current);
+    holdTimerRef.current = window.setInterval(() => {
+      const elapsed = performance.now() - holdStartedAtRef.current;
+      const pct = clamp(elapsed / 520, 0, 1);
+      setHoldCharge(pct);
+      if (pct >= 1) {
+        firePlutoWarp();
+      }
+    }, 45);
+  }, [firePlutoWarp]);
+
+  const onThresholdPointerUp = useCallback(() => {
+    const heldMs = performance.now() - holdStartedAtRef.current;
+    // Quick click OR completed hold both immediately trigger the Pluto threshold warp jump
+    if (heldMs > 0) {
+      firePlutoWarp();
+    } else {
+      clearHold();
+    }
+  }, [firePlutoWarp, clearHold]);
+
+  const onWarpOverlayPointerDown = useCallback((ev: React.PointerEvent<HTMLDivElement>) => {
+    const rect = ev.currentTarget.getBoundingClientRect();
+    const nx = rect.width > 0 ? clamp((ev.clientX - rect.left) / rect.width, 0.12, 0.88) : 0.5;
+    const ny = rect.height > 0 ? clamp((ev.clientY - rect.top) / rect.height, 0.14, 0.86) : 0.45;
+    const st = warpInteractRef.current;
+    st.boost = Math.min(1.6, st.boost + 0.85);
+    st.pulses.push({ startAt: performance.now(), nx, ny });
+    if (st.pulses.length > 3) st.pulses.shift();
+  }, []);
 
   const externalPulseRef = useRef<{ idx: number; key: number; celebration: boolean } | null>(null);
   useEffect(() => {
@@ -902,7 +993,16 @@ export default function SpaceCanvas({
       }
     };
 
-    const drawStars = (vr: VR, fullViewport: boolean) => {
+    // Reusable output struct for zero-allocation Einstein star-lensing during Black Hole events
+    const lensOut = { x: 0, y: 0, boost: 1 };
+
+    const drawStars = (
+      vr: VR,
+      fullViewport: boolean,
+      bhState: SampledBlackHoleEvent | null,
+      bhX: number,
+      bhY: number
+    ) => {
       const minX = fullViewport ? -16 : vr.x - 16;
       const maxX = fullViewport ? W + 16 : vr.x + vr.w + 16;
       const minY = fullViewport ? -16 : vr.y - 16;
@@ -930,15 +1030,21 @@ export default function SpaceCanvas({
         maxY
       );
 
-      // MID：光学星点贴图，带柔和闪烁与真实明暗对比
+      // MID：光学星点贴图，带柔和闪烁与真实明暗对比（游荡黑洞事件期间自动施加热成本为零的爱因斯坦引力透镜偏折）
       const midOx = -drift * 0.0011 - par.x * 0.03;
       const midOy = drift * 0.000275 - par.y * 0.03;
       for (let i = 0; i < MID.length; i++) {
         const s = MID[i];
-        const x = frac(s.x + midOx) * W;
-        const y = frac(s.y + midOy) * H;
+        let x = frac(s.x + midOx) * W;
+        let y = frac(s.y + midOy) * H;
         if (x < minX || x > maxX || y < minY || y > maxY) continue;
-        ctx.globalAlpha = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
+        let boost = 1;
+        if (bhState && deflectStarAroundLens(x, y, bhX, bhY, bhState.einsteinR, bhState.alpha, lensOut)) {
+          x = lensOut.x;
+          y = lensOut.y;
+          boost = lensOut.boost;
+        }
+        ctx.globalAlpha = Math.min(1, s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph)) * boost);
         const dsz = s.size * 2.15;
         ctx.drawImage(starDots[s.c], x - dsz * 0.5, y - dsz * 0.5, dsz, dsz);
       }
@@ -948,10 +1054,16 @@ export default function SpaceCanvas({
       const nearOy = drift * 0.00065 - par.y * 0.048;
       for (let i = 0; i < NEAR.length; i++) {
         const s = NEAR[i];
-        const x = frac(s.x + nearOx) * W;
-        const y = frac(s.y + nearOy) * H;
+        let x = frac(s.x + nearOx) * W;
+        let y = frac(s.y + nearOy) * H;
         if (x < minX || x > maxX || y < minY || y > maxY) continue;
-        const a = s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph));
+        let boost = 1;
+        if (bhState && deflectStarAroundLens(x, y, bhX, bhY, bhState.einsteinR, bhState.alpha, lensOut)) {
+          x = lensOut.x;
+          y = lensOut.y;
+          boost = lensOut.boost;
+        }
+        const a = Math.min(1, s.a * (0.7 + 0.3 * Math.sin(tt * s.tw + s.ph)) * boost);
         ctx.globalAlpha = a * 0.48;
         const gs = s.size * 8.5;
         ctx.drawImage(s.warm ? glowWarm : glowCool, x - gs / 2, y - gs / 2, gs, gs);
@@ -1504,13 +1616,87 @@ export default function SpaceCanvas({
       }
     };
 
-    /** Single-path batched interstellar warp streaks + central luminance aperture (zero per-streak gradients) */
-    const drawWarpStreaks = (vr: VR, warpPhase: number, targetSector: SectorId | null, red: boolean) => {
+    /**
+     * Transient Rogue Black Hole Event renderer using strictly 2 pre-baked offscreen sprites
+     * layered back-disk → event horizon → front-disk so the equatorial plasma ribbon slices across the shadow.
+     * Zero runtime pixel loops, zero ctx.filter, zero per-frame gradient allocations.
+     */
+    const drawBlackHoleEvent = (
+      bh: SampledBlackHoleEvent,
+      bhX: number,
+      bhY: number,
+      eco: boolean,
+      red: boolean
+    ) => {
+      const assets = getPrebakedBlackHoleEventAssets(bh.palette, eco);
+      const baseDraw = bh.radiusPx * 2.55;
+      const baseHalf = baseDraw * 0.5;
+      const diskDraw = bh.radiusPx * 3.25;
+      const diskHalf = diskDraw * 0.5;
+      const spin = red ? 0 : tt * 0.34;
+
+      ctx.save();
+      ctx.translate(bhX, bhY);
+      ctx.rotate(bh.tilt);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+
+      // 1. Back half of pre-baked rotating accretion disk (behind the event horizon)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-diskHalf, -diskHalf, diskDraw, diskHalf);
+      ctx.clip();
+      ctx.scale(1, 0.27);
+      ctx.rotate(spin);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = bh.alpha * 0.78;
+      ctx.drawImage(assets.disk, -diskHalf, -diskHalf, diskDraw, diskDraw);
+      ctx.restore();
+
+      // 2. Pre-baked obsidian event horizon + sharp photon ring + lensed Einstein arches
+      ctx.globalAlpha = bh.alpha * 0.96;
+      ctx.drawImage(assets.base, -baseHalf, -baseHalf, baseDraw, baseDraw);
+
+      // 3. Front half of pre-baked rotating accretion disk slicing across the dark event horizon
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-diskHalf, 0, diskDraw, diskHalf);
+      ctx.clip();
+      ctx.scale(1, 0.27);
+      ctx.rotate(spin);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = bh.alpha * 0.96;
+      ctx.drawImage(assets.disk, -diskHalf, -diskHalf, diskDraw, diskDraw);
+      ctx.restore();
+
+      ctx.restore();
+    };
+
+    /**
+     * Interactive pointer-steered star-streak warp tunnel (Pluto Heliopause & Horizon breaches).
+     * Uses precomputed trig tables + strictly 3 batched paths (zero per-streak gradients, zero ctx.filter).
+     */
+    const drawWarpStreaks = (
+      vr: VR,
+      warpPhase: number,
+      targetSector: SectorId | null,
+      warpGate: "heliopause" | "horizon" | null,
+      red: boolean,
+      dt: number,
+      nowMs: number
+    ) => {
       const w = Math.sin(clamp(warpPhase, 0, 1) * Math.PI);
       if (w <= 0.01) return;
-      const cx = vr.x + vr.w * 0.5;
-      const cy = vr.y + vr.h * 0.45;
-      const maxDist = Math.hypot(vr.w, vr.h) * 0.68;
+
+      const wi = warpInteractRef.current;
+      wi.boost *= Math.exp(-dt * 3.8);
+      if (wi.boost < 0.005) wi.boost = 0;
+
+      // Pointer-steered vanishing point using existing parallax (0 extra listeners)
+      const cx = vr.x + vr.w * (0.5 + (red ? 0 : par.x * 0.14));
+      const cy = vr.y + vr.h * (0.45 + (red ? 0 : par.y * 0.11));
+      const maxDist = Math.hypot(vr.w, vr.h) * 0.72;
+      const boostScale = 1 + wi.boost * 0.42;
 
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
@@ -1527,52 +1713,98 @@ export default function SpaceCanvas({
         return;
       }
 
-      // Cool starlight rays (single batched path)
       ctx.lineCap = "round";
+
+      // Pass 1: Cool sapphire / heliopause lavender star streaks (single batched path)
       ctx.strokeStyle =
         targetSector === "frontier"
-          ? `rgba(206, 186, 248, ${0.68 * w})`
-          : `rgba(182, 224, 255, ${0.72 * w})`;
-      ctx.lineWidth = 1.15 + w * 0.9;
+          ? `rgba(206, 186, 248, ${Math.min(1, (0.68 + wi.boost * 0.2) * w)})`
+          : warpGate === "heliopause"
+            ? `rgba(168, 220, 255, ${Math.min(1, (0.76 + wi.boost * 0.2) * w)})`
+            : `rgba(182, 224, 255, ${Math.min(1, (0.72 + wi.boost * 0.2) * w)})`;
+      ctx.lineWidth = (1.1 + w * 0.85) * (1 + wi.boost * 0.2);
       ctx.beginPath();
       for (let i = 0; i < WARP_RAYS.length; i++) {
         const ray = WARP_RAYS[i];
-        if (ray.warm) continue;
-        const prog = frac(ray.phase + warpPhase * ray.speed * 2.4);
-        const r0 = maxDist * (ray.inner + prog * 0.78);
-        const len = maxDist * (0.08 + w * 0.28 * (0.5 + prog));
+        if (ray.tier !== 0) continue;
+        const prog = frac(ray.phase + warpPhase * ray.speed * 2.55);
+        const r0 = maxDist * (ray.inner + prog * 0.8);
+        const len = maxDist * (0.075 + w * 0.3 * (0.48 + prog)) * boostScale;
         const r1 = r0 + len;
-        const ca = Math.cos(ray.ang);
-        const sa = Math.sin(ray.ang);
-        ctx.moveTo(cx + ca * r0, cy + sa * r0);
-        ctx.lineTo(cx + ca * r1, cy + sa * r1);
+        ctx.moveTo(cx + ray.ca * r0, cy + ray.sa * r0);
+        ctx.lineTo(cx + ray.ca * r1, cy + ray.sa * r1);
       }
       ctx.stroke();
 
-      // Warm brass-gold rays (second single batched path)
-      ctx.strokeStyle = `rgba(248, 214, 152, ${0.62 * w})`;
-      ctx.lineWidth = 1.45 + w * 0.95;
+      // Pass 2: Warm brass-gold Heliopause plasma streaks (second batched path)
+      ctx.strokeStyle = `rgba(248, 214, 152, ${Math.min(1, (0.66 + wi.boost * 0.22) * w)})`;
+      ctx.lineWidth = (1.4 + w * 0.95) * (1 + wi.boost * 0.22);
       ctx.beginPath();
       for (let i = 0; i < WARP_RAYS.length; i++) {
         const ray = WARP_RAYS[i];
-        if (!ray.warm) continue;
-        const prog = frac(ray.phase + warpPhase * ray.speed * 2.1);
-        const r0 = maxDist * (ray.inner + prog * 0.72);
-        const len = maxDist * (0.07 + w * 0.25 * (0.45 + prog));
+        if (ray.tier !== 1) continue;
+        const prog = frac(ray.phase + warpPhase * ray.speed * 2.25);
+        const r0 = maxDist * (ray.inner + prog * 0.74);
+        const len = maxDist * (0.07 + w * 0.27 * (0.45 + prog)) * boostScale;
         const r1 = r0 + len;
-        const ca = Math.cos(ray.ang);
-        const sa = Math.sin(ray.ang);
-        ctx.moveTo(cx + ca * r0, cy + sa * r0);
-        ctx.lineTo(cx + ca * r1, cy + sa * r1);
+        ctx.moveTo(cx + ray.ca * r0, cy + ray.sa * r0);
+        ctx.lineTo(cx + ray.ca * r1, cy + ray.sa * r1);
       }
       ctx.stroke();
+
+      // Pass 3: Blazing foreground white-core hyper-streaks (third batched path)
+      ctx.strokeStyle = `rgba(255, 252, 244, ${Math.min(1, (0.78 + wi.boost * 0.2) * w)})`;
+      ctx.lineWidth = (1.75 + w * 1.15) * (1 + wi.boost * 0.25);
+      ctx.beginPath();
+      for (let i = 0; i < WARP_RAYS.length; i++) {
+        const ray = WARP_RAYS[i];
+        if (ray.tier !== 2) continue;
+        const prog = frac(ray.phase + warpPhase * ray.speed * 3.1);
+        const r0 = maxDist * (ray.inner * 0.75 + prog * 0.84);
+        const len = maxDist * (0.1 + w * 0.34 * (0.52 + prog)) * boostScale;
+        const r1 = r0 + len;
+        ctx.moveTo(cx + ray.ca * r0, cy + ray.sa * r0);
+        ctx.lineTo(cx + ray.ca * r1, cy + ray.sa * r1);
+      }
+      ctx.stroke();
+
+      // Pluto Heliopause threshold breach shock-front ring
+      if (warpGate === "heliopause" && warpPhase > 0.14 && warpPhase < 0.72) {
+        const hp = clamp((warpPhase - 0.14) / 0.58, 0, 1);
+        const ringR = maxDist * (0.08 + smooth(hp) * 0.76);
+        const ringA = Math.sin(hp * Math.PI) * 0.52;
+        ctx.strokeStyle = `rgba(246, 220, 168, ${ringA})`;
+        ctx.lineWidth = 2.2 - hp * 1.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, TAU);
+        ctx.stroke();
+      }
+
+      // Interactive click-to-pulse harmonic shockwave rings
+      for (let i = wi.pulses.length - 1; i >= 0; i--) {
+        const p = wi.pulses[i];
+        const age = (nowMs - p.startAt) / 780;
+        if (age >= 1) {
+          wi.pulses.splice(i, 1);
+          continue;
+        }
+        const px = vr.x + vr.w * p.nx;
+        const py = vr.y + vr.h * p.ny;
+        const pr = maxDist * (0.04 + smooth(age) * 0.56);
+        const pa = (1 - age) * (1 - age) * 0.65 * w;
+        ctx.strokeStyle = `rgba(210, 236, 255, ${pa})`;
+        ctx.lineWidth = 2.1 * (1 - age * 0.65);
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, TAU);
+        ctx.stroke();
+      }
 
       // Central peak aperture bloom across sector switch
-      if (w > 0.35) {
-        const peak = Math.pow((w - 0.35) / 0.65, 1.5);
-        const flash = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxDist * (0.48 + peak * 0.28));
-        flash.addColorStop(0, `rgba(255, 250, 236, ${0.52 * peak})`);
-        flash.addColorStop(0.38, `rgba(226, 206, 168, ${0.22 * peak})`);
+      if (w > 0.32) {
+        const peak = Math.pow((w - 0.32) / 0.68, 1.45);
+        const flash = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxDist * (0.46 + peak * 0.3));
+        flash.addColorStop(0, `rgba(255, 250, 238, ${0.56 * peak})`);
+        flash.addColorStop(0.36, `rgba(226, 206, 168, ${0.24 * peak})`);
         flash.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = flash;
         ctx.fillRect(vr.x, vr.y, vr.w, vr.h);
@@ -2113,7 +2345,16 @@ export default function SpaceCanvas({
         );
       }
 
-      drawStars(vr, !clipped);
+      // Sample rare pre-baked Black Hole event (single branch check when idle = 0 overhead)
+      const bhRaw = !live.warping ? getActiveBlackHoleEvent() : null;
+      const bhState = bhRaw ? sampleBlackHoleEventState(bhRaw, now) : null;
+      const bhX = bhState ? vr.x + vr.w * bhState.nx : 0;
+      const bhY = bhState ? vr.y + vr.h * bhState.ny : 0;
+
+      drawStars(vr, !clipped, bhState, bhX, bhY);
+      if (bhState) {
+        drawBlackHoleEvent(bhState, bhX, bhY, sv.ecoSky, red);
+      }
       drawDust(vr);
       drawFarShip(dt, vr);
 
@@ -2160,7 +2401,7 @@ export default function SpaceCanvas({
       drawStation(vr, e * warpVis, slide);
       drawHero(vr, e * warpVis);
       if (live.warping) {
-        drawWarpStreaks(vr, live.warpPhase, live.warpTargetSector, red);
+        drawWarpStreaks(vr, live.warpPhase, live.warpTargetSector, live.warpGate, red, dt, now);
       }
       hitEnabled = live.phase !== "focus" && !live.warping && e > 0.85;
 
@@ -2341,5 +2582,118 @@ export default function SpaceCanvas({
     };
   }, [windowRef]);
 
-  return <canvas ref={ref} className="absolute inset-0 block h-full w-full" aria-hidden="true" />;
+  const showPlutoThreshold =
+    started && !dnd && !warping && phase !== "focus" && currentDestId === "pluto";
+  const isFirstBreach = !unlockedSectors.includes("expanse");
+  const warpDurMs = reduced ? 1150 : warpGate ? 3600 : 2100;
+  const warpDestLabel =
+    warpTargetSector === "frontier"
+      ? UI[lang].sectorNames.frontier
+      : warpTargetSector === "expanse"
+        ? UI[lang].sectorNames.expanse
+        : UI[lang].sectorNames.sol;
+  const ringCircumference = 2 * Math.PI * 11;
+
+  return (
+    <div className="absolute inset-0">
+      <canvas ref={ref} className="absolute inset-0 block h-full w-full" aria-hidden="true" />
+
+      {/* Interactive Pluto Heliopause Threshold Trigger (mounted ONLY when docked at Pluto) */}
+      {showPlutoThreshold && (
+        <div className="pointer-events-none absolute inset-x-0 top-[68px] z-20 flex justify-center px-4">
+          <button
+            type="button"
+            className="warp-threshold-btn"
+            onPointerDown={onThresholdPointerDown}
+            onPointerUp={onThresholdPointerUp}
+            onPointerLeave={clearHold}
+            onPointerCancel={clearHold}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                firePlutoWarp();
+              }
+            }}
+            aria-label={
+              lang === "zh"
+                ? "穿越冥王星日球层阈值 · 启动星际跃迁"
+                : "Cross Pluto Heliopause Threshold · Engage Interstellar Warp"
+            }
+          >
+            <svg width="26" height="26" viewBox="0 0 26 26" className="warp-threshold-ring shrink-0" aria-hidden="true">
+              <circle cx="13" cy="13" r="11" fill="none" stroke="rgba(232,198,138,0.22)" strokeWidth="1.5" />
+              <circle
+                cx="13"
+                cy="13"
+                r="11"
+                fill="none"
+                stroke="#f6d89e"
+                strokeWidth="1.8"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringCircumference * (1 - Math.max(0.18, holdCharge))}
+                strokeLinecap="round"
+                className="warp-threshold-progress"
+              />
+              <circle cx="13" cy="13" r="2.6" fill="#f6d89e" />
+            </svg>
+            <span className="flex flex-col items-start text-left leading-tight">
+              <span className="font-mono-tech text-[9px] tracking-[0.22em] text-[#d9b67e]/85 uppercase">
+                {lang === "zh"
+                  ? isFirstBreach
+                    ? "冥王星日球层阈值 · 已就绪"
+                    : "日球层跃迁门"
+                  : isFirstBreach
+                    ? "PLUTO HELIOPAUSE THRESHOLD · READY"
+                    : "HELIOPAUSE WARP GATE"}
+              </span>
+              <span className="text-[11.5px] font-medium tracking-[0.06em] text-[#f5ebd8]">
+                {lang === "zh" ? "点击或长按穿越星际 → 近星域" : "Click or Hold to Warp → Local Expanse"}
+              </span>
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Interactive Star-Streak Warp-Jump Transition Overlay (mounted ONLY during active warp) */}
+      {warping && (
+        <div
+          className="warp-active-overlay z-20"
+          role="status"
+          aria-live="polite"
+          onPointerDown={onWarpOverlayPointerDown}
+          style={{ "--warp-dur": `${warpDurMs}ms` } as CSSProperties}
+        >
+          <div className="pointer-events-none flex flex-col items-center gap-2 text-center">
+            <span className="font-mono-tech text-[10px] tracking-[0.34em] text-[#f2d399]/90 uppercase">
+              {warpGate === "heliopause"
+                ? lang === "zh"
+                  ? "日球层跃迁 · 穿越冥王星边界"
+                  : "HELIOPAUSE BREACH · CROSSING PLUTO THRESHOLD"
+                : warpGate === "horizon"
+                  ? lang === "zh"
+                    ? "事件视界跃迁 · 进入深空边疆"
+                    : "EVENT HORIZON BREACH · DEEP FRONTIER"
+                  : lang === "zh"
+                    ? "星际曲速跃迁"
+                    : "INTERSTELLAR WARP TRANSIT"}
+            </span>
+            <span className="font-editorial text-[20px] tracking-[0.14em] text-[#f5efe2]">
+              {warpDestLabel}
+            </span>
+            <div className="warp-telemetry-bar" aria-hidden="true">
+              <div className="warp-telemetry-fill" />
+            </div>
+          </div>
+
+          {!reduced && (
+            <span className="pointer-events-none font-mono-tech text-[9.5px] tracking-[0.24em] text-[#c8daf0]/72 uppercase">
+              {lang === "zh"
+                ? "移动指针偏转星轨 · 点击释放跃迁脉冲"
+                : "MOVE TO STEER STAR STREAKS · CLICK TO PULSE"}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

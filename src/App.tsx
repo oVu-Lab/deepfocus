@@ -86,8 +86,10 @@ export default function App() {
   const litConstellations = useSave((s) => getLitConstellationCount(s.sessions));
   const seenConstellations = useSave((s) => s.seenConstellations);
   const dailyPlans = useSave((s) => s.dailyPlans);
+  const ecoSky = useSave((s) => s.ecoSky);
 
   const phase = useVoyage((s) => s.phase);
+  const warping = useVoyage((s) => s.warping);
   const legStep = useVoyage((s) => Math.round(s.legP * 20) / 20);
 
   const botanicalTier = useMemo(
@@ -304,10 +306,17 @@ export default function App() {
     (gate: "heliopause" | "horizon") => {
       const s = getSave();
       const gateInfo = getSectorGateInfo(s.currentDestId, s.unlockedSectors);
-      if (!gateInfo || gateInfo.gate !== gate) return;
+      let targetDestId = gateInfo && gateInfo.gate === gate ? gateInfo.targetDestId : null;
+      // Allow re-crossing the Pluto Heliopause threshold or Horizon gate interactively anytime when docked there
+      if (!targetDestId && gate === "heliopause" && s.currentDestId === "pluto") {
+        targetDestId = "exo_proxima";
+      } else if (!targetDestId && gate === "horizon" && s.currentDestId === "exo_blackhole") {
+        targetDestId = `drift:${Math.max(1, s.frontierCount + 1)}`;
+      }
+      if (!targetDestId) return;
       setCeremony(null);
       setPanel(null);
-      voyage.triggerWarp(gateInfo.targetDestId, { gate: gateInfo.gate, reduced });
+      voyage.triggerWarp(targetDestId, { gate, reduced });
     },
     [reduced]
   );
@@ -468,18 +477,27 @@ export default function App() {
       <div className="scene-fade">
         <SpaceCanvas
           windowRef={windowRef}
+          started={started}
           reduced={reduced}
           dnd={dnd}
           selectedConstellationId={selectedConstellationId}
           pulseConstellation={pulseConstellation}
           onPoke={onPoke}
           onSelectConstellation={onSelectConstellation}
+          onEngageWarp={handleEngageWarp}
         />
 
-        {/* 舷窗：窗外为 canvas，窗内叠加星球氛围微尘、罕见流星/星云、抵达仪式与极简 HUD */}
+        {/* 舷窗：窗外为 canvas，窗内叠加星球氛围微尘、罕见流星/星云/黑洞透镜、抵达仪式与极简 HUD */}
         <div ref={windowRef} className="scene-window">
           <CabinAtmosphere active={started} dnd={dnd} reduced={reduced} />
-          <CosmicEvents active={started} reduced={reduced} />
+          <CosmicEvents
+            active={started}
+            reduced={reduced}
+            ecoSky={ecoSky}
+            currentDestId={currentDestId}
+            warping={warping}
+            lang={lang}
+          />
           <Hud
             dnd={dnd}
             whisper={whisper}

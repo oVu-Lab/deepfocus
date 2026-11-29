@@ -171,7 +171,9 @@ class Voyage {
       legP: s.legP,
       warping: this.warping,
       warpPhase,
+      warpDurMs: this.warpDurMs,
       warpTargetSector: this.warpTargetSector,
+      warpGate: this.warpGate,
     };
   }
 
@@ -376,12 +378,19 @@ class Voyage {
     );
     const target = getDestination(targetId);
 
-    // If launching across sectors, run a brief scenic warp streak before cruising into focus
+    // If launching across sectors, run the interactive warp-jump star-streak transition
     if (!auto && origin.sector !== target.sector && s.legFrac <= 0.001) {
       const reduced =
         typeof matchMedia !== "undefined" &&
         matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const gate =
+        origin.id === "pluto" && target.sector === "expanse"
+          ? "heliopause"
+          : origin.id === "exo_blackhole" && target.sector === "frontier"
+            ? "horizon"
+            : undefined;
       this.triggerWarp(target.id, {
+        gate,
         autoFocusAfter: true,
         customFocusMin,
         reduced,

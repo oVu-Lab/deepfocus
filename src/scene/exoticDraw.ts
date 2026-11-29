@@ -1118,7 +1118,7 @@ function bakeNebula(dest: Destination, eco: boolean): ExoticSpritePack {
       // Radial cometary knots & sculpted inward-pointing spokes along the inner rim!
       const rayNoise = n1.ridged(ca * 7.5 + 2.1, sa * 7.5 - 1.4, dist * 2.4, 3);
       const knotBand = Math.exp(-Math.pow((dist - 0.42) / 0.16, 2));
-      const knots = Math.pow(rayNoise, 1.8) * knotBand * 0.85;
+      const knots = Math.pow(rayNoise, 2.2) * knotBand * 0.54;
 
       // Hollow central cavity -> bright O-III turquoise ring -> soft lacy falloff
       const cavity = Math.exp(-Math.pow(dist / 0.28, 2)) * 0.34 * (0.6 + 0.4 * cloud);
@@ -1852,3 +1852,206 @@ export function drawExoticBody(
 
   ctx.restore();
 }
+
+/* ======================================================================
+ * Shared Pre-Baked Black Hole Event Assets (Singleton, lazily baked ONCE)
+ * Reused across SpaceCanvas (2 drawImage blits) & CosmicEvents (<img> CSS transform)
+ * ====================================================================== */
+export type BlackHoleEventPalette = "gold" | "violet" | "azure";
+
+export interface PrebakedBlackHoleEventAssets {
+  key: string;
+  size: number;
+  /** Pre-baked obsidian event horizon + photon ring + gravitationally lensed arches */
+  base: HTMLCanvasElement;
+  /** Pre-baked sheared spiral plasma accretion disk (drawn flattened & rotating) */
+  disk: HTMLCanvasElement;
+  /** Pre-baked transparent Einstein caustic bloom PNG data URL for pure CSS GPU compositing */
+  causticDataUrl: string;
+}
+
+const bhEventAssetCache = new Map<string, PrebakedBlackHoleEventAssets>();
+const BH_EVENT_PALETTES: Record<
+  BlackHoleEventPalette,
+  {
+    rim: readonly [number, number, number];
+    glow: readonly [number, number, number];
+    seed: number;
+  }
+> = {
+  gold: { rim: [244, 190, 112], glow: [212, 128, 66], seed: 9103 },
+  violet: { rim: [198, 162, 248], glow: [132, 94, 214], seed: 9209 },
+  azure: { rim: [148, 212, 255], glow: [82, 146, 232], seed: 9311 },
+};
+
+/**
+ * Returns pre-baked offscreen sprites & cached caustic PNG data URL for transient Black Hole events.
+ * Strictly capped to at most 2 cached variants (compact 192px/256px canvases) and baked ONCE on demand.
+ */
+export function getPrebakedBlackHoleEventAssets(
+  palette: BlackHoleEventPalette = "gold",
+  eco = false
+): PrebakedBlackHoleEventAssets {
+  const key = `${palette}:${eco ? "eco" : "hi"}`;
+  const hit = bhEventAssetCache.get(key);
+  if (hit) return hit;
+
+  const size = eco ? 192 : 256;
+  const c = size * 0.5;
+  const spec = BH_EVENT_PALETTES[palette];
+  const rim = spec.rim;
+  const glow = spec.glow;
+  const hotCol: [number, number, number] = [255, 251, 240];
+  const noise = makeNoise3(spec.seed);
+
+  // 1. Pre-baked event horizon + photon ring + lensed Einstein arches
+  const [base, g] = mkCanvas(size);
+  const img = g.createImageData(size, size);
+  const data = img.data;
+  const bhR = size * 0.19;
+
+  for (let iy = 0; iy < size; iy++) {
+    const dy = iy + 0.5 - c;
+    for (let ix = 0; ix < size; ix++) {
+      const dx = ix + 0.5 - c;
+      const dist = Math.hypot(dx, dy);
+      const rNorm = dist / bhR;
+      if (rNorm > 2.55) continue;
+
+      const doppler = clamp(1.16 - (dx / (bhR * 2.2)) * 0.32, 0.65, 1.44);
+      const shadowCov = sstep(bhR - 1.0, bhR + 1.0, dist);
+      const photon1 = Math.exp(-Math.pow((rNorm - 1.03) / 0.038, 2)) * 1.15;
+      const photon2 = Math.exp(-Math.pow((rNorm - 1.11) / 0.068, 2)) * 0.48;
+
+      const ang = Math.atan2(dy, dx);
+      const vertW = Math.pow(Math.abs(Math.sin(ang)), 1.3);
+      const archRad = Math.exp(-Math.pow((rNorm - 1.2) / 0.24, 2)) * sstep(0.98, 1.08, rNorm);
+      const fil = 0.6 + 0.4 * noise.fbm(Math.cos(ang) * 2.2 + rNorm * 3.2, Math.sin(ang) * 2.2, rNorm * 4.5, 2);
+      const lensedArch = archRad * vertW * (dy < 0 ? 1.08 : 0.76) * fil * 0.88;
+      const outerHalo = Math.exp(-Math.pow(Math.max(0, rNorm - 1.05) / 0.66, 1.65)) * 0.32 * (1 - sstep(2.0, 2.52, rNorm));
+
+      const intensity = (photon1 + photon2 + lensedArch + outerHalo) * doppler;
+      const temp = clamp(photon1 * 0.9 + photon2 * 0.45 + lensedArch * 0.62, 0, 1);
+      let lr = glow[0] + (rim[0] - glow[0]) * sstep(0.1, 0.55, temp);
+      let lg = glow[1] + (rim[1] - glow[1]) * sstep(0.1, 0.55, temp);
+      let lb = glow[2] + (rim[2] - glow[2]) * sstep(0.1, 0.55, temp);
+
+      const white = sstep(0.58, 1.08, temp * doppler);
+      lr += (hotCol[0] - lr) * white;
+      lg += (hotCol[1] - lg) * white;
+      lb += (hotCol[2] - lb) * white;
+
+      const extAlpha = clamp(intensity * 0.9, 0, 1);
+      const totalAlpha = Math.max(1 - shadowCov, extAlpha);
+      if (totalAlpha <= 0.005) continue;
+
+      const lum = clamp(intensity, 0, 1.3);
+      const outR = 2 * (1 - shadowCov) + lr * lum * shadowCov + hotCol[0] * photon1 * 0.3 * (1 - shadowCov);
+      const outG = 3 * (1 - shadowCov) + lg * lum * shadowCov + hotCol[1] * photon1 * 0.28 * (1 - shadowCov);
+      const outB = 7 * (1 - shadowCov) + lb * lum * shadowCov + hotCol[2] * photon1 * 0.22 * (1 - shadowCov);
+
+      const o = (iy * size + ix) * 4;
+      data[o] = clamp(outR, 0, 255);
+      data[o + 1] = clamp(outG, 0, 255);
+      data[o + 2] = clamp(outB, 0, 255);
+      data[o + 3] = Math.round(clamp(totalAlpha, 0, 1) * 255);
+    }
+  }
+  g.putImageData(img, 0, 0);
+
+  // 2. Pre-baked sheared spiral accretion plasma disk
+  const [disk, gd] = mkCanvas(size);
+  const dImg = gd.createImageData(size, size);
+  const dData = dImg.data;
+  const rIn = size * 0.16;
+  const rOut = size * 0.49;
+
+  for (let iy = 0; iy < size; iy++) {
+    const dy = iy + 0.5 - c;
+    for (let ix = 0; ix < size; ix++) {
+      const dx = ix + 0.5 - c;
+      const dist = Math.hypot(dx, dy);
+      if (dist < rIn * 0.88 || dist > rOut) continue;
+
+      const f = clamp((dist - rIn) / (rOut - rIn), 0, 1);
+      const theta = Math.atan2(dy, dx);
+      const spiral = theta + Math.log(f + 0.18) * 4.2;
+      const sx = Math.cos(spiral) * (1.7 + f * 2.0);
+      const sy = Math.sin(spiral) * (1.7 + f * 2.0);
+
+      const turb = noise.fbm(sx + 1.9, sy - 1.4, f * 4.8, 3);
+      const streak = noise.ridged(sx * 1.8 - 2.3, sy * 1.8 + 1.8, f * 8.2, 2);
+      const innerEnv = sstep(rIn * 0.9, rIn * 1.08, dist);
+      const outerEnv = Math.pow(1 - f, 1.38);
+      const isco = Math.exp(-Math.pow(f / 0.13, 2)) * 0.82;
+
+      const density = innerEnv * outerEnv * clamp(turb * 0.52 + streak * 0.54 + isco, 0, 1.2);
+      if (density <= 0.012) continue;
+
+      const heat = clamp((1 - f) * 0.82 + streak * 0.34 + isco * 0.6, 0, 1.12);
+      let lr = glow[0] + (rim[0] - glow[0]) * sstep(0.14, 0.62, heat);
+      let lg = glow[1] + (rim[1] - glow[1]) * sstep(0.14, 0.62, heat);
+      let lb = glow[2] + (rim[2] - glow[2]) * sstep(0.14, 0.62, heat);
+
+      const white = sstep(0.68, 1.08, heat);
+      lr += (hotCol[0] - lr) * white;
+      lg += (hotCol[1] - lg) * white;
+      lb += (hotCol[2] - lb) * white;
+
+      const o = (iy * size + ix) * 4;
+      dData[o] = clamp(lr, 0, 255);
+      dData[o + 1] = clamp(lg, 0, 255);
+      dData[o + 2] = clamp(lb, 0, 255);
+      dData[o + 3] = Math.round(clamp(density * 0.88, 0, 1) * 255);
+    }
+  }
+  gd.putImageData(dImg, 0, 0);
+
+  // 3. Pre-baked transparent Einstein caustic shimmer halo (cached once as PNG data URL for CosmicEvents)
+  const [caustic, gc] = mkCanvas(size);
+  gc.save();
+  gc.translate(c, c);
+  const outer = gc.createRadialGradient(0, 0, size * 0.16, 0, 0, size * 0.49);
+  outer.addColorStop(0, "rgba(0,0,0,0)");
+  outer.addColorStop(0.24, rgba(rim, 0.26));
+  outer.addColorStop(0.46, rgba(glow, 0.15));
+  outer.addColorStop(0.75, rgba(glow, 0.04));
+  outer.addColorStop(1, "rgba(0,0,0,0)");
+  gc.fillStyle = outer;
+  gc.beginPath();
+  gc.arc(0, 0, size * 0.49, 0, TAU);
+  gc.fill();
+
+  // Crisp Einstein gravitational caustic ring hairline
+  gc.strokeStyle = rgba(rim, 0.56);
+  gc.lineWidth = 1.35;
+  gc.beginPath();
+  gc.arc(0, 0, size * 0.265, 0, TAU);
+  gc.stroke();
+
+  gc.strokeStyle = rgba(hotCol, 0.34);
+  gc.lineWidth = 0.85;
+  gc.setLineDash([8, 12]);
+  gc.beginPath();
+  gc.arc(0, 0, size * 0.345, 0, TAU);
+  gc.stroke();
+  gc.restore();
+
+  const asset: PrebakedBlackHoleEventAssets = {
+    key,
+    size,
+    base,
+    disk,
+    causticDataUrl: caustic.toDataURL("image/png"),
+  };
+
+  // Cap cache strictly at 2 entries to keep memory minimal
+  bhEventAssetCache.set(key, asset);
+  while (bhEventAssetCache.size > 2) {
+    const oldest = bhEventAssetCache.keys().next().value;
+    if (oldest !== undefined) bhEventAssetCache.delete(oldest);
+    else break;
+  }
+  return asset;
+}
+

@@ -1,8 +1,15 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import type { Lang } from "../i18n";
+import { setActiveBlackHoleEvent, type ActiveBlackHoleEvent } from "../scene/blackHoleEvent";
+import { getPrebakedBlackHoleEventAssets, type BlackHoleEventPalette } from "../scene/exoticDraw";
 
 interface Props {
   active: boolean;
   reduced: boolean;
+  ecoSky?: boolean;
+  currentDestId?: string;
+  warping?: boolean;
+  lang?: Lang;
 }
 
 interface ShootingStarEvent {
@@ -36,6 +43,18 @@ interface NebulaTrailEvent {
   c2: string;
   c3: string;
   spine: string;
+}
+
+interface BlackHoleOverlayEvent {
+  id: number;
+  startX: number; // %
+  startY: number; // %
+  dx: number; // %
+  dy: number; // %
+  sizePx: number;
+  dur: number; // s
+  palette: BlackHoleEventPalette;
+  causticDataUrl: string;
 }
 
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
@@ -110,33 +129,30 @@ const NEBULA_PALETTES = [
   },
 ] as const;
 
+const BH_PALETTES: readonly BlackHoleEventPalette[] = ["gold", "violet", "azure"];
+
 let nextEventId = 1;
 
 function makeShootingStar(): ShootingStarEvent {
   const pal = pick(STAR_PALETTES);
-  // 4 种边缘切入方向，确保流星总是从屏幕边缘现身并迅速横贯视野
   const edge = Math.floor(Math.random() * 4);
   let startX: number;
   let startY: number;
   let angle: number;
 
   if (edge === 0) {
-    // 右上边缘向左下掠过
     startX = rand(58, 102);
     startY = rand(-4, 14);
     angle = rand(140, 166);
   } else if (edge === 1) {
-    // 左上边缘向右下掠过
     startX = rand(-2, 42);
     startY = rand(-4, 14);
     angle = rand(14, 40);
   } else if (edge === 2) {
-    // 右侧边缘向左上/左下疾驰
     startX = 102;
     startY = rand(8, 52);
     angle = rand(152, 174);
   } else {
-    // 左侧边缘向右下疾驰
     startX = -2;
     startY = rand(8, 50);
     angle = rand(8, 28);
@@ -186,13 +202,72 @@ function makeNebulaTrail(): NebulaTrailEvent {
   };
 }
 
+function makeBlackHolePair(
+  ecoSky: boolean,
+  forcedPalette?: BlackHoleEventPalette
+): { canvasEv: ActiveBlackHoleEvent; overlayEv: BlackHoleOverlayEvent } {
+  const id = nextEventId++;
+  const palette = forcedPalette ?? pick(BH_PALETTES);
+  // Keep trajectory in the upper-left / mid-left sky so it complements docked planets on the right
+  const fromLeft = Math.random() < 0.65;
+  const startX = fromLeft ? rand(0.14, 0.24) : rand(0.56, 0.68);
+  const endX = fromLeft ? startX + rand(0.14, 0.22) : startX - rand(0.14, 0.22);
+  const startY = rand(0.2, 0.38);
+  const endY = clampVal(startY + rand(-0.08, 0.08), 0.16, 0.44);
+  const durSec = rand(18, 25);
+  const radiusPx = rand(46, 62);
+  const tilt = rand(-0.28, -0.1);
+
+  const prebaked = getPrebakedBlackHoleEventAssets(palette, ecoSky);
+
+  const canvasEv: ActiveBlackHoleEvent = {
+    id,
+    startAt: performance.now(),
+    durMs: Math.round(durSec * 1000),
+    startX,
+    startY,
+    endX,
+    endY,
+    radiusPx,
+    tilt,
+    palette,
+  };
+
+  const overlayEv: BlackHoleOverlayEvent = {
+    id,
+    startX: startX * 100,
+    startY: startY * 100,
+    dx: (endX - startX) * 100,
+    dy: (endY - startY) * 100,
+    sizePx: Math.round(radiusPx * 3.1),
+    dur: durSec,
+    palette,
+    causticDataUrl: prebaked.causticDataUrl,
+  };
+
+  return { canvasEv, overlayEv };
+}
+
+function clampVal(v: number, a: number, b: number) {
+  return v < a ? a : v > b ? b : v;
+}
+
 /**
- * 罕见随机流星与漫游星云光带（纯 GPU 合成层 CSS 动画：仅驱动 transform 与 opacity）。
+ * 罕见随机流星、漫游星云光带与游荡黑洞引力透镜事件。
+ * 全部采用纯 GPU 合成层 transform/opacity 动画与预烘焙离屏资产：
  * 空闲期零 DOM 节点、零 rAF、零 filter 模糊开销，事件结束后立即卸载。
  */
-export function CosmicEvents({ active, reduced }: Props) {
+export function CosmicEvents({
+  active,
+  reduced,
+  ecoSky = false,
+  currentDestId = "earth",
+  warping = false,
+  lang = "en",
+}: Props) {
   const [star, setStar] = useState<ShootingStarEvent | null>(null);
   const [nebula, setNebula] = useState<NebulaTrailEvent | null>(null);
+  const [blackHole, setBlackHole] = useState<BlackHoleOverlayEvent | null>(null);
 
   // 流星随机调度器（罕见出现，切后台自动静默）
   useEffect(() => {
@@ -268,7 +343,67 @@ export function CosmicEvents({ active, reduced }: Props) {
     };
   }, [active, reduced]);
 
-  if (!star && !nebula) return null;
+  // 罕见游荡黑洞引力透镜事件调度器（预烘焙资产驱动，与 SpaceCanvas 共享零分配坐标）
+  useEffect(() => {
+    if (!active || reduced || warping || currentDestId === "exo_blackhole") {
+      setBlackHole(null);
+      setActiveBlackHoleEvent(null);
+      return;
+    }
+    let spawnTimer = 0;
+    let clearTimer = 0;
+    let disposed = false;
+
+    const triggerBlackHole = (forcedPalette?: BlackHoleEventPalette) => {
+      if (disposed) return;
+      window.clearTimeout(clearTimer);
+      const { canvasEv, overlayEv } = makeBlackHolePair(ecoSky, forcedPalette);
+      setActiveBlackHoleEvent(canvasEv);
+      setBlackHole(overlayEv);
+      clearTimer = window.setTimeout(() => {
+        if (disposed) return;
+        setBlackHole((cur) => {
+          if (cur?.id === overlayEv.id) {
+            setActiveBlackHoleEvent(null);
+            return null;
+          }
+          return cur;
+        });
+        scheduleNext(false);
+      }, canvasEv.durMs + 220);
+    };
+
+    const scheduleNext = (first: boolean) => {
+      if (disposed) return;
+      const delay = first ? rand(24000, 42000) : rand(68000, 125000);
+      spawnTimer = window.setTimeout(() => {
+        if (disposed) return;
+        if (document.hidden) {
+          scheduleNext(false);
+          return;
+        }
+        triggerBlackHole();
+      }, delay);
+    };
+
+    const onManualSpawn = (e: Event) => {
+      const detail = (e as CustomEvent<{ palette?: BlackHoleEventPalette }>).detail;
+      triggerBlackHole(detail?.palette);
+    };
+
+    window.addEventListener("dsf:spawn-blackhole", onManualSpawn);
+    scheduleNext(true);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener("dsf:spawn-blackhole", onManualSpawn);
+      window.clearTimeout(spawnTimer);
+      window.clearTimeout(clearTimer);
+      setActiveBlackHoleEvent(null);
+    };
+  }, [active, reduced, ecoSky, currentDestId, warping]);
+
+  if (!star && !nebula && !blackHole) return null;
 
   return (
     <div className="cosmic-events" aria-hidden="true">
@@ -301,6 +436,45 @@ export function CosmicEvents({ active, reduced }: Props) {
         >
           <span className="nebula-trail-veil" />
           <span className="nebula-trail-spine" />
+        </div>
+      )}
+
+      {blackHole && (
+        <div
+          key={blackHole.id}
+          className="blackhole-event"
+          style={
+            {
+              left: `${blackHole.startX}%`,
+              top: `${blackHole.startY}%`,
+              width: `${blackHole.sizePx}px`,
+              height: `${blackHole.sizePx}px`,
+              "--bh-dx": `${blackHole.dx}cqw`,
+              "--bh-dy": `${blackHole.dy}cqh`,
+              "--bh-dur": `${blackHole.dur}s`,
+            } as CSSProperties
+          }
+          onAnimationEnd={(e) => {
+            if (e.target === e.currentTarget) {
+              setBlackHole((cur) => {
+                if (cur?.id === blackHole.id) {
+                  setActiveBlackHoleEvent(null);
+                  return null;
+                }
+                return cur;
+              });
+            }
+          }}
+        >
+          <img
+            src={blackHole.causticDataUrl}
+            alt=""
+            draggable={false}
+            className="blackhole-event-ring"
+          />
+          <span className="blackhole-event-tag">
+            {lang === "zh" ? "引力透镜 · 游荡奇点" : "GRAVITATIONAL LENS · SINGULARITY"}
+          </span>
         </div>
       )}
 
