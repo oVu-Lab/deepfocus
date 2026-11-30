@@ -3,11 +3,19 @@ import { BODIES } from "../data/bodies";
 import type { StarChartMode } from "../data/constellations";
 import {
   deriveKeepsakes,
+  getBotanicalTier,
   isValidDestinationId,
   parseFrontierIndex,
+  type BotanicalTier,
   type KeepsakeId,
   type SectorId,
 } from "../data/destinations";
+import {
+  getPhenomenon,
+  isPhenomenonId,
+  type PhenomenonId,
+  type PhenomenonRecord,
+} from "../data/phenomena";
 import type { Lang } from "../i18n";
 import { emptyDailyPlan, sanitizeDailyPlan, type DailyPlan } from "./ritual";
 
@@ -99,6 +107,14 @@ export interface SaveData {
   seenJournalGuide: boolean;
   /** 按日期存储的 24 小时航行规程（保留最近 30 天 + 明天） */
   dailyPlans: Record<string, DailyPlan>;
+  /** 已目击与捕获的罕见深空奇观图鉴记录 */
+  phenomena: Partial<Record<PhenomenonId, PhenomenonRecord>>;
+  /** 已在图鉴中查看过的罕见奇观发现数 */
+  seenPhenomena: number;
+  /** 从罕见奇观中凝结的星露（滋养驾驶台植物生长与绽放） */
+  cosmicDew: number;
+  /** 当前生效的驾驶台星辉光晕（由捕获/目击奇观触发，过期自动消散） */
+  starlightAura: { id: PhenomenonId; expiresAt: number } | null;
 }
 
 export const dayKey = (d = new Date()) =>
@@ -139,6 +155,10 @@ function fresh(): SaveData {
     seenConstellations: 1,
     seenJournalGuide: false,
     dailyPlans: {},
+    phenomena: {},
+    seenPhenomena: 0,
+    cosmicDew: 0,
+    starlightAura: null,
   };
 }
 
@@ -208,6 +228,42 @@ function sanitizeTakeaways(raw: unknown): LearningTakeaway[] {
     if (out.length >= MAX_TAKEAWAYS) break;
   }
   return out;
+}
+
+function sanitizePhenomena(raw: unknown): Partial<Record<PhenomenonId, PhenomenonRecord>> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Partial<Record<PhenomenonId, PhenomenonRecord>> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isPhenomenonId(k) || !v || typeof v !== "object") continue;
+    const rec = v as Partial<PhenomenonRecord>;
+    const sighted = Math.round(num(rec.sighted, 0, 0, 99999));
+    const captured = Math.round(num(rec.captured, 0, 0, 99999));
+    if (sighted === 0 && captured === 0) continue;
+    const firstSeenAt =
+      typeof rec.firstSeenAt === "number" && Number.isFinite(rec.firstSeenAt)
+        ? rec.firstSeenAt
+        : Date.now();
+    const lastCapturedAt =
+      typeof rec.lastCapturedAt === "number" && Number.isFinite(rec.lastCapturedAt)
+        ? rec.lastCapturedAt
+        : undefined;
+    out[k] = {
+      sighted: Math.max(sighted, captured),
+      captured,
+      firstSeenAt,
+      ...(lastCapturedAt !== undefined ? { lastCapturedAt } : {}),
+    };
+  }
+  return out;
+}
+
+function sanitizeStarlightAura(raw: unknown): { id: PhenomenonId; expiresAt: number } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as { id?: unknown; expiresAt?: unknown };
+  if (!isPhenomenonId(r.id)) return null;
+  if (typeof r.expiresAt !== "number" || !Number.isFinite(r.expiresAt)) return null;
+  if (r.expiresAt <= Date.now()) return null;
+  return { id: r.id, expiresAt: r.expiresAt };
 }
 
 function load(): SaveData {
@@ -320,6 +376,10 @@ function load(): SaveData {
       seenConstellations: Math.round(num(p.seenConstellations, 1, 0)),
       seenJournalGuide: typeof p.seenJournalGuide === "boolean" ? p.seenJournalGuide : base.seenJournalGuide,
       dailyPlans: sanitizeDailyPlans(p.dailyPlans),
+      phenomena: sanitizePhenomena(p.phenomena),
+      seenPhenomena: Math.round(num(p.seenPhenomena, 0, 0)),
+      cosmicDew: Math.round(num(p.cosmicDew, 0, 0, 999999)),
+      starlightAura: sanitizeStarlightAura(p.starlightAura),
     };
   } catch {
     return base;
@@ -405,6 +465,93 @@ export function updateDailyPlan(dateKey: string, updater: (plan: DailyPlan) => D
       },
     };
   });
+}
+
+export interface PhenomenonRewardResult {
+  id: PhenomenonId;
+  mode: "sighted" | "captured";
+  isFirstDiscovery: boolean;
+  isFirstCapture: boolean;
+  dewAdded: number;
+  watersAdded: number;
+  prevTier: BotanicalTier;
+  nextTier: BotanicalTier;
+  newWaters: number;
+  auraExpiresAt: number | null;
+}
+
+/**
+ * 记录一次罕见深空奇观的被动目击或主动捕获，并结算图鉴卡片、星露滋养与驾驶台星辉光晕。
+ * 同一事件实例先被动目击再点击捕获时，可通过 alreadySightedInInstance 补发差额奖励而非重复计数。
+ */
+export function recordPhenomenonDiscovery(
+  id: PhenomenonId,
+  mode: "sighted" | "captured",
+  alreadySightedInInstance = false
+): PhenomenonRewardResult {
+  const def = getPhenomenon(id);
+  const now = Date.now();
+  const s = getSave();
+  const prev = s.phenomena[id];
+  const isFirstDiscovery = !prev || (prev.sighted === 0 && prev.captured === 0);
+  const isFirstCapture = mode === "captured" && (!prev || prev.captured === 0);
+
+  const dewAdded =
+    mode === "captured"
+      ? alreadySightedInInstance
+        ? Math.max(1, def.dewCapture - def.dewPassive)
+        : def.dewCapture
+      : def.dewPassive;
+
+  const prevDew = s.cosmicDew;
+  const nextDew = prevDew + dewAdded;
+  // Every 2 Cosmic Dew naturally nurtures +1 plant growth step (and captures always nourish immediately if crossing a pair)
+  const watersAdded = Math.floor(nextDew / 2) - Math.floor(prevDew / 2);
+  const newWaters = s.waters + watersAdded;
+  const prevTier = getBotanicalTier(s.waters, s.unlockedSectors, s.unlockedAt);
+  const nextTier = getBotanicalTier(newWaters, s.unlockedSectors, s.unlockedAt);
+
+  const nextRec: PhenomenonRecord = {
+    sighted: (prev?.sighted ?? 0) + (alreadySightedInInstance ? 0 : 1),
+    captured: (prev?.captured ?? 0) + (mode === "captured" ? 1 : 0),
+    firstSeenAt: prev?.firstSeenAt ?? now,
+    ...(mode === "captured"
+      ? { lastCapturedAt: now }
+      : prev?.lastCapturedAt !== undefined
+        ? { lastCapturedAt: prev.lastCapturedAt }
+        : {}),
+  };
+
+  let nextAura = s.starlightAura;
+  if (mode === "captured") {
+    nextAura = { id, expiresAt: now + def.auraDurationMs };
+  } else if (!nextAura || nextAura.expiresAt <= now) {
+    // Subtle passive aura (75s) when sighting an event hands-free
+    nextAura = { id, expiresAt: now + 75_000 };
+  }
+
+  updateSave({
+    phenomena: {
+      ...s.phenomena,
+      [id]: nextRec,
+    },
+    cosmicDew: nextDew,
+    waters: newWaters,
+    starlightAura: nextAura,
+  });
+
+  return {
+    id,
+    mode,
+    isFirstDiscovery,
+    isFirstCapture,
+    dewAdded,
+    watersAdded,
+    prevTier,
+    nextTier,
+    newWaters,
+    auraExpiresAt: nextAura?.expiresAt ?? null,
+  };
 }
 
 const subscribe = (f: () => void) => {

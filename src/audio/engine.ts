@@ -871,6 +871,32 @@ class AmbientEngine {
     }
   }
 
+  /** 捕获罕见深空奇观时的轻柔 D 利底亚共鸣和弦（按奇观音色区分，一次性短节点零常驻开销） */
+  phenomenonCapture(kind: "splitting_bolide" | "aurora_curtain" | "singularity_lens" | "freighter_convoy" | "resonant_pulsar") {
+    if (!this.ready || this.muted) return;
+    const now = this.ctx.currentTime + 0.02;
+    switch (kind) {
+      case "splitting_bolide":
+        ["A5", "D6", "F#6", "E6"].forEach((n, i) => this.bellNote(n, 0.62 - i * 0.08, now + i * 0.09));
+        break;
+      case "aurora_curtain":
+        ["D5", "F#5", "A5", "C#6"].forEach((n, i) => this.chime(n, now + i * 0.16, 0.56 - i * 0.06));
+        break;
+      case "singularity_lens":
+        this.chime("D4", now, 0.72);
+        this.chime("A4", now + 0.18, 0.64);
+        this.bellNote("F#5", 0.58, now + 0.36);
+        break;
+      case "freighter_convoy":
+        // Three warm Morse-like ship-to-ship bell pulses
+        ["E5", "E5", "A5"].forEach((n, i) => this.bellNote(n, 0.56 + (i === 2 ? 0.12 : 0), now + i * 0.17));
+        break;
+      case "resonant_pulsar":
+        ["F#5", "B5", "D6", "F#6"].forEach((n, i) => this.bellNote(n, 0.54 - i * 0.05, now + i * 0.11));
+        break;
+    }
+  }
+
   /** 轻触背景星图星座时的一段柔和星光琶音（复用现有 D 利底亚音阶，零额外常驻节点） */
   constellation(idx: number, lit: boolean) {
     if (!this.ready || this.muted) return;

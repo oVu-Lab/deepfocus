@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { CHANNELS } from "../data/bodies";
 import type { BotanicalTier, KeepsakeId } from "../data/destinations";
+import type { PhenomenonId } from "../data/phenomena";
 import { emptyDailyPlan, getClockSnap, getPhaseProgress, RITUAL_PHASES, subscribeClock } from "../game/ritual";
 import { useSave } from "../game/save";
 import { useVoyage } from "../game/voyage";
@@ -15,6 +16,8 @@ interface Props {
   botanicalTier: BotanicalTier;
   keepsakes: KeepsakeId[];
   waterKey: number;
+  dewKey?: number;
+  starlightAuraId?: PhenomenonId | null;
   radioKey: number;
   sipKey: number;
   journalKey: number;
@@ -68,7 +71,19 @@ const SILL_TICKS = Object.freeze(
   })
 );
 
-function Plant({ waters, botanicalTier, waterKey }: { waters: number; botanicalTier: BotanicalTier; waterKey: number }) {
+function Plant({
+  waters,
+  botanicalTier,
+  waterKey,
+  dewKey = 0,
+  auraActive = false,
+}: {
+  waters: number;
+  botanicalTier: BotanicalTier;
+  waterKey: number;
+  dewKey?: number;
+  auraActive?: boolean;
+}) {
   const target = leavesFor(waters);
   const [shown, setShown] = useState(target);
   const bloomTarget = waters >= BLOOM_AT;
@@ -85,16 +100,17 @@ function Plant({ waters, botanicalTier, waterKey }: { waters: number; botanicalT
   }, [target, shown, bloom, bloomTarget]);
 
   useEffect(() => {
-    if (waterKey === 0) return;
+    if (waterKey === 0 && dewKey === 0) return;
+    const delay = dewKey > 0 && waterKey === 0 ? 120 : 420;
     const id = window.setTimeout(() => {
       const el = bounceRef.current;
       if (!el) return;
       el.classList.remove("plant-bounce");
       void el.getBoundingClientRect();
       el.classList.add("plant-bounce");
-    }, 480);
+    }, delay);
     return () => window.clearTimeout(id);
-  }, [waterKey]);
+  }, [waterKey, dewKey]);
 
   const veinStroke =
     botanicalTier >= 3
@@ -184,6 +200,34 @@ function Plant({ waters, botanicalTier, waterKey }: { waters: number; botanicalT
           </g>
         )}
       </g>
+      {auraActive && (
+        <ellipse
+          cx="345"
+          cy="104"
+          rx="32"
+          ry="34"
+          className="plant-aura-halo"
+          pointerEvents="none"
+        />
+      )}
+      {dewKey > 0 && (
+        <g key={`dew-${dewKey}`} className="dew-motes" pointerEvents="none">
+          {[
+            { cx: 334, cy: 118, r: 2.1, delay: "0s" },
+            { cx: 346, cy: 108, r: 2.5, delay: "0.22s" },
+            { cx: 356, cy: 116, r: 1.9, delay: "0.42s" },
+          ].map((m, i) => (
+            <circle
+              key={i}
+              cx={m.cx}
+              cy={m.cy}
+              r={m.r}
+              className="dew-mote"
+              style={{ animationDelay: m.delay }}
+            />
+          ))}
+        </g>
+      )}
       {waterKey > 0 && (
         <g key={`drops-${waterKey}`} className="drops" pointerEvents="none">
           {[332, 345, 358].map((x, i) => (
@@ -348,6 +392,8 @@ function Cockpit({
   botanicalTier,
   keepsakes,
   waterKey,
+  dewKey = 0,
+  starlightAuraId = null,
   radioKey,
   sipKey,
   journalKey,
@@ -571,6 +617,17 @@ function Cockpit({
 
         {/* Warm lamp-reactive indirect cove light spilling across the center bulkhead */}
         <ellipse cx="290" cy="18" rx="340" ry="96" fill="url(#coveLampGlow)" className="lamp-light" />
+        {/* Rare phenomenon Starlight Aura wash along the observatory sill (0 rAF, pure CSS var) */}
+        {starlightAuraId && (
+          <line
+            x1="-700"
+            y1="14"
+            x2="1300"
+            y2="14"
+            className="cockpit-aura-rail"
+            strokeWidth="2.2"
+          />
+        )}
 
         {/* 2. Clean Architectural Bulkhead Panel Seams & Brass Corner Rivets */}
         {[-320, -184, 10, 590, 784, 920].map((sx) => (
@@ -762,7 +819,13 @@ function Cockpit({
         <g {...objProps(t.plantAria, onWater)}>
           <rect x="312" y="62" width="68" height="114" rx="10" fill="transparent" className="hit" />
           {interactive && <ellipse cx="345" cy="122" rx="50" ry="66" className="hint" />}
-          <Plant waters={waters} botanicalTier={botanicalTier} waterKey={waterKey} />
+          <Plant
+            waters={waters}
+            botanicalTier={botanicalTier}
+            waterKey={waterKey}
+            dewKey={dewKey}
+            auraActive={!!starlightAuraId}
+          />
           <PropTag x={345} y={48} label={t.propPlant(waters >= BLOOM_AT)} isZh={isZh} />
         </g>
 

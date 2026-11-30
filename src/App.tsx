@@ -24,8 +24,20 @@ import {
   getSectorGateInfo,
   resolveTargetDestId,
 } from "./data/destinations";
+import {
+  getDiscoveredPhenomenaCount,
+  getPhenomenon,
+  type PhenomenonId,
+} from "./data/phenomena";
 import { emptyDailyPlan, getCurrentPhase, getHudAnchor, getPhaseProgress, shiftDayKey } from "./game/ritual";
-import { DEBUG, addTakeaway, getSave, updateSave, useSave } from "./game/save";
+import {
+  DEBUG,
+  addTakeaway,
+  getSave,
+  recordPhenomenonDiscovery,
+  updateSave,
+  useSave,
+} from "./game/save";
 import { useVoyage, voyage } from "./game/voyage";
 import { CHANNEL_TEXT, UI } from "./i18n";
 import { getRitualUI } from "./ritualI18n";
@@ -61,9 +73,11 @@ export default function App() {
   const [selectedConstellationId, setSelectedConstellationId] = useState<string | null>(null);
   const [pulseConstellation, setPulseConstellation] = useState<ConstellationPulseReq | null>(null);
   const [waterKey, setWaterKey] = useState(0);
+  const [dewKey, setDewKey] = useState(0);
   const [radioKey, setRadioKey] = useState(0);
   const [sipKey, setSipKey] = useState(0);
   const [journalKey, setJournalKey] = useState(0);
+  const [auraNowTick, setAuraNowTick] = useState(() => Date.now());
   const windowRef = useRef<HTMLDivElement>(null);
   const lastGrow = useRef(0);
   const logPulseTimer = useRef<number | null>(null);
@@ -83,6 +97,13 @@ export default function App() {
   const unlockedAt = useSave((s) => s.unlockedAt);
   const cardCount = Object.keys(unlockedAt).length;
   const seenCards = useSave((s) => s.seenCards);
+  const phenomena = useSave((s) => s.phenomena);
+  const seenPhenomena = useSave((s) => s.seenPhenomena);
+  const starlightAura = useSave((s) => s.starlightAura);
+  const discoveredPhenomenaCount = useMemo(
+    () => getDiscoveredPhenomenaCount(phenomena),
+    [phenomena]
+  );
   const litConstellations = useSave((s) => getLitConstellationCount(s.sessions));
   const seenConstellations = useSave((s) => s.seenConstellations);
   const dailyPlans = useSave((s) => s.dailyPlans);
@@ -92,6 +113,29 @@ export default function App() {
   const warping = useVoyage((s) => s.warping);
   const legStep = useVoyage((s) => Math.round(s.legP * 20) / 20);
 
+  const currentSector = useMemo(() => getDestination(currentDestId).sector, [currentDestId]);
+
+  const activeAuraId: PhenomenonId | null =
+    starlightAura && starlightAura.expiresAt > auraNowTick ? starlightAura.id : null;
+
+  // Single scheduled timeout to clear Starlight Aura cleanly on expiry (zero polling / zero rAF)
+  useEffect(() => {
+    if (!starlightAura) return;
+    const remaining = starlightAura.expiresAt - Date.now();
+    if (remaining <= 0) {
+      updateSave({ starlightAura: null });
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setAuraNowTick(Date.now());
+      const cur = getSave().starlightAura;
+      if (cur && cur.expiresAt <= Date.now()) {
+        updateSave({ starlightAura: null });
+      }
+    }, remaining + 80);
+    return () => window.clearTimeout(id);
+  }, [starlightAura]);
+
   const botanicalTier = useMemo(
     () => getBotanicalTier(waters, unlockedSectors, unlockedAt),
     [waters, unlockedSectors, unlockedAt]
@@ -100,12 +144,15 @@ export default function App() {
   const atmosphereStyle = useMemo(() => {
     const targetId = resolveTargetDestId(currentDestId, plannedDestId, unlockedSectors, frontierCount);
     const atmo = getBlendedDestAtmosphere(currentDestId, targetId, phase === "focus" ? legStep : 0);
+    const auraDef = activeAuraId ? getPhenomenon(activeAuraId) : null;
     return {
       "--planet-rim": atmo.rimRgb,
       "--planet-glow": atmo.glowRgb,
       "--planet-accent": atmo.accentHex,
+      "--aura-rgb": auraDef ? auraDef.auraRgb : atmo.rimRgb,
+      "--aura-strength": auraDef ? "1" : "0",
     } as CSSProperties;
-  }, [currentDestId, plannedDestId, unlockedSectors, frontierCount, phase, legStep]);
+  }, [currentDestId, plannedDestId, unlockedSectors, frontierCount, phase, legStep, activeAuraId]);
 
   const todayPlan = dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
   const journalPulse = todayPlan.emergency.active;
@@ -424,6 +471,43 @@ export default function App() {
     [say]
   );
 
+  const handlePhenomenonReward = useCallback(
+    (id: PhenomenonId, mode: "sighted" | "captured", alreadySightedInInstance: boolean) => {
+      const res = recordPhenomenonDiscovery(id, mode, alreadySightedInInstance);
+      setAuraNowTick(Date.now());
+      const curLang = getSave().lang;
+      const ui = UI[curLang];
+      const def = getPhenomenon(id);
+      const pText = def.text[curLang];
+
+      if (mode === "captured") {
+        audio.phenomenonCapture(id);
+        setDewKey((k) => k + 1);
+        if (res.nextTier === 3 && res.prevTier < 3) say(ui.plantTier3Whisper);
+        else if (res.nextTier === 2 && res.prevTier < 2) say(ui.plantTier2Whisper);
+        else if (res.watersAdded > 0 && res.newWaters === BLOOM_AT) say(ui.bloomWhisper);
+        else say(ui.phenomCapturedWhisper(pText.name, res.dewAdded, pText.auraLabel));
+      } else {
+        setDewKey((k) => k + 1);
+        if (res.isFirstDiscovery) {
+          audio.poke("prism");
+        }
+        if (res.nextTier === 3 && res.prevTier < 3) say(ui.plantTier3Whisper);
+        else if (res.nextTier === 2 && res.prevTier < 2) say(ui.plantTier2Whisper);
+        else if (res.watersAdded > 0 && res.newWaters === BLOOM_AT) say(ui.bloomWhisper);
+        else say(ui.phenomPassiveWhisper(pText.name, res.dewAdded));
+      }
+
+      return {
+        dewAdded: res.dewAdded,
+        watersAdded: res.watersAdded,
+        isFirstDiscovery: res.isFirstDiscovery,
+        isFirstCapture: res.isFirstCapture,
+      };
+    },
+    [say]
+  );
+
   const onChannel = useCallback((i: number) => {
     updateSave({ channel: i });
     audio.setChannel(i, true);
@@ -473,6 +557,7 @@ export default function App() {
       data-dnd={dnd}
       data-reduced={reduced}
       data-lamp={lampOn}
+      data-aura={activeAuraId ? "true" : "false"}
     >
       <div className="scene-fade">
         <SpaceCanvas
@@ -487,7 +572,7 @@ export default function App() {
           onEngageWarp={handleEngageWarp}
         />
 
-        {/* 舷窗：窗外为 canvas，窗内叠加星球氛围微尘、罕见流星/星云/黑洞透镜、抵达仪式与极简 HUD */}
+        {/* 舷窗：窗外为 canvas，窗内叠加星球氛围微尘、罕见奇观多阶段动态演出、抵达仪式与极简 HUD */}
         <div ref={windowRef} className="scene-window">
           <CabinAtmosphere active={started} dnd={dnd} reduced={reduced} />
           <CosmicEvents
@@ -495,8 +580,11 @@ export default function App() {
             reduced={reduced}
             ecoSky={ecoSky}
             currentDestId={currentDestId}
+            sector={currentSector}
             warping={warping}
+            dnd={dnd}
             lang={lang}
+            onPhenomenonReward={handlePhenomenonReward}
           />
           <Hud
             dnd={dnd}
@@ -539,7 +627,7 @@ export default function App() {
           <Toolbar
             panel={panel}
             muted={muted}
-            newCards={cardCount > seenCards}
+            newCards={cardCount > seenCards || discoveredPhenomenaCount > seenPhenomena}
             newConstellations={litConstellations > seenConstellations}
             journalPulse={journalPulse}
             logStampedPulse={logStampedPulse}
@@ -566,6 +654,8 @@ export default function App() {
             botanicalTier={botanicalTier}
             keepsakes={keepsakes}
             waterKey={waterKey}
+            dewKey={dewKey}
+            starlightAuraId={activeAuraId}
             radioKey={radioKey}
             sipKey={sipKey}
             journalKey={journalKey}

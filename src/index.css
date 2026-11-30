@@ -8,6 +8,8 @@
   --planet-rim: 92, 164, 230;
   --planet-glow: 74, 142, 212;
   --planet-accent: #5ca4e6;
+  --aura-rgb: 238, 198, 134;
+  --aura-strength: 0;
   color-scheme: dark;
 }
 
@@ -121,6 +123,33 @@ button:disabled {
 .app[data-dnd="true"] .scene-window::before {
   opacity: 0;
 }
+/* 罕见奇观星辉光晕：纯静态 CSS 变量，零 rAF 开销 */
+.app[data-aura="true"]:not([data-dnd="true"]) .scene-window {
+  box-shadow:
+    inset 0 0 80px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(var(--aura-rgb), 0.42),
+    inset 0 0 36px rgba(var(--aura-rgb), 0.14),
+    0 0 0 1px rgba(var(--aura-rgb), 0.28),
+    0 0 0 6px #121720,
+    0 0 0 7px rgba(var(--aura-rgb), 0.12),
+    0 0 0 100vmax var(--interior);
+}
+.cockpit-aura-rail {
+  stroke: rgb(var(--aura-rgb));
+  opacity: 0.46;
+  transition: opacity 1.2s ease;
+}
+.plant-aura-halo {
+  fill: rgb(var(--aura-rgb));
+  opacity: 0.12;
+  transition: opacity 1.2s ease;
+}
+.dew-mote {
+  fill: rgb(var(--aura-rgb));
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: dew-mote-rise 2.1s cubic-bezier(0.22, 0.8, 0.36, 1) forwards;
+}
 
 /* 低开销行星辉光视差层（纯 CSS 双层径向渐变 + background-position 位移，零 filter/canvas 重绘负担） */
 .planet-bloom-parallax {
@@ -176,7 +205,7 @@ button:disabled {
   animation: cabin-mote-drift 24s ease-in-out infinite;
 }
 
-/* ============ 罕见随机流星与漫游星云光带（纯合成层 transform/opacity，零 filter 负担） ============ */
+/* ============ 罕见深空奇观多阶段动态演出（严格 GPU 合成层 transform/opacity，零 filter 模糊负担） ============ */
 .cosmic-events {
   position: absolute;
   inset: 0;
@@ -185,125 +214,223 @@ button:disabled {
   pointer-events: none;
   contain: strict;
   container-type: size;
+  z-index: 6;
 }
 
-.shooting-star-anchor {
+.phenom-hit {
+  position: absolute;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  cursor: crosshair;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.phenom-hit:focus-visible {
+  outline: 1px dashed rgba(242, 214, 162, 0.72);
+  outline-offset: 4px;
+}
+
+.phenom-tag {
+  position: absolute;
+  left: 50%;
+  top: 86%;
+  transform: translate3d(-50%, 4px, 0);
+  white-space: nowrap;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 8.5px;
+  letter-spacing: 0.22em;
+  color: rgba(244, 218, 174, 0.78);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.92);
+  opacity: 0.62;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.phenom-hit:hover .phenom-tag,
+.phenom-hit.is-captured .phenom-tag {
+  opacity: 0.98;
+  transform: translate3d(-50%, 0, 0);
+}
+
+/* 1. SPLITTING BOLIDE COMET */
+.phenom-bolide-anchor {
   position: absolute;
   width: 0;
   height: 0;
-  transform: rotate(var(--ss-ang, 25deg));
+  transform: rotate(var(--bol-ang, 22deg));
   pointer-events: none;
 }
 
-.shooting-star {
-  position: absolute;
+.phenom-bolide {
   left: 0;
   top: 0;
+  height: 44px;
+  opacity: 0;
+  transform-origin: 100% 50%;
+  will-change: transform, opacity;
+  animation: phenom-bolide-flight var(--bol-dur, 5.6s) cubic-bezier(0.24, 0.34, 0.38, 1) forwards;
+}
+
+.phenom-bolide-wake {
+  position: absolute;
+  left: -14%;
+  right: 8px;
+  top: 50%;
+  height: 18px;
+  transform: translate3d(0, -50%, 0);
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, var(--bol-ion) 64%, transparent 100%);
+  opacity: 0.56;
+  pointer-events: none;
+}
+
+.phenom-bolide-body {
+  position: absolute;
+  left: 0;
+  right: 10px;
+  top: 50%;
+  height: 3.2px;
+  transform: translate3d(0, -50%, 0);
   border-radius: 999px;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    var(--ss-tail) 32%,
-    var(--ss-mid) 78%,
-    var(--ss-head) 100%
+    var(--bol-tail) 26%,
+    var(--bol-mid) 74%,
+    var(--bol-head) 100%
   );
-  opacity: 0;
-  transform-origin: 100% 50%;
-  will-change: transform, opacity;
-  animation: shooting-star-flight var(--ss-dur, 3.1s) cubic-bezier(0.22, 0.32, 0.36, 1) forwards;
-}
-
-/* 电离尾迹柔光晕（纯径向渐变，无 CSS filter） */
-.shooting-star::before {
-  content: "";
-  position: absolute;
-  left: -6%;
-  right: -8px;
-  top: 50%;
-  height: 16px;
-  transform: translateY(-50%);
-  background: radial-gradient(ellipse 68% 48% at 84% 50%, var(--ss-glow) 0%, transparent 74%);
   pointer-events: none;
 }
 
-/* 炽白流星头部与微弱十字星芒 */
-.shooting-star::after {
+.phenom-bolide-body::after {
   content: "";
   position: absolute;
-  right: -7px;
+  right: -10px;
   top: 50%;
-  width: 15px;
-  height: 15px;
-  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  transform: translate3d(0, -50%, 0);
   background:
-    radial-gradient(circle at 50% 50%, #ffffff 0%, var(--ss-mid) 28%, transparent 66%),
-    linear-gradient(90deg, transparent 15%, rgba(255, 255, 255, 0.72) 50%, transparent 85%),
-    linear-gradient(0deg, transparent 15%, rgba(255, 255, 255, 0.65) 50%, transparent 85%);
-  background-size: 100% 100%, 100% 1px, 1px 100%;
+    radial-gradient(circle at 50% 50%, #ffffff 0%, var(--bol-mid) 30%, transparent 68%),
+    linear-gradient(90deg, transparent 10%, rgba(255, 255, 255, 0.85) 50%, transparent 90%),
+    linear-gradient(0deg, transparent 10%, rgba(255, 255, 255, 0.75) 50%, transparent 90%);
+  background-size: 100% 100%, 100% 1.2px, 1.2px 100%;
   background-position: center;
   background-repeat: no-repeat;
-  pointer-events: none;
 }
 
-/* 偶发碎屑余烬 */
-.shooting-star-spark {
+/* Mid-flight fragmentation flash */
+.phenom-bolide-flare {
   position: absolute;
-  right: 22px;
+  right: 0;
   top: 50%;
-  width: 4px;
-  height: 4px;
+  width: 48px;
+  height: 48px;
+  margin-top: -24px;
+  margin-right: -14px;
   border-radius: 50%;
-  background: radial-gradient(circle, #ffffff 0%, var(--ss-mid) 45%, transparent 100%);
-  opacity: 0;
-  will-change: transform, opacity;
-  animation: shooting-star-spark var(--ss-dur, 1s) ease-out forwards;
-}
-
-/* 罕见漫游星云光带（多层软渐变丝带 + 叠加混合，零 filter 模糊开销） */
-.nebula-trail {
-  position: absolute;
-  border-radius: 50%;
-  mix-blend-mode: screen;
-  background:
-    radial-gradient(ellipse 56% 36% at 52% 48%, var(--nt-c1) 0%, var(--nt-c3) 44%, transparent 72%),
-    radial-gradient(ellipse 40% 24% at 32% 54%, var(--nt-c2) 0%, transparent 68%);
-  opacity: 0;
-  will-change: transform, opacity;
-  animation: nebula-trail-glide var(--nt-dur, 17s) cubic-bezier(0.32, 0.04, 0.68, 0.96) forwards;
-}
-
-.nebula-trail-veil {
-  position: absolute;
-  inset: -16% -8%;
-  border-radius: 50%;
-  background:
-    radial-gradient(ellipse 52% 28% at 62% 44%, var(--nt-c2) 0%, transparent 68%),
-    radial-gradient(ellipse 36% 22% at 28% 58%, var(--nt-c1) 0%, transparent 66%);
-  opacity: 0.78;
-  will-change: transform, opacity;
-  animation: nebula-veil-drift var(--nt-dur, 17s) ease-in-out forwards;
-}
-
-.nebula-trail-spine {
-  position: absolute;
-  inset: 24% 8%;
-  border-radius: 50%;
-  background:
-    radial-gradient(ellipse 46% 18% at 50% 50%, var(--nt-spine) 0%, transparent 72%),
-    radial-gradient(1.5px 1.5px at 26% 52%, rgba(255, 255, 255, 0.75), transparent),
-    radial-gradient(1.5px 1.5px at 44% 46%, rgba(255, 255, 255, 0.85), transparent),
-    radial-gradient(1.2px 1.2px at 61% 54%, rgba(255, 255, 255, 0.7), transparent),
-    radial-gradient(1.4px 1.4px at 74% 48%, rgba(255, 255, 255, 0.65), transparent);
-  opacity: 0.55;
-  will-change: transform, opacity;
-  animation: nebula-spine-glimmer var(--nt-dur, 17s) ease-in-out forwards;
-}
-
-/* 罕见游荡黑洞引力透镜预烘焙叠层（纯 transform/opacity 合成，零 filter 开销） */
-.blackhole-event {
-  position: absolute;
+  background: radial-gradient(circle, #ffffff 0%, var(--bol-mid) 28%, var(--bol-ion) 56%, transparent 72%);
   opacity: 0;
   pointer-events: none;
+  will-change: transform, opacity;
+  animation: phenom-bolide-flare var(--bol-dur, 5.6s) ease-out forwards;
+}
+
+.phenom-bolide.is-captured .phenom-bolide-flare {
+  opacity: 0.95;
+  transform: scale(1.75);
+}
+
+/* Four diverging fiery shards splitting off mid-flight */
+.phenom-bolide-shard {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 28px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, var(--bol-mid) 65%, #ffffff 100%);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.phenom-bolide-shard.shard-1 {
+  animation: phenom-shard-1 var(--bol-dur, 5.6s) ease-out forwards;
+}
+.phenom-bolide-shard.shard-2 {
+  animation: phenom-shard-2 var(--bol-dur, 5.6s) ease-out forwards;
+}
+.phenom-bolide-shard.shard-3 {
+  width: 22px;
+  background: linear-gradient(90deg, transparent 0%, var(--bol-ion) 65%, #ffffff 100%);
+  animation: phenom-shard-3 var(--bol-dur, 5.6s) ease-out forwards;
+}
+.phenom-bolide-shard.shard-4 {
+  width: 18px;
+  animation: phenom-shard-4 var(--bol-dur, 5.6s) ease-out forwards;
+}
+
+/* 2. SOLAR-WIND AURORA CURTAIN (3 overlapping harmonic silk curtains, 0 blur filter) */
+.phenom-aurora {
+  opacity: 0;
+  mix-blend-mode: screen;
+  will-change: transform, opacity;
+  animation: phenom-aurora-glide var(--au-dur, 20s) cubic-bezier(0.32, 0.04, 0.68, 0.96) forwards;
+}
+
+.phenom-aurora-sheet {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.phenom-aurora-sheet.sheet-a {
+  background:
+    radial-gradient(ellipse 56% 42% at 48% 54%, var(--au-c1) 0%, transparent 72%),
+    radial-gradient(ellipse 38% 28% at 24% 48%, var(--au-c2) 0%, transparent 70%);
+  animation: phenom-aurora-wave-a 6.8s ease-in-out infinite;
+}
+.phenom-aurora-sheet.sheet-b {
+  inset: -14% -6%;
+  background:
+    radial-gradient(ellipse 52% 34% at 64% 44%, var(--au-c2) 0%, transparent 70%),
+    radial-gradient(ellipse 34% 26% at 34% 62%, var(--au-c3) 0%, transparent 68%);
+  animation: phenom-aurora-wave-b 8.4s ease-in-out infinite;
+}
+.phenom-aurora-sheet.sheet-c {
+  inset: 10% -4% -10% 4%;
+  background:
+    radial-gradient(ellipse 48% 30% at 38% 46%, var(--au-c3) 0%, transparent 72%),
+    radial-gradient(ellipse 40% 24% at 72% 58%, var(--au-c1) 0%, transparent 68%);
+  animation: phenom-aurora-wave-c 9.6s ease-in-out infinite;
+}
+
+.phenom-aurora-spine {
+  position: absolute;
+  inset: 30% 6%;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 52% 16% at 50% 52%, var(--au-spine) 0%, transparent 72%),
+    radial-gradient(1.6px 1.6px at 24% 52%, rgba(255, 255, 255, 0.85), transparent),
+    radial-gradient(1.8px 1.8px at 46% 46%, rgba(255, 255, 255, 0.92), transparent),
+    radial-gradient(1.5px 1.5px at 66% 54%, rgba(255, 255, 255, 0.82), transparent),
+    radial-gradient(1.4px 1.4px at 78% 48%, rgba(255, 255, 255, 0.72), transparent);
+  opacity: 0.65;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: phenom-aurora-spine 5.4s ease-in-out infinite;
+}
+.phenom-aurora.is-captured .phenom-aurora-spine {
+  opacity: 1;
+}
+
+/* 3. ROGUE SINGULARITY (paired with pre-baked SpaceCanvas event horizon + polar jets) */
+.blackhole-event {
+  opacity: 0;
+  border-radius: 50%;
   will-change: transform, opacity;
   animation: blackhole-event-drift var(--bh-dur, 21s) linear forwards;
 }
@@ -314,22 +441,502 @@ button:disabled {
   height: 100%;
   object-fit: contain;
   mix-blend-mode: screen;
-  opacity: 0.78;
+  opacity: 0.8;
+  pointer-events: none;
   will-change: transform;
   animation: blackhole-caustic-spin var(--bh-dur, 21s) linear forwards;
 }
-
+.blackhole-event.is-captured .blackhole-event-ring {
+  opacity: 1;
+}
 .blackhole-event-tag {
+  top: 80%;
+}
+
+/* 4. DEEP-SPACE FREIGHTER CONVOY */
+.phenom-convoy {
+  width: 210px;
+  height: 76px;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: phenom-convoy-glide var(--cv-dur, 22s) linear forwards;
+}
+
+.phenom-convoy-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.phenom-convoy.is-rev .phenom-convoy-svg {
+  transform: scaleX(-1);
+}
+
+.cv-strobe {
+  opacity: 0.22;
+  animation: phenom-strobe-blink 2.4s ease-in-out infinite;
+}
+.cv-strobe.strobe-b {
+  animation-delay: 0.7s;
+}
+.cv-strobe.strobe-c {
+  animation-delay: 1.35s;
+}
+
+.cv-salute-lamp {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.phenom-convoy.is-captured .cv-salute-lamp {
+  animation: phenom-morse-salute 1.65s ease-out forwards;
+}
+
+/* 5. RESONANT PULSAR SWEEP */
+.phenom-pulsar {
+  opacity: 0;
+  border-radius: 50%;
+  mix-blend-mode: screen;
+  will-change: transform, opacity;
+  animation: phenom-pulsar-drift var(--ps-dur, 17s) ease-in-out forwards;
+}
+
+.phenom-pulsar-sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+  animation: phenom-pulsar-spin 6.4s linear infinite;
+}
+
+.phenom-pulsar-beam {
   position: absolute;
   left: 50%;
-  top: 78%;
-  transform: translateX(-50%);
+  width: 34%;
+  height: 54%;
+  transform-origin: 50% 100%;
+  background: linear-gradient(
+    to top,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(130, 212, 255, 0.56) 34%,
+    rgba(88, 148, 240, 0.14) 74%,
+    transparent 100%
+  );
+  clip-path: polygon(46% 100%, 54% 100%, 100% 0%, 0% 0%);
+  opacity: 0.82;
+}
+.phenom-pulsar-beam.beam-n {
+  top: -4%;
+  transform: translate3d(-50%, 0, 0);
+}
+.phenom-pulsar-beam.beam-s {
+  top: 50%;
+  transform-origin: 50% 0%;
+  transform: translate3d(-50%, 0, 0) rotate(180deg);
+}
+
+.phenom-pulsar-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 42%;
+  height: 42%;
+  margin-left: -21%;
+  margin-top: -21%;
+  border-radius: 50%;
+  border: 1.2px solid rgba(154, 220, 255, 0.68);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: phenom-pulsar-ring 3.6s ease-out infinite;
+}
+.phenom-pulsar-ring.ring-2 {
+  animation-delay: 1.8s;
+}
+.phenom-pulsar.is-captured .phenom-pulsar-ring {
+  border-color: rgba(255, 236, 184, 0.92);
+}
+
+.phenom-pulsar-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 36px;
+  height: 36px;
+  margin-left: -18px;
+  margin-top: -18px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, rgba(128, 210, 255, 0.72) 34%, transparent 72%);
+  pointer-events: none;
+}
+
+.phenom-pulsar-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  background:
+    linear-gradient(90deg, transparent 8%, rgba(255, 255, 255, 0.92) 50%, transparent 92%),
+    linear-gradient(0deg, transparent 8%, rgba(255, 255, 255, 0.92) 50%, transparent 92%);
+  background-size: 100% 1.4px, 1.4px 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+/* BRASS & STARLIGHT CAPTURE RETICLE BURST (0.72s GPU transform/opacity) */
+.phenom-reticle {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 9;
+}
+
+.phenom-reticle-ring {
+  position: absolute;
+  left: -34px;
+  top: -34px;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: 1.4px solid rgba(246, 218, 160, 0.95);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: phenom-reticle-expand 0.72s cubic-bezier(0.18, 0.85, 0.32, 1) forwards;
+}
+.phenom-reticle-ring.ring-outer {
+  border-style: dashed;
+  border-color: rgba(var(--ret-rgb, 246, 218, 160), 0.78);
+  animation-name: phenom-reticle-outer;
+}
+
+.phenom-reticle-cross {
+  position: absolute;
+  left: -22px;
+  top: -22px;
+  width: 44px;
+  height: 44px;
+  background:
+    linear-gradient(90deg, rgba(255, 238, 196, 0.9) 0%, rgba(255, 238, 196, 0.9) 30%, transparent 30%, transparent 70%, rgba(255, 238, 196, 0.9) 70%, rgba(255, 238, 196, 0.9) 100%),
+    linear-gradient(0deg, rgba(255, 238, 196, 0.9) 0%, rgba(255, 238, 196, 0.9) 30%, transparent 30%, transparent 70%, rgba(255, 238, 196, 0.9) 70%, rgba(255, 238, 196, 0.9) 100%);
+  background-size: 100% 1.2px, 1.2px 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: phenom-reticle-cross 0.62s ease-out forwards;
+}
+
+.phenom-reticle-spark {
+  position: absolute;
+  left: -2.5px;
+  top: -2.5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgb(var(--ret-rgb, 246, 218, 160));
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.phenom-reticle-spark.sp-1 {
+  animation: phenom-ret-sp1 0.68s ease-out forwards;
+}
+.phenom-reticle-spark.sp-2 {
+  animation: phenom-ret-sp2 0.68s ease-out forwards;
+}
+.phenom-reticle-spark.sp-3 {
+  animation: phenom-ret-sp3 0.68s ease-out forwards;
+}
+.phenom-reticle-spark.sp-4 {
+  animation: phenom-ret-sp4 0.68s ease-out forwards;
+}
+
+/* EPHEMERAL OBSERVATORY CAPTURE BANNER (zero-pill editorial bar) */
+.phenom-toast {
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 28px);
+  padding: 8px 16px 8px 13px;
+  border-radius: 7px;
+  border: 1px solid rgba(var(--toast-rgb, 236, 196, 134), 0.38);
+  background: rgba(9, 13, 21, 0.84);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: phenom-toast-life 3.3s cubic-bezier(0.22, 0.8, 0.36, 1) forwards;
+}
+
+.phenom-toast-gem {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+  background: rgb(var(--toast-rgb, 236, 196, 134));
+  box-shadow: 0 0 10px rgba(var(--toast-rgb, 236, 196, 134), 0.75);
+}
+
+.phenom-toast-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.phenom-toast-title {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: #f3e6ce;
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.phenom-toast-meta {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: rgba(206, 218, 232, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============ RARE PHENOMENA OBSERVATORY GALLERY (ALBUM TAB) ============ */
+.phenom-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.phenom-summary {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(216, 178, 127, 0.2);
+  background: rgba(9, 13, 21, 0.72);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #e6ce9f;
+}
+
+.phenom-lead {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #8292a1;
+}
+
+.phenom-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.phenom-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  background: rgba(10, 14, 22, 0.76);
+  overflow: hidden;
+  text-align: left;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+.phenom-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(216, 178, 127, 0.45);
+}
+.phenom-card.is-captured {
+  border-color: rgba(224, 188, 124, 0.36);
+}
+.phenom-card.is-locked {
+  opacity: 0.82;
+}
+
+.phenom-card-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  overflow: hidden;
+  background: #080c14;
+}
+
+.phenom-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.phenom-seal {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  line-height: 1.2;
+}
+.phenom-seal.is-gold {
+  border: 1px solid rgba(240, 206, 142, 0.62);
+  background: rgba(34, 24, 12, 0.84);
+  color: #f6ddb0;
+}
+.phenom-seal.is-silver {
+  border: 1px solid rgba(182, 204, 228, 0.42);
+  background: rgba(12, 18, 28, 0.84);
+  color: #ceddea;
+}
+
+.phenom-card-foot {
+  padding: 7px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.phenom-card-name {
+  font-size: 12px;
+  color: #dfe6ee;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phenom-card.is-locked .phenom-card-name {
+  color: #697886;
+}
+.phenom-card-meta {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  color: #748494;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.phenom-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.phenom-detail .btn.ghost {
+  align-self: flex-start;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: #8b9aa8;
+}
+.phenom-detail .btn.ghost:hover {
+  color: #e4d4b7;
+}
+
+.phenom-plate {
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(10, 15, 24, 0.88);
+  overflow: hidden;
+}
+.phenom-plate.is-captured {
+  border-color: rgba(226, 190, 128, 0.42);
+}
+
+.phenom-plate-frame {
+  position: relative;
+  aspect-ratio: 8 / 5;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.phenom-code {
+  position: absolute;
+  left: 8px;
+  top: 7px;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 9px;
-  letter-spacing: 0.22em;
-  color: rgba(244, 214, 166, 0.82);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+  letter-spacing: 0.16em;
+  color: rgba(236, 224, 200, 0.72);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+.phenom-plate-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.phenom-plate-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.phenom-plate-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: #f0e4ce;
+}
+.phenom-plate-sub {
+  margin-top: 2px;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  color: #80909f;
+}
+.phenom-spectrum {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 3px;
+}
+.phenom-swatch {
+  width: 12px;
+  height: 5px;
+  border-radius: 2px;
+}
+.phenom-plate-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #b7c4d0;
+}
+.phenom-plate-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  color: #8493a2;
+}
+.phenom-plate-perk {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(216, 178, 127, 0.18);
+  background: rgba(216, 178, 127, 0.06);
+  font-size: 11px;
+  color: #e4cfa8;
+}
+.phenom-perk-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 /* ============ 冥王星日球层交互式跃迁叠层（纯 transform/opacity，空闲期零 DOM） ============ */
@@ -1783,67 +2390,192 @@ button:disabled {
   }
 }
 
-@keyframes shooting-star-flight {
+/* ============ 罕见奇观多阶段关键帧（纯 transform / opacity GPU 合成） ============ */
+@keyframes phenom-bolide-flight {
   0% {
-    transform: translate3d(-100%, -50%, 0) scaleX(0.5);
+    transform: translate3d(-40%, -50%, 0) scaleX(0.55);
     opacity: 0;
   }
-  7% {
-    opacity: 0.96;
-  }
-  52% {
-    transform: translate3d(calc(var(--ss-travel, 108vmax) * 0.52), -50%, 0) scaleX(1.06);
+  9% {
     opacity: 0.98;
   }
-  82% {
-    opacity: 0.86;
+  44% {
+    transform: translate3d(calc(var(--bol-travel, 74cqw) * 0.45), -50%, 0) scaleX(1.1);
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.88;
   }
   100% {
-    transform: translate3d(var(--ss-travel, 108vmax), -50%, 0) scaleX(0.72);
+    transform: translate3d(var(--bol-travel, 74cqw), -50%, 0) scaleX(0.74);
     opacity: 0;
   }
 }
 
-@keyframes shooting-star-spark {
+@keyframes phenom-bolide-flare {
   0%,
-  14% {
-    transform: translate3d(0, -50%, 0) scale(0.5);
+  34% {
+    transform: scale(0.25);
     opacity: 0;
   }
-  30% {
-    transform: translate3d(-12px, calc(-50% + 2px), 0) scale(1);
-    opacity: 0.82;
+  44% {
+    transform: scale(1.38);
+    opacity: 0.95;
   }
-  68% {
-    transform: translate3d(-34px, calc(-50% + 5px), 0) scale(0.45);
-    opacity: 0.25;
+  58% {
+    transform: scale(0.85);
+    opacity: 0.42;
   }
   100% {
-    transform: translate3d(-48px, calc(-50% + 7px), 0) scale(0.2);
+    transform: scale(0.35);
     opacity: 0;
   }
 }
 
-@keyframes nebula-trail-glide {
-  0% {
-    transform: translate3d(-50%, -50%, 0) rotate(var(--nt-ang, -12deg)) scale(0.88, 0.8);
+@keyframes phenom-shard-1 {
+  0%,
+  36% {
+    transform: translate3d(0, -50%, 0) rotate(0deg) scaleX(0.3);
     opacity: 0;
   }
-  24% {
-    opacity: var(--nt-peak, 0.3);
+  46% {
+    opacity: 0.96;
+  }
+  84% {
+    transform: translate3d(-44px, -24px, 0) rotate(-20deg) scaleX(1.15);
+    opacity: 0.52;
+  }
+  100% {
+    transform: translate3d(-72px, -36px, 0) rotate(-24deg) scaleX(0.45);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-shard-2 {
+  0%,
+  38% {
+    transform: translate3d(0, -50%, 0) rotate(0deg) scaleX(0.3);
+    opacity: 0;
+  }
+  48% {
+    opacity: 0.92;
+  }
+  84% {
+    transform: translate3d(-38px, 24px, 0) rotate(22deg) scaleX(1.1);
+    opacity: 0.48;
+  }
+  100% {
+    transform: translate3d(-66px, 38px, 0) rotate(26deg) scaleX(0.4);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-shard-3 {
+  0%,
+  40% {
+    transform: translate3d(0, -50%, 0) rotate(0deg) scaleX(0.25);
+    opacity: 0;
+  }
+  52% {
+    opacity: 0.88;
+  }
+  86% {
+    transform: translate3d(-64px, -11px, 0) rotate(-9deg) scaleX(1.05);
+    opacity: 0.44;
+  }
+  100% {
+    transform: translate3d(-96px, -18px, 0) rotate(-11deg) scaleX(0.35);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-shard-4 {
+  0%,
+  42% {
+    transform: translate3d(0, -50%, 0) rotate(0deg) scaleX(0.25);
+    opacity: 0;
   }
   54% {
-    transform: translate3d(calc(-50% + var(--nt-dx, 32vw) * 0.54), calc(-50% + var(--nt-dy, 6vh) * 0.54), 0)
-      rotate(calc(var(--nt-ang, -12deg) + 2.5deg)) scale(1.06, 1.02);
-    opacity: calc(var(--nt-peak, 0.3) * 0.94);
+    opacity: 0.84;
   }
-  80% {
-    opacity: calc(var(--nt-peak, 0.3) * 0.46);
+  88% {
+    transform: translate3d(-54px, 14px, 0) rotate(13deg) scaleX(0.95);
+    opacity: 0.4;
   }
   100% {
-    transform: translate3d(calc(-50% + var(--nt-dx, 32vw)), calc(-50% + var(--nt-dy, 6vh)), 0)
-      rotate(calc(var(--nt-ang, -12deg) + 5deg)) scale(1.16, 0.92);
+    transform: translate3d(-84px, 22px, 0) rotate(15deg) scaleX(0.3);
     opacity: 0;
+  }
+}
+
+@keyframes phenom-aurora-glide {
+  0% {
+    transform: translate3d(-50%, -50%, 0) rotate(var(--au-ang, -8deg)) scale(0.9, 0.82);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.92;
+  }
+  52% {
+    transform: translate3d(calc(-50% + var(--au-dx, 20cqw) * 0.52), calc(-50% + var(--au-dy, 4cqh) * 0.52), 0)
+      rotate(calc(var(--au-ang, -8deg) + 2.2deg)) scale(1.05, 1.02);
+    opacity: 0.96;
+  }
+  82% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(calc(-50% + var(--au-dx, 20cqw)), calc(-50% + var(--au-dy, 4cqh)), 0)
+      rotate(calc(var(--au-ang, -8deg) + 4deg)) scale(1.12, 0.92);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-aurora-wave-a {
+  0%,
+  100% {
+    transform: translate3d(-3%, 4%, 0) skewX(-6deg) scaleY(0.92);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(4%, -5%, 0) skewX(7deg) scaleY(1.14);
+    opacity: 1;
+  }
+}
+
+@keyframes phenom-aurora-wave-b {
+  0%,
+  100% {
+    transform: translate3d(4%, -3%, 0) skewX(8deg) scaleY(1.08);
+    opacity: 0.68;
+  }
+  50% {
+    transform: translate3d(-5%, 4%, 0) skewX(-7deg) scaleY(0.88);
+    opacity: 0.96;
+  }
+}
+
+@keyframes phenom-aurora-wave-c {
+  0%,
+  100% {
+    transform: translate3d(-2%, -4%, 0) skewX(-5deg) scaleY(0.94);
+    opacity: 0.58;
+  }
+  50% {
+    transform: translate3d(5%, 3%, 0) skewX(6deg) scaleY(1.12);
+    opacity: 0.9;
+  }
+}
+
+@keyframes phenom-aurora-spine {
+  0%,
+  100% {
+    transform: translate3d(-3%, 1%, 0) scaleX(0.94);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(3%, -2%, 0) scaleX(1.06);
+    opacity: 0.92;
   }
 }
 
@@ -1877,6 +2609,221 @@ button:disabled {
   }
 }
 
+@keyframes phenom-convoy-glide {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(calc(var(--cv-scale, 1) * 0.92));
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.96;
+  }
+  86% {
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate3d(calc(-50% + var(--cv-dx, 62cqw)), calc(-50% + var(--cv-dy, 2cqh)), 0)
+      scale(var(--cv-scale, 1));
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-strobe-blink {
+  0%,
+  68%,
+  100% {
+    opacity: 0.24;
+  }
+  78% {
+    opacity: 1;
+  }
+}
+
+@keyframes phenom-morse-salute {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1.35);
+  }
+  24% {
+    opacity: 0.08;
+    transform: scale(0.5);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1.35);
+  }
+  50% {
+    opacity: 0.08;
+    transform: scale(0.5);
+  }
+  68% {
+    opacity: 1;
+    transform: scale(1.65);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+@keyframes phenom-pulsar-drift {
+  0% {
+    transform: translate3d(-50%, -50%, 0) rotate(var(--ps-tilt, -16deg)) scale(0.86);
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.96;
+  }
+  82% {
+    opacity: 0.94;
+  }
+  100% {
+    transform: translate3d(calc(-50% + var(--ps-dx, 14cqw)), calc(-50% + var(--ps-dy, 3cqh)), 0)
+      rotate(calc(var(--ps-tilt, -16deg) + 8deg)) scale(0.92);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-pulsar-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes phenom-pulsar-ring {
+  0% {
+    transform: scale(0.35);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(2.45);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-reticle-expand {
+  0% {
+    transform: scale(0.32) rotate(-25deg);
+    opacity: 0;
+  }
+  22% {
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.48) rotate(22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-reticle-outer {
+  0% {
+    transform: scale(0.45) rotate(20deg);
+    opacity: 0;
+  }
+  26% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.92) rotate(-32deg);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-reticle-cross {
+  0% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+  25% {
+    transform: scale(0.92);
+    opacity: 0.96;
+  }
+  100% {
+    transform: scale(0.68);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-ret-sp1 {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(34px, -28px, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+@keyframes phenom-ret-sp2 {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-32px, -24px, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+@keyframes phenom-ret-sp3 {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(30px, 26px, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+@keyframes phenom-ret-sp4 {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-30px, 28px, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-toast-life {
+  0% {
+    transform: translate3d(-50%, -10px, 0) scale(0.96);
+    opacity: 0;
+  }
+  11%,
+  84% {
+    transform: translate3d(-50%, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-50%, -6px, 0) scale(0.98);
+    opacity: 0;
+  }
+}
+
+@keyframes dew-mote-rise {
+  0% {
+    transform: translate3d(0, 4px, 0) scale(0.5);
+    opacity: 0;
+  }
+  24% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(0, -34px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
 @keyframes warp-overlay-fade {
   from {
     opacity: 0;
@@ -1892,37 +2839,6 @@ button:disabled {
   }
   to {
     transform: scaleX(1);
-  }
-}
-
-@keyframes nebula-veil-drift {
-  0% {
-    transform: translate3d(-4%, 4%, 0) rotate(-3deg) scale(0.95);
-    opacity: 0.55;
-  }
-  50% {
-    transform: translate3d(4%, -5%, 0) rotate(3deg) scale(1.05);
-    opacity: 0.9;
-  }
-  100% {
-    transform: translate3d(8%, 3%, 0) rotate(-1deg) scale(1.08);
-    opacity: 0.45;
-  }
-}
-
-@keyframes nebula-spine-glimmer {
-  0%,
-  100% {
-    transform: translate3d(-3%, 0, 0) scaleX(0.92);
-    opacity: 0.25;
-  }
-  45% {
-    transform: translate3d(2%, -2%, 0) scaleX(1.05);
-    opacity: 0.72;
-  }
-  72% {
-    transform: translate3d(4%, 1%, 0) scaleX(0.98);
-    opacity: 0.48;
   }
 }
 
@@ -2046,13 +2962,14 @@ button:disabled {
 .app[data-reduced="true"] .atlas-star-twinkle,
 .app[data-reduced="true"] .postcard-twinkle,
 .app[data-reduced="true"] .postcard-beacon,
-.app[data-reduced="true"] .shooting-star,
-.app[data-reduced="true"] .shooting-star-spark,
-.app[data-reduced="true"] .nebula-trail,
-.app[data-reduced="true"] .nebula-trail-veil,
-.app[data-reduced="true"] .nebula-trail-spine,
-.app[data-reduced="true"] .blackhole-event,
+.app[data-reduced="true"] .phenom-aurora-sheet,
+.app[data-reduced="true"] .phenom-aurora-spine,
 .app[data-reduced="true"] .blackhole-event-ring,
+.app[data-reduced="true"] .phenom-pulsar-sweep,
+.app[data-reduced="true"] .phenom-pulsar-ring,
+.app[data-reduced="true"] .cv-strobe,
+.app[data-reduced="true"] .phenom-bolide-shard,
+.app[data-reduced="true"] .phenom-bolide-flare,
 .app[data-reduced="true"] .warp-telemetry-fill,
 .app[data-reduced="true"] .cabin-mote,
 .app[data-reduced="true"] .radio-vu-bar,
@@ -2061,6 +2978,15 @@ button:disabled {
 .app[data-reduced="true"] .arrival-arc-draw,
 .app[data-reduced="true"] .arrival-slip-stamped {
   animation: none;
+}
+/* Under reduced motion, keep rare phenomena gently visible and clickable via calm opacity fade */
+.app[data-reduced="true"] .phenom-bolide,
+.app[data-reduced="true"] .phenom-aurora,
+.app[data-reduced="true"] .blackhole-event,
+.app[data-reduced="true"] .phenom-convoy,
+.app[data-reduced="true"] .phenom-pulsar {
+  animation-name: whisper-still;
+  transform: translate3d(-50%, -50%, 0);
 }
 .app[data-reduced="true"] .leaf {
   transition-duration: 2s;

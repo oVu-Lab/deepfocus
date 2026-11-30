@@ -12,10 +12,15 @@ import {
   type Destination,
   type SectorId,
 } from "../data/destinations";
+import {
+  getDiscoveredPhenomenaCount,
+  PHENOMENA,
+} from "../data/phenomena";
 import { updateSave, useSave } from "../game/save";
 import { useVoyage, voyage } from "../game/voyage";
 import { UI, fmtKmLocalized } from "../i18n";
 import { Drawer } from "./Panels";
+import { PhenomenonGallery } from "./PhenomenonCard";
 import { PostcardArt, PostcardStamp } from "./Postcard";
 
 const ROUTE_P0 = { x: 38, y: 78 };
@@ -679,6 +684,12 @@ export function AlbumPanel({
     focusId ? getDestination(focusId).sector : getDestination(currentDestId).sector
   );
 
+  const phenomena = useSave((s) => s.phenomena);
+  const seenPhenomena = useSave((s) => s.seenPhenomena);
+  const cosmicDew = useSave((s) => s.cosmicDew);
+  const starlightAura = useSave((s) => s.starlightAura);
+  const [tab, setTab] = useState<"postcards" | "phenomena">("postcards");
+
   const unlockedList = useMemo(() => {
     const sol = SOL_DESTINATIONS.filter((d) => !!unlockedAt[d.id]);
     const exp = EXPANSE_DESTINATIONS.filter((d) => !!unlockedAt[d.id]);
@@ -691,13 +702,27 @@ export function AlbumPanel({
   }, [unlockedAt]);
 
   const totalUnlockedCount = unlockedList.length;
+  const discoveredPhenomenaCount = useMemo(
+    () => getDiscoveredPhenomenaCount(phenomena),
+    [phenomena]
+  );
+  const hasUnreadPhenomena = discoveredPhenomenaCount > seenPhenomena;
+  const activeAuraId =
+    starlightAura && starlightAura.expiresAt > Date.now() ? starlightAura.id : null;
 
   useEffect(() => {
     updateSave({ seenCards: totalUnlockedCount });
   }, [totalUnlockedCount]);
 
   useEffect(() => {
+    if (tab === "phenomena" && discoveredPhenomenaCount > seenPhenomena) {
+      updateSave({ seenPhenomena: discoveredPhenomenaCount });
+    }
+  }, [tab, discoveredPhenomenaCount, seenPhenomena]);
+
+  useEffect(() => {
     if (focusId) {
+      setTab("postcards");
       setOpenId(focusId);
       setSector(getDestination(focusId).sector);
       setFlipped(false);
@@ -915,8 +940,57 @@ export function AlbumPanel({
 
   return (
     <Drawer title={t.albumTitle} wide onClose={onClose}>
+      {/* Top-Level Album Tab Switcher (Postcards vs. Rare Phenomena) */}
+      <div className="mb-2.5 mt-1 grid grid-cols-2 gap-1 rounded-[7px] border border-white/[0.08] bg-[#060a10]/85 p-1">
+        <button
+          type="button"
+          onClick={() => setTab("postcards")}
+          aria-pressed={tab === "postcards"}
+          className={`flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[5px] px-2.5 py-1.5 text-[11.5px] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/65 ${
+            tab === "postcards"
+              ? "border border-[#d8b27f]/40 bg-[#d8b27f]/15 text-[#f2dbb3]"
+              : "border border-transparent text-[#8f9eab] hover:bg-white/[0.04] hover:text-[#d5dfe8]"
+          }`}
+        >
+          <span>{t.albumTabPostcards}</span>
+          <span className="font-mono-tech text-[9.5px] tabular-nums opacity-70">
+            {totalUnlockedCount}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("phenomena")}
+          aria-pressed={tab === "phenomena"}
+          className={`relative flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[5px] px-2.5 py-1.5 text-[11.5px] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/65 ${
+            tab === "phenomena"
+              ? "border border-[#d8b27f]/40 bg-[#d8b27f]/15 text-[#f2dbb3]"
+              : "border border-transparent text-[#8f9eab] hover:bg-white/[0.04] hover:text-[#d5dfe8]"
+          }`}
+        >
+          <span>{t.albumTabPhenomena}</span>
+          <span className="font-mono-tech text-[9.5px] tabular-nums opacity-70">
+            {discoveredPhenomenaCount}/{PHENOMENA.length}
+          </span>
+          {hasUnreadPhenomena && tab !== "phenomena" && (
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-[#e6c080] shadow-[0_0_6px_rgba(230,192,128,0.85)]"
+              aria-hidden="true"
+            />
+          )}
+        </button>
+      </div>
+
+      {tab === "phenomena" ? (
+        <PhenomenonGallery
+          lang={lang}
+          phenomena={phenomena}
+          cosmicDew={cosmicDew}
+          activeAuraId={activeAuraId}
+        />
+      ) : (
+        <>
       {/* Segmented Sector Switcher */}
-      <div className="mb-2.5 mt-1 grid grid-cols-3 gap-1 rounded-[7px] border border-white/[0.08] bg-[#070b12]/80 p-1">
+      <div className="mb-2.5 grid grid-cols-3 gap-1 rounded-[7px] border border-white/[0.08] bg-[#070b12]/80 p-1">
         {SECTORS.map((sec) => {
           const isOpen = unlockedSectors.includes(sec);
           const isActive = sector === sec;
@@ -1102,6 +1176,8 @@ export function AlbumPanel({
               );
             })}
           </div>
+        </>
+      )}
         </>
       )}
     </Drawer>

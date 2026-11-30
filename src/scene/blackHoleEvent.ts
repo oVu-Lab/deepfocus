@@ -19,6 +19,8 @@ export interface ActiveBlackHoleEvent {
   /** Tilt angle of the accretion disk in radians */
   tilt: number;
   palette: BlackHoleEventPalette;
+  /** Optional timestamp (performance.now()) when player clicked to capture this singularity */
+  capturedAt?: number;
 }
 
 export interface SampledBlackHoleEvent {
@@ -37,12 +39,22 @@ export interface SampledBlackHoleEvent {
   /** Accretion disk tilt in radians */
   tilt: number;
   palette: BlackHoleEventPalette;
+  /** Decaying 0..1 shock-wave flare when player captures the singularity */
+  capturePulse: number;
+  /** Raw 0..1 elapsed progress of capture flare (for expanding golden shock ring) */
+  captureWave: number;
 }
 
 let activeEvent: ActiveBlackHoleEvent | null = null;
 
 export function setActiveBlackHoleEvent(ev: ActiveBlackHoleEvent | null): void {
   activeEvent = ev;
+}
+
+export function markActiveBlackHoleCaptured(id: number, nowMs = performance.now()): void {
+  if (activeEvent && activeEvent.id === id && activeEvent.capturedAt === undefined) {
+    activeEvent.capturedAt = nowMs;
+  }
 }
 
 export function getActiveBlackHoleEvent(): ActiveBlackHoleEvent | null {
@@ -77,6 +89,16 @@ export function sampleBlackHoleEventState(
   const ny = ev.startY + (ev.endY - ev.startY) * drift;
   const scale = 0.88 + 0.16 * Math.sin(p * Math.PI);
 
+  let capturePulse = 0;
+  let captureWave = 0;
+  if (ev.capturedAt !== undefined) {
+    const capElapsed = nowMs - ev.capturedAt;
+    if (capElapsed >= 0 && capElapsed < 1400) {
+      captureWave = capElapsed / 1400;
+      capturePulse = Math.pow(1 - captureWave, 1.6);
+    }
+  }
+
   return {
     progress: p,
     alpha,
@@ -86,6 +108,8 @@ export function sampleBlackHoleEventState(
     einsteinR: ev.radiusPx * scale * 1.15,
     tilt: ev.tilt + (p - 0.5) * 0.12,
     palette: ev.palette,
+    capturePulse,
+    captureWave,
   };
 }
 

@@ -2186,6 +2186,8 @@ export interface PrebakedBlackHoleEventAssets {
   base: HTMLCanvasElement;
   /** Pre-baked silky spiral plasma accretion disk (drawn flattened & rotating) */
   disk: HTMLCanvasElement;
+  /** Pre-baked relativistic twin polar plasma jets (blitted along polar axis, zero runtime gradients) */
+  jets: HTMLCanvasElement;
   /** Pre-baked transparent Einstein caustic bloom PNG data URL for pure CSS GPU compositing */
   causticDataUrl: string;
 }
@@ -2351,11 +2353,62 @@ export function getPrebakedBlackHoleEventAssets(
   gc.stroke();
   gc.restore();
 
+  // 4. Pre-baked relativistic twin polar plasma jets (collimated luminous cones + harmonic knots)
+  const [jets, gj] = mkCanvas(size);
+  const jetCol = mixRgb(rim, [164, 218, 255], 0.58);
+  const jetCore = lighten(jetCol, 0.58);
+  gj.save();
+  gj.translate(c, c);
+  const jetLen = size * 0.485;
+  for (const dir of [-1, 1]) {
+    // Outer gossamer plasma cone
+    const wide = gj.createLinearGradient(0, dir * bhR * 0.6, 0, dir * jetLen);
+    wide.addColorStop(0, rgba(jetCore, 0.52));
+    wide.addColorStop(0.28, rgba(jetCol, 0.28));
+    wide.addColorStop(0.7, rgba(glow, 0.08));
+    wide.addColorStop(1, "rgba(0,0,0,0)");
+    gj.fillStyle = wide;
+    gj.beginPath();
+    gj.moveTo(-size * 0.012, dir * bhR * 0.55);
+    gj.lineTo(size * 0.012, dir * bhR * 0.55);
+    gj.lineTo(size * 0.082, dir * jetLen);
+    gj.lineTo(-size * 0.082, dir * jetLen);
+    gj.closePath();
+    gj.fill();
+
+    // Inner incandescent polar spine
+    const spine = gj.createLinearGradient(0, dir * bhR * 0.65, 0, dir * jetLen * 0.9);
+    spine.addColorStop(0, rgba(hotCol, 0.92));
+    spine.addColorStop(0.35, rgba(jetCore, 0.62));
+    spine.addColorStop(0.8, rgba(jetCol, 0.14));
+    spine.addColorStop(1, "rgba(0,0,0,0)");
+    gj.strokeStyle = spine;
+    gj.lineWidth = Math.max(1.5, size * 0.0085);
+    gj.lineCap = "round";
+    gj.beginPath();
+    gj.moveTo(0, dir * bhR * 0.65);
+    gj.lineTo(0, dir * jetLen * 0.9);
+    gj.stroke();
+
+    // 2 delicate standing plasma shock ellipses along each jet
+    for (let k = 1; k <= 2; k++) {
+      const dist = bhR * 0.9 + (jetLen - bhR) * (0.28 * k);
+      const rw = size * (0.016 + k * 0.012);
+      gj.strokeStyle = rgba(jetCore, 0.42 - k * 0.11);
+      gj.lineWidth = Math.max(0.9, size * 0.004);
+      gj.beginPath();
+      gj.ellipse(0, dir * dist, rw, rw * 0.28, 0, 0, TAU);
+      gj.stroke();
+    }
+  }
+  gj.restore();
+
   const asset: PrebakedBlackHoleEventAssets = {
     key,
     size,
     base,
     disk,
+    jets,
     causticDataUrl: caustic.toDataURL("image/png"),
   };
 

@@ -1620,8 +1620,8 @@ export default function SpaceCanvas({
     };
 
     /**
-     * Transient Rogue Black Hole Event renderer using strictly 2 pre-baked offscreen sprites
-     * layered back-disk → event horizon → front-disk so the equatorial plasma ribbon slices across the shadow.
+     * Transient Rogue Black Hole Event renderer using strictly pre-baked offscreen sprites
+     * layered polar jets → back-disk → event horizon → front-disk → expanding Einstein shock rings → orbiting embers.
      * Zero runtime pixel loops, zero ctx.filter, zero per-frame gradient allocations.
      */
     const drawBlackHoleEvent = (
@@ -1636,13 +1636,26 @@ export default function SpaceCanvas({
       const baseHalf = baseDraw * 0.5;
       const diskDraw = bh.radiusPx * 3.25;
       const diskHalf = diskDraw * 0.5;
+      const jetDraw = bh.radiusPx * 4.55;
+      const jetHalf = jetDraw * 0.5;
       const spin = red ? 0 : tt * 0.34;
+      const capBoost = 1 + bh.capturePulse * 0.52;
 
       ctx.save();
       ctx.translate(bhX, bhY);
       ctx.rotate(bh.tilt);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
+
+      // 0. Pre-baked relativistic twin polar plasma jets with subtle harmonic wobble
+      const jetWobble = red ? 0 : Math.sin(tt * 0.85) * 0.045;
+      const jetPulse = red ? 0.72 : 0.64 + 0.16 * Math.sin(tt * 1.45);
+      ctx.save();
+      ctx.rotate(jetWobble);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = Math.min(1, bh.alpha * jetPulse * capBoost);
+      ctx.drawImage(assets.jets, -jetHalf, -jetHalf, jetDraw, jetDraw);
+      ctx.restore();
 
       // 1. Back half of pre-baked rotating accretion disk (behind the event horizon)
       ctx.save();
@@ -1652,7 +1665,7 @@ export default function SpaceCanvas({
       ctx.scale(1, 0.27);
       ctx.rotate(spin);
       ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = bh.alpha * 0.78;
+      ctx.globalAlpha = Math.min(1, bh.alpha * 0.78 * capBoost);
       ctx.drawImage(assets.disk, -diskHalf, -diskHalf, diskDraw, diskDraw);
       ctx.restore();
 
@@ -1668,8 +1681,61 @@ export default function SpaceCanvas({
       ctx.scale(1, 0.27);
       ctx.rotate(spin);
       ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = bh.alpha * 0.96;
+      ctx.globalAlpha = Math.min(1, bh.alpha * 0.96 * capBoost);
       ctx.drawImage(assets.disk, -diskHalf, -diskHalf, diskDraw, diskDraw);
+      ctx.restore();
+
+      // 4. Expanding concentric Einstein gravitational shock rings (2 thin strokes, 0 allocations)
+      const ringColor =
+        bh.palette === "violet"
+          ? "208,168,255"
+          : bh.palette === "azure"
+            ? "142,216,255"
+            : "252,212,148";
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let k = 0; k < 2; k++) {
+        const phase = red ? 0.36 + k * 0.34 : (tt * 0.36 + k * 0.5) % 1;
+        const ringR = bh.radiusPx * (0.72 + phase * 1.48);
+        const env = Math.sin(phase * Math.PI);
+        const alpha = bh.alpha * env * (0.28 + bh.capturePulse * 0.26);
+        if (alpha > 0.01) {
+          ctx.strokeStyle = `rgba(${ringColor},${alpha.toFixed(3)})`;
+          ctx.lineWidth = Math.max(0.85, (1.45 - phase * 0.7) * (1 + bh.capturePulse * 0.4));
+          ctx.beginPath();
+          ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // 5. Golden-white capture shock-wave ring when player clicks to capture
+      if (bh.captureWave > 0 && bh.captureWave < 1) {
+        const cw = bh.captureWave;
+        const waveR = bh.radiusPx * (0.76 + cw * 2.55);
+        const waveA = bh.alpha * Math.pow(1 - cw, 1.45) * 0.86;
+        if (waveA > 0.01) {
+          ctx.strokeStyle = `rgba(255,242,204,${waveA.toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.1, (1 - cw) * 2.8);
+          ctx.beginPath();
+          ctx.arc(0, 0, waveR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // 6. 4 orbiting incandescent ember wisps blitted with pre-baked glow sprites
+      const emberCount = eco ? 2 : 4;
+      for (let i = 0; i < emberCount; i++) {
+        const ang = (red ? 0.8 : tt * (0.88 + i * 0.14)) + i * ((Math.PI * 2) / emberCount);
+        const orbitR = bh.radiusPx * (0.94 + (i % 2) * 0.32);
+        const ex = Math.cos(ang) * orbitR;
+        const ey = Math.sin(ang) * orbitR * 0.29;
+        // Slightly dimmer when passing behind the shadow
+        const front = Math.sin(ang) >= 0;
+        const sz = (front ? 14 : 9) * (1 + bh.capturePulse * 0.32);
+        ctx.globalAlpha = Math.min(1, bh.alpha * (front ? 0.72 : 0.34) * capBoost);
+        const sprite = i % 2 === 0 ? glowWarm : glowCool;
+        ctx.drawImage(sprite, ex - sz * 0.5, ey - sz * 0.5, sz, sz);
+      }
       ctx.restore();
 
       ctx.restore();

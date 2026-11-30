@@ -509,6 +509,29 @@ export const UI = {
     logSectors: "Sectors",
     setEcoSky: "Eco Sky (Low CPU/GPU)",
     setEcoSkyDesc: "Caps resolution and celestial cache size for cooler, quieter sessions",
+    // Rare Cosmic Phenomena Album & Perks
+    back: "← Back to Specimens",
+    albumTabPostcards: "Postcards",
+    albumTabPhenomena: "Rare Phenomena",
+    phenomCapturedSeal: "CAPTURED",
+    phenomSightedSeal: "SIGHTED",
+    phenomUndiscovered: "Unobserved Phenomenon",
+    phenomUnchartedClass: "Deep-Sky Anomaly",
+    phenomSpectrum: "Emission spectrum",
+    phenomSightedCount: (n: number) => `Sighted ${n}×`,
+    phenomCapturedCount: (n: number) => `Captured ${n}×`,
+    phenomFirstObserved: "First observed",
+    phenomCaptureTip: "Passively logged as it crosses the window · Click mid-flight for a gold seal, +2 Cosmic Dew & Starlight Aura.",
+    phenomAuraReward: "Cockpit Aura",
+    phenomAuraActiveNow: "Active",
+    phenomSummary: (d: number, total: number, c: number, dew: number) =>
+      `Discovered ${d} / ${total} · Gold Sealed ${c} / ${total} · Cosmic Dew ${dew}`,
+    phenomGalleryLead: "Rare deep-sky wonders drift past the porthole. Spotting them passively logs sightings; clicking mid-flight captures a gold seal, Starlight Aura & Cosmic Dew for your plant.",
+    phenomAwaitSpotting: "Awaiting observation",
+    phenomPassiveWhisper: (name: string, dew: number) =>
+      `Rare sighting logged · ${name} (+${dew} Cosmic Dew)`,
+    phenomCapturedWhisper: (name: string, dew: number, aura: string) =>
+      `Captured ${name} · +${dew} Cosmic Dew · ${aura}`,
   },
   zh: {
     pageTitle: "深空货运 · 专注陪伴",
@@ -843,5 +866,31 @@ export const UI = {
     logSectors: "已拓星域",
     setEcoSky: "低功耗星野（省电模式）",
     setEcoSkyDesc: "降低画布像素比与天体缓存尺寸，保持画面静谧流畅且更低发热",
+    // 罕见深空奇观图鉴与驾驶台星辉加成
+    back: "← 返回奇观名录",
+    albumTabPostcards: "星球明信片",
+    albumTabPhenomena: "罕见奇观",
+    phenomCapturedSeal: "已捕获",
+    phenomSightedSeal: "已目击",
+    phenomUndiscovered: "未观测奇观",
+    phenomUnchartedClass: "深空罕见异象",
+    phenomSpectrum: "星辉光谱",
+    phenomSightedCount: (n: number) => `目击 ${n} 次`,
+    phenomCapturedCount: (n: number) => `捕获 ${n} 次`,
+    phenomFirstObserved: "首次记录",
+    phenomCaptureTip: "掠过舷窗时自动记录目击 · 轻点奇观可加盖金印、凝结 +2 星露并点亮驾驶台星辉光晕。",
+    phenomAuraReward: "驾驶台光晕",
+    phenomAuraActiveNow: "生效中",
+    phenomSummary: (d: number, total: number, c: number, dew: number) =>
+      `已发现 ${d} / ${total} · 金印捕获 ${c} / ${total} · 累计星露 ${dew}`,
+    phenomGalleryLead: "罕见深空奇观会不时掠过舷窗。静观即可自动入册；途中轻点可完成观测捕获，凝结星露滋养盆栽并点亮舱内星辉。",
+    phenomAwaitSpotting: "静候偶遇",
+    phenomPassiveWhisper: (name: string, dew: number) =>
+      `已记录奇观目击 · ${name}（星露 +${dew}）`,
+    phenomCapturedWhisper: (name: string, dew: number, aura: string) =>
+      `观测捕获 · ${name} · 星露 +${dew} · ${aura}`,
   },
 } as const;
+
+export const tr = (lang: Lang) => UI[lang];
+
