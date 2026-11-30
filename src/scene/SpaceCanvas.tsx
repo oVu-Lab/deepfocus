@@ -559,6 +559,7 @@ export default function SpaceCanvas({
   onEngageWarp,
 }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const bloomRef = useRef<HTMLDivElement>(null);
   const propsRef = useRef({
     reduced,
     dnd,
@@ -711,6 +712,8 @@ export default function SpaceCanvas({
     let backdropValid = false;
     let lastBackdropT = -999;
     let lastVrChange = -999;
+    let lastBloomBgPos = "";
+    let lastBloomOpacity = "";
 
     const glowCool = makeGlow([205, 224, 255]);
     const glowWarm = makeGlow([255, 214, 160]);
@@ -2377,14 +2380,20 @@ export default function SpaceCanvas({
       }
       drawMeteors(dt);
 
+      let bloomAnchorX = vr.x + vr.w * 0.74;
+      let bloomAnchorY = vr.y + vr.h * 0.78;
+      let bloomRadius = Math.min(vr.w, vr.h) * 0.42;
+
       const TRAVEL_BELT_SCALE = 0.2;
       const warpVis = live.warping ? 1 - Math.sin(clamp(live.warpPhase, 0, 1) * Math.PI) * 0.92 : 1;
       const tAlpha = (1 - e) * warpVis;
+      let targetPos = { x: bloomAnchorX, y: bloomAnchorY };
+      let targetR = 0;
       if (tAlpha > 0.02) {
         const p = live.phase === "focus" ? live.legP : sv.legFrac;
-        const pos = flightPos(vr, p);
-        const r = flightR(vr, target.scale, p);
-        drawBodyAt(target, pos.x, pos.y, r, tAlpha, vr, maxR(vr, target.scale), TRAVEL_BELT_SCALE, sv.ecoSky, red);
+        targetPos = flightPos(vr, p);
+        targetR = flightR(vr, target.scale, p);
+        drawBodyAt(target, targetPos.x, targetPos.y, targetR, tAlpha, vr, maxR(vr, target.scale), TRAVEL_BELT_SCALE, sv.ecoSky, red);
       }
       {
         const B = dockPos(vr);
@@ -2394,6 +2403,43 @@ export default function SpaceCanvas({
         const r = lerp(oFrom.r, dr, e);
         if (r > 0.5 && warpVis > 0.02) {
           drawBodyAt(origin, x, y, r, warpVis, vr, dr, lerp(TRAVEL_BELT_SCALE, 1, e), sv.ecoSky, red);
+        }
+        // Blend planetary bloom anchor seamlessly between docked origin & approaching target
+        const focusMix = tAlpha > 0.02 && targetR > 4 ? clamp(1 - e, 0, 1) : 0;
+        bloomAnchorX = lerp(x, targetPos.x, focusMix);
+        bloomAnchorY = lerp(y, targetPos.y, focusMix);
+        bloomRadius = lerp(Math.max(dr * 0.55, r), Math.max(dr * 0.45, targetR), focusMix);
+      }
+
+      // Low-cost CSS background-position parallax layer for planetary blooms (dirty-checked, 2px quantized; 0 idle DOM writes)
+      const bloomEl = bloomRef.current;
+      if (bloomEl && W > 0 && H > 0) {
+        const px = red ? 0 : par.x;
+        const py = red ? 0 : par.y;
+
+        // Plane 1: Planetary atmospheric corona bloom (follows planet + medium depth parallax: -24px / -18px)
+        const b1w = W * 0.46;
+        const b1h = H * 0.58;
+        const p1x = Math.round((bloomAnchorX - bloomRadius * 0.18 - b1w * 0.5 - px * 24) * 0.5) * 2;
+        const p1y = Math.round((bloomAnchorY - bloomRadius * 0.16 - b1h * 0.5 - py * 18) * 0.5) * 2;
+
+        // Plane 2: Near-plane viewport-glass optical counter-flare (counter-parallax: +48px / +32px)
+        const b2w = W * 0.28;
+        const b2h = H * 0.22;
+        const mirrorX = vr.x + vr.w - clamp(bloomAnchorX - vr.x, 0, vr.w) * 0.82;
+        const mirrorY = vr.y + vr.h * 0.24;
+        const p2x = Math.round((mirrorX - b2w * 0.5 + px * 48) * 0.5) * 2;
+        const p2y = Math.round((mirrorY - b2h * 0.5 + py * 32) * 0.5) * 2;
+
+        const nextPos = `${p1x}px ${p1y}px, ${p2x}px ${p2y}px`;
+        if (nextPos !== lastBloomBgPos) {
+          lastBloomBgPos = nextPos;
+          bloomEl.style.backgroundPosition = nextPos;
+        }
+        const nextOpacity = (clamp(warpVis, 0, 1) * (sv.ecoSky ? 0.72 : 1)).toFixed(2);
+        if (nextOpacity !== lastBloomOpacity) {
+          lastBloomOpacity = nextOpacity;
+          bloomEl.style.opacity = nextOpacity;
         }
       }
 
@@ -2597,6 +2643,7 @@ export default function SpaceCanvas({
   return (
     <div className="absolute inset-0">
       <canvas ref={ref} className="absolute inset-0 block h-full w-full" aria-hidden="true" />
+      <div ref={bloomRef} className="planet-bloom-parallax" aria-hidden="true" />
 
       {/* Interactive Pluto Heliopause Threshold Trigger (mounted ONLY when docked at Pluto) */}
       {showPlutoThreshold && (

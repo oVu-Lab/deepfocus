@@ -122,6 +122,35 @@ button:disabled {
   opacity: 0;
 }
 
+/* 低开销行星辉光视差层（纯 CSS 双层径向渐变 + background-position 位移，零 filter/canvas 重绘负担） */
+.planet-bloom-parallax {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  contain: strict;
+  background-repeat: no-repeat;
+  background-image:
+    radial-gradient(
+      ellipse 50% 50% at 50% 50%,
+      rgba(var(--planet-rim), 0.22) 0%,
+      rgba(var(--planet-glow), 0.095) 42%,
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 50% 50% at 50% 50%,
+      rgba(var(--planet-rim), 0.11) 0%,
+      rgba(var(--planet-glow), 0.042) 48%,
+      transparent 100%
+    );
+  background-size:
+    46% 58%,
+    28% 22%;
+  background-position:
+    56% 48%,
+    16% 18%;
+  transition: opacity 0.6s ease;
+}
+
 /* 舱内星球反光微尘 */
 .cabin-atmosphere {
   position: absolute;

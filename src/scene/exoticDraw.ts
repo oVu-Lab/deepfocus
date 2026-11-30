@@ -1125,40 +1125,48 @@ function bakeNebula(dest: Destination, eco: boolean): ExoticSpritePack {
     g.fill();
   }
 
-  // 24 delicate sculpted inward-pointing Helix "Eye of God" cometary rays
-  const spokeCount = 24;
+  // 28 ethereal tapered gaseous Helix cometary wisps (delicate & atmospheric, zero hard clock-ticks)
+  const spokeCount = 28;
   for (let i = 0; i < spokeCount; i++) {
-    const ang = (i / spokeCount) * TAU + (R() - 0.5) * 0.09;
-    const rStart = size * (0.115 + R() * 0.035);
-    const rEnd = size * (0.255 + R() * 0.05);
+    const ang = (i / spokeCount) * TAU + (R() - 0.5) * 0.16;
+    const rStart = size * (0.125 + R() * 0.048);
+    const rEnd = size * (0.245 + R() * 0.068);
+    const curveShift = (R() - 0.5) * 0.06;
+    const rMid = (rStart + rEnd) * 0.5;
     const x0 = Math.cos(ang) * rStart;
     const y0 = Math.sin(ang) * rStart;
+    const cxP = Math.cos(ang + curveShift) * rMid;
+    const cyP = Math.sin(ang + curveShift) * rMid;
     const x1 = Math.cos(ang) * rEnd;
     const y1 = Math.sin(ang) * rEnd;
 
     const sg = g.createLinearGradient(x0, y0, x1, y1);
-    sg.addColorStop(0, rgba([245, 255, 255], 0.52));
-    sg.addColorStop(0.35, rgba(seafoam, 0.34));
+    sg.addColorStop(0, rgba([240, 255, 254], 0.28 + R() * 0.14));
+    sg.addColorStop(0.32, rgba(seafoam, 0.22));
+    sg.addColorStop(0.75, rgba(cyan, 0.08));
     sg.addColorStop(1, rgba(cyan, 0));
 
-    g.strokeStyle = sg;
-    g.lineWidth = Math.max(1.1, size * (0.0045 + R() * 0.004));
-    g.lineCap = "round";
-    g.beginPath();
-    g.moveTo(x0, y0);
-    g.lineTo(x1, y1);
-    g.stroke();
+    drawTaperedArcRibbon(g, x0, y0, cxP, cyP, x1, y1, size * (0.0042 + R() * 0.0032), sg, 14);
 
-    // Tiny glowing cometary head knot
-    g.fillStyle = rgba([245, 255, 255], 0.55);
+    // Whisper-soft glowing cometary head mist
+    const knotR = size * (0.009 + R() * 0.006);
+    const kg = g.createRadialGradient(x0, y0, 0, x0, y0, knotR);
+    kg.addColorStop(0, rgba([245, 255, 255], 0.38));
+    kg.addColorStop(0.45, rgba(seafoam, 0.14));
+    kg.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = kg;
     g.beginPath();
-    g.arc(x0, y0, Math.max(1.1, size * 0.0038), 0, TAU);
+    g.arc(x0, y0, knotR, 0, TAU);
     g.fill();
   }
 
-  // Crisp silky inner cyan crescent highlights
-  g.strokeStyle = rgba([224, 255, 250], 0.42);
-  g.lineWidth = Math.max(1.4, size * 0.006);
+  // Soft feathery inner aquamarine veil highlights
+  const veilArc = g.createLinearGradient(-size * 0.22, -size * 0.18, size * 0.22, size * 0.18);
+  veilArc.addColorStop(0, rgba([224, 255, 250], 0.24));
+  veilArc.addColorStop(0.5, rgba(seafoam, 0.16));
+  veilArc.addColorStop(1, rgba(cyan, 0.22));
+  g.strokeStyle = veilArc;
+  g.lineWidth = Math.max(1.2, size * 0.005);
   g.lineCap = "round";
   g.beginPath();
   g.arc(0, 0, size * 0.215, -2.5, -0.45);
@@ -1582,44 +1590,41 @@ function bakeBlackHole(dest: Destination, eco: boolean): ExoticSpritePack {
   g.arc(0, 0, size * 0.49, 0, TAU);
   g.fill();
 
-  // 2. Luminous Upper & Lower Gravitationally Lensed Einstein Arches (warped back of accretion disk)
-  // Upper arch (stronger, arching gracefully over the black sphere)
-  const upperGrad = g.createRadialGradient(-bhR * 0.22, -bhR * 0.2, bhR * 0.85, 0, -bhR * 0.12, bhR * 1.88);
-  upperGrad.addColorStop(0, "rgba(0,0,0,0)");
-  upperGrad.addColorStop(0.42, rgba(hotWhite, 0.82));
-  upperGrad.addColorStop(0.56, rgba(rim, 0.68));
-  upperGrad.addColorStop(0.75, rgba(glow, 0.28));
-  upperGrad.addColorStop(1, "rgba(0,0,0,0)");
+  // 2. Seamless Velvety Upper & Lower Gravitationally Lensed Einstein Arches (liquid brass, zero banding)
   g.save();
+  // Upper lensed arch: smooth continuous radial falloff with left-side relativistic Doppler glow
+  const upperGrad = g.createRadialGradient(-bhR * 0.16, -bhR * 0.06, bhR * 0.94, 0, -bhR * 0.04, bhR * 1.72);
+  upperGrad.addColorStop(0.0, rgba(hotWhite, 0.92));
+  upperGrad.addColorStop(0.18, rgba(lighten(rim, 0.48), 0.78));
+  upperGrad.addColorStop(0.42, rgba(rim, 0.52));
+  upperGrad.addColorStop(0.68, rgba(glow, 0.22));
+  upperGrad.addColorStop(0.88, rgba(deepAmber, 0.06));
+  upperGrad.addColorStop(1.0, "rgba(0,0,0,0)");
   g.beginPath();
-  g.ellipse(0, -bhR * 0.04, bhR * 1.48, bhR * 1.56, 0, Math.PI * 1.02, Math.PI * 1.98);
+  g.ellipse(0, -bhR * 0.02, bhR * 1.62, bhR * 1.68, 0, Math.PI * 1.0, Math.PI * 2.0);
   g.closePath();
   g.fillStyle = upperGrad;
   g.fill();
 
-  // Silky concentric lensed light threads arching over the top
-  const upperArcs = [1.14, 1.24, 1.36];
-  for (let i = 0; i < upperArcs.length; i++) {
-    const rad = bhR * upperArcs[i];
-    const ag = g.createLinearGradient(-rad, 0, rad, 0);
-    ag.addColorStop(0, rgba(hotWhite, 0.72 - i * 0.18));
-    ag.addColorStop(0.45, rgba(rim, 0.65 - i * 0.16));
-    ag.addColorStop(1, rgba(glow, 0.28 - i * 0.06));
-    g.strokeStyle = ag;
-    g.lineWidth = Math.max(1.5, bhR * (0.045 - i * 0.01));
-    g.beginPath();
-    g.arc(0, 0, rad, Math.PI * 1.06, Math.PI * 1.94);
-    g.stroke();
-  }
-
-  // Lower mirror lensed arch (softer, curving beneath the event horizon)
-  const lowerGrad = g.createRadialGradient(-bhR * 0.18, bhR * 0.18, bhR * 0.88, 0, bhR * 0.1, bhR * 1.62);
-  lowerGrad.addColorStop(0, "rgba(0,0,0,0)");
-  lowerGrad.addColorStop(0.48, rgba(rim, 0.56));
-  lowerGrad.addColorStop(0.68, rgba(glow, 0.24));
-  lowerGrad.addColorStop(1, "rgba(0,0,0,0)");
+  // Single delicate silky inner caustic crescent hugging just outside the upper photon ring
+  const innerCaustic = g.createLinearGradient(-bhR * 1.2, 0, bhR * 1.2, 0);
+  innerCaustic.addColorStop(0, rgba(hotWhite, 0.62));
+  innerCaustic.addColorStop(0.42, rgba(lighten(rim, 0.38), 0.44));
+  innerCaustic.addColorStop(1, rgba(glow, 0.16));
+  g.strokeStyle = innerCaustic;
+  g.lineWidth = Math.max(1.4, bhR * 0.024);
   g.beginPath();
-  g.ellipse(0, bhR * 0.04, bhR * 1.38, bhR * 1.36, 0, 0.04, Math.PI - 0.04);
+  g.arc(0, 0, bhR * 1.11, Math.PI * 1.04, Math.PI * 1.96);
+  g.stroke();
+
+  // Lower mirror lensed arch (softer, seamlessly curving beneath the event horizon)
+  const lowerGrad = g.createRadialGradient(-bhR * 0.14, bhR * 0.08, bhR * 0.94, 0, bhR * 0.06, bhR * 1.56);
+  lowerGrad.addColorStop(0.0, rgba(lighten(rim, 0.35), 0.68));
+  lowerGrad.addColorStop(0.32, rgba(rim, 0.42));
+  lowerGrad.addColorStop(0.64, rgba(glow, 0.16));
+  lowerGrad.addColorStop(1.0, "rgba(0,0,0,0)");
+  g.beginPath();
+  g.ellipse(0, bhR * 0.02, bhR * 1.48, bhR * 1.46, 0, 0, Math.PI);
   g.closePath();
   g.fillStyle = lowerGrad;
   g.fill();
