@@ -1620,124 +1620,256 @@ export default function SpaceCanvas({
     };
 
     /**
-     * Transient Rogue Black Hole Event renderer using strictly pre-baked offscreen sprites
-     * layered polar jets → back-disk → event horizon → front-disk → expanding Einstein shock rings → orbiting embers.
-     * Zero runtime pixel loops, zero ctx.filter, zero per-frame gradient allocations.
+     * Transient Rogue Black Hole Event renderer using strictly pre-baked offscreen sprites:
+     * polar jets + streaming jet knots → back Keplerian disks + back embers → event horizon + shimmering photon ring
+     * → front Keplerian disks + Doppler beaming → front embers → expanding Einstein & interactive resonance shockwaves.
+     * Zero runtime pixel loops, zero ctx.filter, zero per-frame gradient allocations, zero idle cost.
      */
+    let bhSpinOuter = 0;
+    let bhSpinInner = 0;
+    let bhHoverBlend = 0;
+    let bhLeanX = 0;
+    let bhLeanY = 0;
+
     const drawBlackHoleEvent = (
       bh: SampledBlackHoleEvent,
       bhX: number,
       bhY: number,
       eco: boolean,
-      red: boolean
+      red: boolean,
+      dt: number
     ) => {
       const assets = getPrebakedBlackHoleEventAssets(bh.palette, eco);
-      const baseDraw = bh.radiusPx * 2.55;
+      const hoverEase = 1 - Math.exp(-dt * 8.5);
+      bhHoverBlend += ((bh.hovered ? 1 : 0) - bhHoverBlend) * hoverEase;
+      if (bhHoverBlend < 0.002 && !bh.hovered) bhHoverBlend = 0;
+      bhLeanX += ((bh.hovered ? bh.hoverDx : 0) - bhLeanX) * hoverEase;
+      bhLeanY += ((bh.hovered ? bh.hoverDy : 0) - bhLeanY) * hoverEase;
+
+      const impulse = bh.capturePulse;
+      const hoverScale = 1 + bhHoverBlend * 0.045 + impulse * 0.055;
+      const effR = bh.radiusPx * hoverScale;
+      const baseDraw = effR * 2.55;
       const baseHalf = baseDraw * 0.5;
-      const diskDraw = bh.radiusPx * 3.25;
+      const diskDraw = effR * 3.45;
       const diskHalf = diskDraw * 0.5;
-      const jetDraw = bh.radiusPx * 4.55;
+      const jetDraw = effR * 5.25;
       const jetHalf = jetDraw * 0.5;
-      const spin = red ? 0 : tt * 0.34;
-      const capBoost = 1 + bh.capturePulse * 0.52;
+
+      // Smoothly integrate angular velocity so hover & click surges accelerate fluidly without phase jumps
+      if (!red) {
+        const speedBoost = 1 + bhHoverBlend * 1.15 + impulse * 1.85;
+        bhSpinOuter = (bhSpinOuter + dt * 0.72 * speedBoost) % TAU;
+        bhSpinInner = (bhSpinInner + dt * 1.88 * speedBoost) % TAU;
+      }
+
+      const capBoost = 1 + bhHoverBlend * 0.22 + impulse * 0.52;
+      const diskFlat = clamp(0.305 + bhLeanY * 0.052, 0.23, 0.38);
+      const dynamicTilt = bh.tilt + bhLeanX * 0.14;
+
+      const ringColor =
+        bh.palette === "violet"
+          ? "212,172,255"
+          : bh.palette === "azure"
+            ? "148,220,255"
+            : "252,214,152";
+      const hotRingColor =
+        bh.palette === "violet"
+          ? "246,226,255"
+          : bh.palette === "azure"
+            ? "226,246,255"
+            : "255,244,212";
 
       ctx.save();
       ctx.translate(bhX, bhY);
-      ctx.rotate(bh.tilt);
+      ctx.rotate(dynamicTilt);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
 
-      // 0. Pre-baked relativistic twin polar plasma jets with subtle harmonic wobble
-      const jetWobble = red ? 0 : Math.sin(tt * 0.85) * 0.045;
-      const jetPulse = red ? 0.72 : 0.64 + 0.16 * Math.sin(tt * 1.45);
+      // 0. Pre-baked relativistic twin polar plasma jets + streaming outward plasma pulse knots
+      const jetWobble = red ? 0 : Math.sin(tt * 1.15) * 0.048 + bhLeanX * 0.05;
+      const jetPulse = red ? 0.8 : 0.76 + 0.18 * Math.sin(tt * 2.1);
       ctx.save();
       ctx.rotate(jetWobble);
       ctx.globalCompositeOperation = "lighter";
       ctx.globalAlpha = Math.min(1, bh.alpha * jetPulse * capBoost);
       ctx.drawImage(assets.jets, -jetHalf, -jetHalf, jetDraw, jetDraw);
+
+      // Streaming plasma knots launched continuously along both north & south polar axes
+      if (!red) {
+        const knotPairs = eco ? 2 : 3;
+        const jetMin = effR * 0.62;
+        const jetSpan = effR * 1.85;
+        const knotRate = 0.72 + bhHoverBlend * 0.35 + impulse * 0.55;
+        for (let k = 0; k < knotPairs; k++) {
+          const phase = (tt * knotRate + k / knotPairs) % 1;
+          const env = Math.sin(phase * Math.PI);
+          const dist = jetMin + phase * jetSpan;
+          const sz = (13 - phase * 5) * (1 + bhHoverBlend * 0.22 + impulse * 0.35);
+          const alpha = Math.min(1, bh.alpha * env * (0.64 + bhHoverBlend * 0.24 + impulse * 0.3));
+          if (alpha > 0.015) {
+            ctx.globalAlpha = alpha;
+            const sprite = k % 2 === 0 ? glowCool : glowWarm;
+            ctx.drawImage(sprite, -sz * 0.5, -dist - sz * 0.5, sz, sz);
+            ctx.drawImage(sprite, -sz * 0.5, dist - sz * 0.5, sz, sz);
+          }
+        }
+      }
       ctx.restore();
 
-      // 1. Back half of pre-baked rotating accretion disk (behind the event horizon)
+      // 1. Back half of dual Keplerian rotating accretion disks (behind the obsidian event horizon)
       ctx.save();
       ctx.beginPath();
       ctx.rect(-diskHalf, -diskHalf, diskDraw, diskHalf);
       ctx.clip();
-      ctx.scale(1, 0.27);
-      ctx.rotate(spin);
+      ctx.scale(1, diskFlat);
       ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = Math.min(1, bh.alpha * 0.78 * capBoost);
-      ctx.drawImage(assets.disk, -diskHalf, -diskHalf, diskDraw, diskDraw);
+
+      ctx.save();
+      ctx.rotate(bhSpinOuter);
+      ctx.globalAlpha = Math.min(1, bh.alpha * 0.82 * capBoost);
+      ctx.drawImage(assets.diskOuter, -diskHalf, -diskHalf, diskDraw, diskDraw);
+      ctx.restore();
+
+      ctx.save();
+      ctx.rotate(bhSpinInner);
+      ctx.globalAlpha = Math.min(1, bh.alpha * 0.76 * capBoost);
+      ctx.drawImage(assets.diskInner, -diskHalf, -diskHalf, diskDraw, diskDraw);
+      ctx.restore();
+      ctx.restore();
+
+      // 1b. Back-half orbiting incandescent embers passing BEHIND the black hole shadow
+      const emberCount = eco ? 4 : 6;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < emberCount; i++) {
+        const ang = (red ? 0.65 : bhSpinInner * (0.58 + (i % 3) * 0.14)) + i * (TAU / emberCount);
+        if (Math.sin(ang) >= 0) continue;
+        const orbitR = effR * (0.96 + (i % 3) * 0.25);
+        const ex = Math.cos(ang) * orbitR;
+        const ey = Math.sin(ang) * orbitR * (diskFlat + 0.02);
+        const sz = (8.5 + (i % 2) * 2.5) * (1 + impulse * 0.3);
+        ctx.globalAlpha = Math.min(1, bh.alpha * 0.42 * capBoost);
+        ctx.drawImage(i % 2 === 0 ? glowWarm : glowCool, ex - sz * 0.5, ey - sz * 0.5, sz, sz);
+      }
       ctx.restore();
 
       // 2. Pre-baked obsidian event horizon + sharp photon ring + lensed Einstein arches
-      ctx.globalAlpha = bh.alpha * 0.96;
+      ctx.globalAlpha = bh.alpha * 0.98;
       ctx.drawImage(assets.base, -baseHalf, -baseHalf, baseDraw, baseDraw);
 
-      // 3. Front half of pre-baked rotating accretion disk slicing across the dark event horizon
+      // 2b. Living shimmer arc orbiting the photon sphere (1 thin stroke, zero allocations)
+      if (!red) {
+        const photonR = baseDraw * 0.191;
+        const shimmerA = Math.min(1, bh.alpha * (0.48 + bhHoverBlend * 0.34 + impulse * 0.4));
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.strokeStyle = `rgba(${hotRingColor},${shimmerA.toFixed(3)})`;
+        ctx.lineWidth = 1.65 + bhHoverBlend * 0.75 + impulse * 0.9;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(0, 0, photonR, bhSpinInner * 1.1, bhSpinInner * 1.1 + 1.15);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, photonR * 1.03, -bhSpinOuter * 1.4 + 2.6, -bhSpinOuter * 1.4 + 3.45);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 3. Front half of dual Keplerian rotating accretion disks slicing across the event horizon
       ctx.save();
       ctx.beginPath();
       ctx.rect(-diskHalf, 0, diskDraw, diskHalf);
       ctx.clip();
-      ctx.scale(1, 0.27);
-      ctx.rotate(spin);
+      ctx.scale(1, diskFlat);
       ctx.globalCompositeOperation = "lighter";
+
+      ctx.save();
+      ctx.rotate(bhSpinOuter);
       ctx.globalAlpha = Math.min(1, bh.alpha * 0.96 * capBoost);
-      ctx.drawImage(assets.disk, -diskHalf, -diskHalf, diskDraw, diskDraw);
+      ctx.drawImage(assets.diskOuter, -diskHalf, -diskHalf, diskDraw, diskDraw);
       ctx.restore();
 
-      // 4. Expanding concentric Einstein gravitational shock rings (2 thin strokes, 0 allocations)
-      const ringColor =
-        bh.palette === "violet"
-          ? "208,168,255"
-          : bh.palette === "azure"
-            ? "142,216,255"
-            : "252,212,148";
+      ctx.save();
+      ctx.rotate(bhSpinInner);
+      ctx.globalAlpha = Math.min(1, bh.alpha * 0.94 * capBoost);
+      ctx.drawImage(assets.diskInner, -diskHalf, -diskHalf, diskDraw, diskDraw);
+      ctx.restore();
+
+      // Fixed-orientation relativistic Doppler beaming highlight on approaching left limb
+      ctx.globalAlpha = Math.min(1, bh.alpha * (0.58 + bhHoverBlend * 0.25 + impulse * 0.35));
+      ctx.drawImage(assets.doppler, -diskHalf, -diskHalf, diskDraw, diskDraw);
+      ctx.restore();
+
+      // 4. Front-half orbiting incandescent embers + subtle velocity sparks sweeping across the shadow
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < emberCount; i++) {
+        const ang = (red ? 0.65 : bhSpinInner * (0.58 + (i % 3) * 0.14)) + i * (TAU / emberCount);
+        if (Math.sin(ang) < 0) continue;
+        const orbitR = effR * (0.96 + (i % 3) * 0.25);
+        const ex = Math.cos(ang) * orbitR;
+        const ey = Math.sin(ang) * orbitR * (diskFlat + 0.02);
+        const sz = (14.5 + (i % 2) * 3.5) * (1 + bhHoverBlend * 0.18 + impulse * 0.35);
+        ctx.globalAlpha = Math.min(1, bh.alpha * 0.84 * capBoost);
+        ctx.drawImage(i % 2 === 0 ? glowWarm : glowCool, ex - sz * 0.5, ey - sz * 0.5, sz, sz);
+      }
+
+      // 5. Expanding concentric Einstein gravitational wave ripples (2 thin strokes, 0 allocations)
+      const rippleRate = 0.42 + bhHoverBlend * 0.22;
       for (let k = 0; k < 2; k++) {
-        const phase = red ? 0.36 + k * 0.34 : (tt * 0.36 + k * 0.5) % 1;
-        const ringR = bh.radiusPx * (0.72 + phase * 1.48);
+        const phase = red ? 0.36 + k * 0.34 : (tt * rippleRate + k * 0.5) % 1;
+        const ringR = effR * (0.76 + phase * 1.55);
         const env = Math.sin(phase * Math.PI);
-        const alpha = bh.alpha * env * (0.28 + bh.capturePulse * 0.26);
+        const alpha = bh.alpha * env * (0.3 + bhHoverBlend * 0.22 + impulse * 0.28);
         if (alpha > 0.01) {
           ctx.strokeStyle = `rgba(${ringColor},${alpha.toFixed(3)})`;
-          ctx.lineWidth = Math.max(0.85, (1.45 - phase * 0.7) * (1 + bh.capturePulse * 0.4));
+          ctx.lineWidth = Math.max(0.85, (1.5 - phase * 0.65) * (1 + bhHoverBlend * 0.35 + impulse * 0.4));
           ctx.beginPath();
-          ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+          ctx.arc(0, 0, ringR, 0, TAU);
           ctx.stroke();
         }
       }
 
-      // 5. Golden-white capture shock-wave ring when player clicks to capture
+      // 5b. Interactive hover Einstein lock-on caustic ring
+      if (bhHoverBlend > 0.02) {
+        const lockR = effR * (1.26 + 0.04 * Math.sin(tt * 4.2));
+        ctx.strokeStyle = `rgba(${hotRingColor},${(bh.alpha * bhHoverBlend * 0.46).toFixed(3)})`;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(0, 0, lockR, 0, TAU);
+        ctx.stroke();
+      }
+
+      // 6. Golden-white capture shock-wave ring when player first clicks to capture
       if (bh.captureWave > 0 && bh.captureWave < 1) {
         const cw = bh.captureWave;
-        const waveR = bh.radiusPx * (0.76 + cw * 2.55);
-        const waveA = bh.alpha * Math.pow(1 - cw, 1.45) * 0.86;
+        const waveR = effR * (0.76 + cw * 2.75);
+        const waveA = bh.alpha * Math.pow(1 - cw, 1.4) * 0.9;
         if (waveA > 0.01) {
-          ctx.strokeStyle = `rgba(255,242,204,${waveA.toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.1, (1 - cw) * 2.8);
+          ctx.strokeStyle = `rgba(255,244,210,${waveA.toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.1, (1 - cw) * 3.1);
           ctx.beginPath();
-          ctx.arc(0, 0, waveR, 0, Math.PI * 2);
+          ctx.arc(0, 0, waveR, 0, TAU);
           ctx.stroke();
         }
       }
 
-      // 6. 4 orbiting incandescent ember wisps blitted with pre-baked glow sprites
-      const emberCount = eco ? 2 : 4;
-      for (let i = 0; i < emberCount; i++) {
-        const ang = (red ? 0.8 : tt * (0.88 + i * 0.14)) + i * ((Math.PI * 2) / emberCount);
-        const orbitR = bh.radiusPx * (0.94 + (i % 2) * 0.32);
-        const ex = Math.cos(ang) * orbitR;
-        const ey = Math.sin(ang) * orbitR * 0.29;
-        // Slightly dimmer when passing behind the shadow
-        const front = Math.sin(ang) >= 0;
-        const sz = (front ? 14 : 9) * (1 + bh.capturePulse * 0.32);
-        ctx.globalAlpha = Math.min(1, bh.alpha * (front ? 0.72 : 0.34) * capBoost);
-        const sprite = i % 2 === 0 ? glowWarm : glowCool;
-        ctx.drawImage(sprite, ex - sz * 0.5, ey - sz * 0.5, sz, sz);
+      // 7. Spectral harmonic resonance ring on repeat clicks after capture
+      if (bh.isRepeatPulse && bh.resonanceWave > 0 && bh.resonanceWave < 1) {
+        const rw = bh.resonanceWave;
+        const waveR = effR * (0.72 + rw * 2.4);
+        const waveA = bh.alpha * Math.pow(1 - rw, 1.35) * 0.85;
+        if (waveA > 0.01) {
+          ctx.strokeStyle = `rgba(${ringColor},${waveA.toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.0, (1 - rw) * 2.6);
+          ctx.beginPath();
+          ctx.arc(0, 0, waveR, 0, TAU);
+          ctx.stroke();
+        }
       }
-      ctx.restore();
 
+      ctx.restore();
       ctx.restore();
     };
 
@@ -2226,15 +2358,18 @@ export default function SpaceCanvas({
       const sv = getSave();
       const isTransitioning = activeWinProps.size > 0 || now - lastVrChange < 220;
       const dtRaw = (now - last) / 1000;
+      const bhRawEarly = !live.warping ? getActiveBlackHoleEvent() : null;
       const isCalmIdle =
         !isTransitioning &&
         !live.warping &&
+        !bhRawEarly &&
         live.phase === "idle" &&
         !activePulse &&
         hoverFade < 0.01 &&
         Math.abs(par.tx - par.x) < 0.018 &&
         Math.abs(par.ty - par.y) < 0.018;
-      const minFrameDt = isTransitioning || live.warping ? 0.016 : isCalmIdle ? (sv.ecoSky ? 0.058 : 0.048) : 0.03;
+      const minFrameDt =
+        isTransitioning || live.warping ? 0.016 : isCalmIdle ? (sv.ecoSky ? 0.058 : 0.048) : 0.03;
       if (dtRaw < minFrameDt) return;
       last = now;
       const dt = Math.min(dtRaw, 0.1);
@@ -2415,14 +2550,17 @@ export default function SpaceCanvas({
       }
 
       // Sample rare pre-baked Black Hole event (single branch check when idle = 0 overhead)
-      const bhRaw = !live.warping ? getActiveBlackHoleEvent() : null;
-      const bhState = bhRaw ? sampleBlackHoleEventState(bhRaw, now) : null;
+      const bhState = bhRawEarly ? sampleBlackHoleEventState(bhRawEarly, now, red) : null;
       const bhX = bhState ? vr.x + vr.w * bhState.nx : 0;
       const bhY = bhState ? vr.y + vr.h * bhState.ny : 0;
 
       drawStars(vr, !clipped, bhState, bhX, bhY);
       if (bhState) {
-        drawBlackHoleEvent(bhState, bhX, bhY, sv.ecoSky, red);
+        drawBlackHoleEvent(bhState, bhX, bhY, sv.ecoSky, red, dt);
+      } else if (bhHoverBlend > 0) {
+        bhHoverBlend = 0;
+        bhLeanX = 0;
+        bhLeanY = 0;
       }
       drawDust(vr);
       drawFarShip(dt, vr);

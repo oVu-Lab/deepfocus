@@ -1,10 +1,32 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
+import { audio } from "../audio/engine";
 import type { SectorId } from "../data/destinations";
-import { getPhenomenon, isPhenomenonId, type PhenomenonId } from "../data/phenomena";
+import { getPhenomenon, type PhenomenonId } from "../data/phenomena";
+import {
+  BOLIDE_DUST_STAMPS,
+  computeAuroraSpec,
+  computeBolideSpec,
+  computeConvoySpec,
+  computePulsarSpec,
+  computeSingularitySpec,
+  evaluateCaptureInteraction,
+  pickWeightedPhenomenon,
+  resolvePhenomenonSpawn,
+  type InstanceInteractionFlags,
+} from "../game/cosmicEventsLogic";
 import type { Lang } from "../i18n";
 import {
   markActiveBlackHoleCaptured,
   setActiveBlackHoleEvent,
+  setActiveBlackHoleHover,
+  triggerActiveBlackHolePulse,
   type ActiveBlackHoleEvent,
 } from "../scene/blackHoleEvent";
 import { getPrebakedBlackHoleEventAssets, type BlackHoleEventPalette } from "../scene/exoticDraw";
@@ -74,7 +96,6 @@ interface SingularityInstance {
   sizePx: number;
   dur: number;
   palette: BlackHoleEventPalette;
-  causticDataUrl: string;
 }
 
 interface ConvoyInstance {
@@ -113,6 +134,7 @@ interface CaptureBurst {
   xPct: number;
   yPct: number;
   rgb: string;
+  subtle?: boolean;
 }
 
 interface CaptureBanner {
@@ -124,7 +146,6 @@ interface CaptureBanner {
 }
 
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
-const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
 const clampVal = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 const BOLIDE_PALETTES = [
@@ -174,16 +195,6 @@ const makeStardustSvgUri = (primary: string, secondary: string) =>
 const BOLIDE_STARDUST_WARM = makeStardustSvgUri("#f7d294", "#8ce0f0");
 const BOLIDE_STARDUST_ION = makeStardustSvgUri("#b8e6ff", "#9cf2df");
 
-const BOLIDE_DUST_STAMPS = [
-  { posFrac: 0.06, delayFrac: 0.08, dy: -3, driftY: -5, scale: 0.9, ion: false },
-  { posFrac: 0.2, delayFrac: 0.19, dy: 4, driftY: 6, scale: 1.04, ion: true },
-  { posFrac: 0.34, delayFrac: 0.31, dy: -2, driftY: -7, scale: 1.12, ion: false },
-  { posFrac: 0.48, delayFrac: 0.43, dy: 3, driftY: 8, scale: 1.24, ion: true },
-  { posFrac: 0.62, delayFrac: 0.56, dy: -4, driftY: -6, scale: 1.1, ion: false },
-  { posFrac: 0.76, delayFrac: 0.7, dy: 2, driftY: 7, scale: 0.98, ion: true },
-  { posFrac: 0.89, delayFrac: 0.83, dy: -2, driftY: -5, scale: 0.86, ion: false },
-] as const;
-
 const AURORA_PALETTES = [
   {
     c1: "rgba(86, 224, 192, 0.44)",
@@ -205,69 +216,20 @@ const AURORA_PALETTES = [
   },
 ] as const;
 
-const BH_PALETTES: readonly BlackHoleEventPalette[] = ["gold", "violet", "azure"];
-
 let nextInstanceId = 1;
 
-function pickWeightedPhenomenon(
-  sector: SectorId,
-  currentDestId: string,
-  lastKind: PhenomenonId | null
-): PhenomenonId {
-  const allowSingularity = currentDestId !== "exo_blackhole";
-  const weights: Array<[PhenomenonId, number]> =
-    sector === "sol"
-      ? [
-          ["splitting_bolide", 30],
-          ["aurora_curtain", 28],
-          ["freighter_convoy", 24],
-          ["resonant_pulsar", 10],
-          ["singularity_lens", allowSingularity ? 8 : 0],
-        ]
-      : sector === "expanse"
-        ? [
-            ["splitting_bolide", 20],
-            ["aurora_curtain", 24],
-            ["freighter_convoy", 14],
-            ["resonant_pulsar", 22],
-            ["singularity_lens", allowSingularity ? 20 : 0],
-          ]
-        : [
-            ["splitting_bolide", 18],
-            ["aurora_curtain", 22],
-            ["freighter_convoy", 12],
-            ["resonant_pulsar", 24],
-            ["singularity_lens", allowSingularity ? 24 : 0],
-          ];
-
-  // Down-weight repeating the exact same phenomenon back-to-back
-  const adjusted = weights
-    .map(([id, w]): [PhenomenonId, number] => [id, id === lastKind ? w * 0.22 : w])
-    .filter(([, w]) => w > 0);
-  const total = adjusted.reduce((acc, [, w]) => acc + w, 0);
-  let roll = Math.random() * total;
-  for (const [id, w] of adjusted) {
-    roll -= w;
-    if (roll <= 0) return id;
-  }
-  return adjusted[0][0];
-}
-
-function makeBolide(): BolideInstance {
-  const pal = pick(BOLIDE_PALETTES);
-  const fromLeft = Math.random() < 0.55;
-  const startX = fromLeft ? rand(4, 24) : rand(76, 96);
-  const startY = rand(8, 26);
-  const angle = fromLeft ? rand(14, 30) : rand(150, 166);
+function makeBolide(reduced: boolean): BolideInstance {
+  const spec = computeBolideSpec(reduced, BOLIDE_PALETTES.length);
+  const pal = BOLIDE_PALETTES[spec.paletteIndex];
   return {
     kind: "splitting_bolide",
     instanceId: nextInstanceId++,
-    startX,
-    startY,
-    angle,
-    travel: rand(64, 82),
-    length: rand(195, 270),
-    dur: rand(5.2, 6.4),
+    startX: spec.startX,
+    startY: spec.startY,
+    angle: spec.angle,
+    travel: spec.travel,
+    length: spec.length,
+    dur: spec.dur,
     head: pal.head,
     mid: pal.mid,
     tail: pal.tail,
@@ -275,24 +237,20 @@ function makeBolide(): BolideInstance {
   };
 }
 
-function makeAurora(): AuroraInstance {
-  const pal = pick(AURORA_PALETTES);
-  const fromLeft = Math.random() < 0.55;
-  const startX = fromLeft ? rand(10, 24) : rand(62, 78);
-  const startY = rand(18, 42);
-  const dx = fromLeft ? rand(16, 26) : -rand(16, 26);
-  const dy = rand(-7, 7);
+function makeAurora(reduced: boolean): AuroraInstance {
+  const spec = computeAuroraSpec(reduced, AURORA_PALETTES.length);
+  const pal = AURORA_PALETTES[spec.paletteIndex];
   return {
     kind: "aurora_curtain",
     instanceId: nextInstanceId++,
-    startX,
-    startY,
-    dx,
-    dy,
-    angle: fromLeft ? rand(-16, 10) : rand(-10, 16),
-    width: rand(360, 510),
-    height: rand(120, 164),
-    dur: rand(17, 23),
+    startX: spec.startX,
+    startY: spec.startY,
+    dx: spec.dx,
+    dy: spec.dy,
+    angle: spec.angle,
+    width: spec.width,
+    height: spec.height,
+    dur: spec.dur,
     c1: pal.c1,
     c2: pal.c2,
     c3: pal.c3,
@@ -302,84 +260,57 @@ function makeAurora(): AuroraInstance {
 
 function makeSingularity(
   ecoSky: boolean,
+  reduced: boolean,
   forcedPalette?: BlackHoleEventPalette
 ): { canvasEv: ActiveBlackHoleEvent; instance: SingularityInstance } {
   const id = nextInstanceId++;
-  const palette = forcedPalette ?? pick(BH_PALETTES);
-  const fromLeft = Math.random() < 0.65;
-  const startX = fromLeft ? rand(0.16, 0.26) : rand(0.54, 0.68);
-  const endX = fromLeft ? startX + rand(0.12, 0.2) : startX - rand(0.12, 0.2);
-  const startY = rand(0.22, 0.38);
-  const endY = clampVal(startY + rand(-0.07, 0.07), 0.18, 0.44);
-  const durSec = rand(18, 24);
-  const radiusPx = rand(46, 60);
-  const tilt = rand(-0.28, -0.1);
-  const prebaked = getPrebakedBlackHoleEventAssets(palette, ecoSky);
+  const spec = computeSingularitySpec(reduced, forcedPalette);
+  // Warm up pre-baked sprites once before SpaceCanvas's next frame
+  getPrebakedBlackHoleEventAssets(spec.palette, ecoSky);
 
   const canvasEv: ActiveBlackHoleEvent = {
     id,
     startAt: performance.now(),
-    durMs: Math.round(durSec * 1000),
-    startX,
-    startY,
-    endX,
-    endY,
-    radiusPx,
-    tilt,
-    palette,
+    durMs: Math.round(spec.durSec * 1000),
+    startX: spec.startX,
+    startY: spec.startY,
+    endX: spec.endX,
+    endY: spec.endY,
+    radiusPx: spec.radiusPx,
+    tilt: spec.tilt,
+    palette: spec.palette,
   };
 
   const instance: SingularityInstance = {
     kind: "singularity_lens",
     instanceId: id,
-    startX: startX * 100,
-    startY: startY * 100,
-    dx: (endX - startX) * 100,
-    dy: (endY - startY) * 100,
-    sizePx: Math.round(radiusPx * 3.15),
-    dur: durSec,
-    palette,
-    causticDataUrl: prebaked.causticDataUrl,
+    startX: spec.startX * 100,
+    startY: spec.startY * 100,
+    dx: (spec.endX - spec.startX) * 100,
+    dy: (spec.endY - spec.startY) * 100,
+    sizePx: Math.round(spec.radiusPx * 3.3),
+    dur: spec.durSec,
+    palette: spec.palette,
   };
 
   return { canvasEv, instance };
 }
 
-function makeConvoy(): ConvoyInstance {
-  const dir: 1 | -1 = Math.random() < 0.58 ? 1 : -1;
-  const startX = dir === 1 ? rand(6, 16) : rand(84, 94);
-  const startY = rand(18, 44);
-  const dx = dir === 1 ? rand(56, 72) : -rand(56, 72);
-  const dy = rand(-6, 6);
+function makeConvoy(reduced: boolean): ConvoyInstance {
+  const spec = computeConvoySpec(reduced);
   return {
     kind: "freighter_convoy",
     instanceId: nextInstanceId++,
-    startX,
-    startY,
-    dx,
-    dy,
-    dir,
-    scale: rand(0.92, 1.12),
-    dur: rand(19, 25),
+    ...spec,
   };
 }
 
-function makePulsar(): PulsarInstance {
-  const fromLeft = Math.random() < 0.6;
-  const startX = fromLeft ? rand(18, 34) : rand(56, 74);
-  const startY = rand(18, 40);
-  const dx = fromLeft ? rand(10, 16) : -rand(10, 16);
-  const dy = rand(-5, 5);
+function makePulsar(reduced: boolean): PulsarInstance {
+  const spec = computePulsarSpec(reduced);
   return {
     kind: "resonant_pulsar",
     instanceId: nextInstanceId++,
-    startX,
-    startY,
-    dx,
-    dy,
-    tilt: rand(-26, 26),
-    sizePx: Math.round(rand(150, 186)),
-    dur: rand(15, 20),
+    ...spec,
   };
 }
 
@@ -401,6 +332,7 @@ export function CosmicEvents({
 }: Props) {
   const [event, setEvent] = useState<ActivePhenomenon | null>(null);
   const [capturedId, setCapturedId] = useState<number | null>(null);
+  const [pulseSeq, setPulseSeq] = useState<number>(0);
   const [burst, setBurst] = useState<CaptureBurst | null>(null);
   const [banner, setBanner] = useState<CaptureBanner | null>(null);
 
@@ -411,14 +343,24 @@ export function CosmicEvents({
   langRef.current = lang;
   const dndRef = useRef(dnd);
   dndRef.current = dnd;
+  const ecoSkyRef = useRef(ecoSky);
+  ecoSkyRef.current = ecoSky;
+  const currentDestIdRef = useRef(currentDestId);
+  currentDestIdRef.current = currentDestId;
+  const sectorRef = useRef(sector);
+  sectorRef.current = sector;
+  const reducedRef = useRef(reduced);
+  reducedRef.current = reduced;
 
-  // Per-instance sighting / capture state (prevents duplicate rewards without causing extra re-renders)
-  const instanceFlagsRef = useRef<{ id: number; sighted: boolean; captured: boolean }>({
+  // Per-instance sighting / capture / resonance state (prevents duplicate rewards without extra re-renders)
+  const instanceFlagsRef = useRef<InstanceInteractionFlags>({
     id: 0,
     sighted: false,
     captured: false,
+    lastPulseAt: 0,
   });
   const lastKindRef = useRef<PhenomenonId | null>(null);
+  const lastPointerDownAtRef = useRef<number>(0);
   const bannerTimerRef = useRef<number>(0);
   const burstTimerRef = useRef<number>(0);
 
@@ -451,42 +393,56 @@ export function CosmicEvents({
           scheduleNext(false);
           return;
         }
-        const chosen = pickWeightedPhenomenon(sector, currentDestId, lastKindRef.current);
+        const chosen = pickWeightedPhenomenon(
+          sectorRef.current,
+          currentDestIdRef.current,
+          lastKindRef.current
+        );
         spawnPhenomenon(chosen);
       }, delay);
     };
 
     const spawnPhenomenon = (
-      kind: PhenomenonId,
+      requestedKind: PhenomenonId,
       opts?: { bhPalette?: BlackHoleEventPalette }
     ) => {
       if (disposed) return;
-      if (kind === "singularity_lens" && currentDestId === "exo_blackhole") {
-        kind = "resonant_pulsar";
-      }
+      const kind = resolvePhenomenonSpawn(
+        requestedKind,
+        sectorRef.current,
+        currentDestIdRef.current,
+        lastKindRef.current
+      );
       window.clearTimeout(spawnTimer);
       window.clearTimeout(sightTimer);
       window.clearTimeout(clearTimer);
       setActiveBlackHoleEvent(null);
 
+      const isReduced = reducedRef.current;
       let inst: ActivePhenomenon;
       if (kind === "splitting_bolide") {
-        inst = makeBolide();
+        inst = makeBolide(isReduced);
       } else if (kind === "aurora_curtain") {
-        inst = makeAurora();
+        inst = makeAurora(isReduced);
       } else if (kind === "singularity_lens") {
-        const pair = makeSingularity(ecoSky, opts?.bhPalette);
+        const pair = makeSingularity(ecoSkyRef.current, isReduced, opts?.bhPalette);
         setActiveBlackHoleEvent(pair.canvasEv);
         inst = pair.instance;
       } else if (kind === "freighter_convoy") {
-        inst = makeConvoy();
+        inst = makeConvoy(isReduced);
       } else {
-        inst = makePulsar();
+        inst = makePulsar(isReduced);
       }
 
       lastKindRef.current = inst.kind;
-      instanceFlagsRef.current = { id: inst.instanceId, sighted: false, captured: false };
+      instanceFlagsRef.current = {
+        id: inst.instanceId,
+        sighted: false,
+        captured: false,
+        lastPulseAt: 0,
+      };
       setCapturedId(null);
+      setPulseSeq(0);
       setEvent(inst);
 
       // Passive sighting credit at ~45% passage while tab is visible (zero focus interruption)
@@ -516,9 +472,12 @@ export function CosmicEvents({
 
     const onManualPhenomenon = (e: Event) => {
       const detail = (e as CustomEvent<{ id?: PhenomenonId; palette?: BlackHoleEventPalette }>).detail;
-      const requested = isPhenomenonId(detail?.id)
-        ? detail.id
-        : pickWeightedPhenomenon(sector, currentDestId, lastKindRef.current);
+      const requested = resolvePhenomenonSpawn(
+        detail?.id,
+        sectorRef.current,
+        currentDestIdRef.current,
+        lastKindRef.current
+      );
       spawnPhenomenon(requested, { bhPalette: detail?.palette });
     };
 
@@ -538,7 +497,7 @@ export function CosmicEvents({
       window.clearTimeout(spawnTimer);
       clearCurrent();
     };
-  }, [active, ecoSky, currentDestId, sector, warping]);
+  }, [active, warping]);
 
   useEffect(
     () => () => {
@@ -548,33 +507,49 @@ export function CosmicEvents({
     []
   );
 
-  const handleCapture = (ev: ActivePhenomenon, e: MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    const f = instanceFlagsRef.current;
-    if (f.id !== ev.instanceId || f.captured) return;
+  const spawnReticleBurst = (ev: ActivePhenomenon, clientX: number, clientY: number, subtle: boolean) => {
+    const layerRect = layerRef.current?.getBoundingClientRect();
+    if (!layerRect || layerRect.width <= 0 || layerRect.height <= 0) return;
+    const xPct = clampVal(((clientX - layerRect.left) / layerRect.width) * 100, 6, 94);
+    const yPct = clampVal(((clientY - layerRect.top) / layerRect.height) * 100, 8, 90);
+    const def = getPhenomenon(ev.kind);
+    const bid = nextInstanceId++;
+    setBurst({ id: bid, xPct, yPct, rgb: def.auraRgb, subtle });
+    window.clearTimeout(burstTimerRef.current);
+    burstTimerRef.current = window.setTimeout(() => {
+      setBurst((cur) => (cur?.id === bid ? null : cur));
+    }, 780);
+  };
 
+  const triggerInteraction = (ev: ActivePhenomenon, clientX: number, clientY: number) => {
+    const nowMs = performance.now();
+    const f = instanceFlagsRef.current;
+    const action = evaluateCaptureInteraction(f, ev.instanceId, nowMs);
+    if (action === "ignore") return;
+
+    f.lastPulseAt = nowMs;
+    setPulseSeq((s) => s + 1);
+
+    if (action === "resonance") {
+      if (ev.kind === "singularity_lens") {
+        triggerActiveBlackHolePulse(ev.instanceId, nowMs);
+      }
+      audio.phenomenonPulse(ev.kind);
+      spawnReticleBurst(ev, clientX, clientY, true);
+      return;
+    }
+
+    // Initial capture: log discovery, grant Cosmic Dew & Starlight Aura once per instance
     const alreadySighted = f.sighted;
     f.captured = true;
     f.sighted = true;
     setCapturedId(ev.instanceId);
 
     if (ev.kind === "singularity_lens") {
-      markActiveBlackHoleCaptured(ev.instanceId, performance.now());
+      markActiveBlackHoleCaptured(ev.instanceId, nowMs);
     }
 
-    // Position the brass/starlight capture reticle cleanly at the click point inside the window
-    const layerRect = layerRef.current?.getBoundingClientRect();
-    if (layerRect && layerRect.width > 0 && layerRect.height > 0) {
-      const xPct = clampVal(((e.clientX - layerRect.left) / layerRect.width) * 100, 6, 94);
-      const yPct = clampVal(((e.clientY - layerRect.top) / layerRect.height) * 100, 8, 90);
-      const def = getPhenomenon(ev.kind);
-      const bid = nextInstanceId++;
-      setBurst({ id: bid, xPct, yPct, rgb: def.auraRgb });
-      window.clearTimeout(burstTimerRef.current);
-      burstTimerRef.current = window.setTimeout(() => {
-        setBurst((cur) => (cur?.id === bid ? null : cur));
-      }, 780);
-    }
+    spawnReticleBurst(ev, clientX, clientY, false);
 
     const res = rewardCbRef.current?.(ev.kind, "captured", alreadySighted);
     if (!dndRef.current) {
@@ -611,14 +586,47 @@ export function CosmicEvents({
     }
   };
 
+  /**
+   * Instant zero-miss capture on pointerdown (moving cosmic targets never drop clicks between down/up).
+   */
+  const handlePointerDown = (ev: ActivePhenomenon, e: PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.stopPropagation();
+    lastPointerDownAtRef.current = performance.now();
+    triggerInteraction(ev, e.clientX, e.clientY);
+  };
+
+  /**
+   * Keyboard (Enter/Space) & programmatic `.click()` fallback without double-firing after pointerdown.
+   */
+  const handleClick = (ev: ActivePhenomenon, e: MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (e.detail > 0 && performance.now() - lastPointerDownAtRef.current < 450) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = e.clientX > 0 || e.clientY > 0 ? e.clientX : rect.left + rect.width * 0.5;
+    const cy = e.clientX > 0 || e.clientY > 0 ? e.clientY : rect.top + rect.height * 0.5;
+    triggerInteraction(ev, cx, cy);
+  };
+
+  const handleBlackHolePointerMove = (
+    instanceId: number,
+    e: PointerEvent<HTMLButtonElement>
+  ) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const normDx = ((e.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.5));
+    const normDy = ((e.clientY - (rect.top + rect.height * 0.5)) / (rect.height * 0.5));
+    setActiveBlackHoleHover(instanceId, true, normDx, normDy);
+  };
+
   if (!event && !burst && !banner) return null;
 
   const isCaptured = event !== null && capturedId === event.instanceId;
   const activeDef = event ? getPhenomenon(event.kind) : null;
   const captureHint =
     lang === "zh"
-      ? `${activeDef?.text.zh.name ?? ""} · 点击观测捕获`
-      : `${activeDef?.text.en.name ?? ""} · Click to capture`;
+      ? `${activeDef?.text.zh.name ?? ""} · ${isCaptured ? "再次点击触发共鸣脉冲" : "点击观测捕获"}`
+      : `${activeDef?.text.en.name ?? ""} · ${isCaptured ? "Click to pulse resonance" : "Click to capture"}`;
 
   return (
     <div ref={layerRef} className={`cosmic-events${reduced ? " is-reduced" : ""}`}>
@@ -664,7 +672,8 @@ export function CosmicEvents({
             type="button"
             className={`phenom-hit phenom-bolide${isCaptured ? " is-captured" : ""}`}
             aria-label={captureHint}
-            onClick={(e) => handleCapture(event, e)}
+            onPointerDown={(e) => handlePointerDown(event, e)}
+            onClick={(e) => handleClick(event, e)}
             style={
               {
                 width: `${event.length}px`,
@@ -678,6 +687,13 @@ export function CosmicEvents({
             <span className="phenom-bolide-wake" aria-hidden="true" />
             <span className="phenom-bolide-body" aria-hidden="true" />
             <span className="phenom-bolide-flare" aria-hidden="true" />
+            {pulseSeq > 0 && (
+              <span
+                key={`bol-pulse-${pulseSeq}`}
+                className="phenom-bolide-pulse"
+                aria-hidden="true"
+              />
+            )}
             <span className="phenom-bolide-shard shard-1" aria-hidden="true" />
             <span className="phenom-bolide-shard shard-2" aria-hidden="true" />
             <span className="phenom-bolide-shard shard-3" aria-hidden="true" />
@@ -693,7 +709,8 @@ export function CosmicEvents({
           type="button"
           className={`phenom-hit phenom-aurora${isCaptured ? " is-captured" : ""}`}
           aria-label={captureHint}
-          onClick={(e) => handleCapture(event, e)}
+          onPointerDown={(e) => handlePointerDown(event, e)}
+          onClick={(e) => handleClick(event, e)}
           style={
             {
               left: `${event.startX}%`,
@@ -715,20 +732,34 @@ export function CosmicEvents({
           <span className="phenom-aurora-sheet sheet-b" aria-hidden="true" />
           <span className="phenom-aurora-sheet sheet-c" aria-hidden="true" />
           <span className="phenom-aurora-spine" aria-hidden="true" />
+          {pulseSeq > 0 && (
+            <span
+              key={`au-pulse-${pulseSeq}`}
+              className="phenom-aurora-pulse"
+              aria-hidden="true"
+            />
+          )}
           <span className="phenom-tag" aria-hidden="true">
             {getPhenomenon("aurora_curtain").text[lang].telemetryTag}
           </span>
         </button>
       )}
 
-      {/* 3. ROGUE SINGULARITY (paired with pre-baked SpaceCanvas event horizon + polar jets) */}
+      {/* 3. ROGUE SINGULARITY (1:1 synced interactive hitbox paired with animated SpaceCanvas singularity) */}
       {event?.kind === "singularity_lens" && (
         <button
           key={event.instanceId}
           type="button"
-          className={`phenom-hit blackhole-event${isCaptured ? " is-captured" : ""}`}
+          className={`phenom-hit blackhole-event palette-${event.palette}${
+            isCaptured ? " is-captured" : ""
+          }`}
           aria-label={captureHint}
-          onClick={(e) => handleCapture(event, e)}
+          onPointerEnter={(e) => handleBlackHolePointerMove(event.instanceId, e)}
+          onPointerMove={(e) => handleBlackHolePointerMove(event.instanceId, e)}
+          onPointerLeave={() => setActiveBlackHoleHover(event.instanceId, false)}
+          onPointerCancel={() => setActiveBlackHoleHover(event.instanceId, false)}
+          onPointerDown={(e) => handlePointerDown(event, e)}
+          onClick={(e) => handleClick(event, e)}
           style={
             {
               left: `${event.startX}%`,
@@ -741,12 +772,14 @@ export function CosmicEvents({
             } as CSSProperties
           }
         >
-          <img
-            src={event.causticDataUrl}
-            alt=""
-            draggable={false}
-            className="blackhole-event-ring"
-          />
+          <span className="blackhole-event-reticle" aria-hidden="true" />
+          {pulseSeq > 0 && (
+            <span
+              key={`bh-pulse-${pulseSeq}`}
+              className="blackhole-event-pulse"
+              aria-hidden="true"
+            />
+          )}
           <span className="phenom-tag blackhole-event-tag" aria-hidden="true">
             {getPhenomenon("singularity_lens").text[lang].telemetryTag}
           </span>
@@ -762,7 +795,8 @@ export function CosmicEvents({
             isCaptured ? " is-captured" : ""
           }`}
           aria-label={captureHint}
-          onClick={(e) => handleCapture(event, e)}
+          onPointerDown={(e) => handlePointerDown(event, e)}
+          onClick={(e) => handleClick(event, e)}
           style={
             {
               left: `${event.startX}%`,
@@ -822,10 +856,23 @@ export function CosmicEvents({
               <rect x="86" y="10.8" width="2.2" height="1.4" rx="0.4" fill="#ffe2a8" />
               <rect x="92" y="10.8" width="2.2" height="1.4" rx="0.4" fill="#ffe2a8" />
               <rect x="98" y="10.8" width="2.4" height="1.4" rx="0.4" fill="#fff2d2" />
-              {/* Navigation beacons & Morse salute bridge lamp */}
+              {/* Navigation beacons & Morse salute bridge lamp (re-triggers on repeat hails) */}
               <circle className="cv-strobe strobe-b" cx="66" cy="11.6" r="2.1" fill="#f7c06c" />
               <circle className="cv-strobe strobe-a" cx="117" cy="11.6" r="1.5" fill="#7be6d0" />
-              <circle className="cv-salute-lamp" cx="101" cy="7.4" r="5.5" fill="#fff0c6" />
+              {pulseSeq > 0 && (
+                <g key={`cv-salute-${pulseSeq}`}>
+                  <circle
+                    className="cv-salute-halo"
+                    cx="101"
+                    cy="7.4"
+                    r="11"
+                    fill="none"
+                    stroke="#ffe5a6"
+                    strokeWidth="1.2"
+                  />
+                  <circle className="cv-salute-lamp" cx="101" cy="7.4" r="5.5" fill="#fff0c6" />
+                </g>
+              )}
             </g>
 
             {/* Wingman 2 (lower rear) */}
@@ -856,7 +903,8 @@ export function CosmicEvents({
           type="button"
           className={`phenom-hit phenom-pulsar${isCaptured ? " is-captured" : ""}`}
           aria-label={captureHint}
-          onClick={(e) => handleCapture(event, e)}
+          onPointerDown={(e) => handlePointerDown(event, e)}
+          onClick={(e) => handleClick(event, e)}
           style={
             {
               left: `${event.startX}%`,
@@ -872,6 +920,13 @@ export function CosmicEvents({
         >
           <span className="phenom-pulsar-ring ring-1" aria-hidden="true" />
           <span className="phenom-pulsar-ring ring-2" aria-hidden="true" />
+          {pulseSeq > 0 && (
+            <span
+              key={`ps-pulse-${pulseSeq}`}
+              className="phenom-pulsar-pulse"
+              aria-hidden="true"
+            />
+          )}
           <span className="phenom-pulsar-sweep" aria-hidden="true">
             <span className="phenom-pulsar-beam beam-n" />
             <span className="phenom-pulsar-beam beam-s" />
@@ -888,7 +943,7 @@ export function CosmicEvents({
       {burst && (
         <div
           key={burst.id}
-          className="phenom-reticle"
+          className={`phenom-reticle${burst.subtle ? " is-subtle" : ""}`}
           aria-hidden="true"
           style={
             {

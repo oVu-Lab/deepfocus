@@ -224,7 +224,7 @@ button:disabled {
   border: 0;
   background: transparent;
   pointer-events: auto;
-  cursor: crosshair;
+  cursor: pointer;
   outline: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -280,7 +280,7 @@ button:disabled {
 .phenom-bolide {
   left: 0;
   top: 0;
-  height: 44px;
+  height: 68px;
   opacity: 0;
   transform-origin: 100% 50%;
   will-change: transform, opacity;
@@ -352,9 +352,22 @@ button:disabled {
   animation: phenom-bolide-flare var(--bol-dur, 5.6s) ease-out forwards;
 }
 
-.phenom-bolide.is-captured .phenom-bolide-flare {
-  opacity: 0.95;
-  transform: scale(1.75);
+/* Dedicated interactive click/capture flare (never overridden by flight flare keyframes) */
+.phenom-bolide-pulse {
+  position: absolute;
+  right: -24px;
+  top: 50%;
+  width: 68px;
+  height: 68px;
+  margin-top: -34px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, var(--bol-mid) 30%, var(--bol-ion) 58%, transparent 74%);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: phenom-bolide-click-burst 0.65s cubic-bezier(0.16, 0.84, 0.32, 1) forwards;
+}
+.phenom-bolide:hover .phenom-bolide-wake {
+  opacity: 0.85;
 }
 
 /* Four diverging fiery shards splitting off mid-flight */
@@ -437,34 +450,70 @@ button:disabled {
   will-change: transform, opacity;
   animation: phenom-aurora-spine 5.4s ease-in-out infinite;
 }
-.phenom-aurora.is-captured .phenom-aurora-spine {
-  opacity: 1;
+/* Dedicated magnetic shimmer wave on capture & repeat clicks (never overridden by spine wave) */
+.phenom-aurora-pulse {
+  position: absolute;
+  inset: 14% 2%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse 68% 34% at 50% 50%, rgba(232, 255, 248, 0.84) 0%, var(--au-c1) 42%, transparent 74%);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: phenom-aurora-click-wave 0.95s cubic-bezier(0.18, 0.82, 0.34, 1) forwards;
 }
 
-/* 3. ROGUE SINGULARITY (paired with pre-baked SpaceCanvas event horizon + polar jets) */
+/* 3. ROGUE SINGULARITY (1:1 synced interactive hitbox paired with animated SpaceCanvas singularity) */
 .blackhole-event {
   opacity: 0;
   border-radius: 50%;
+  --bh-accent: 248, 206, 134;
   will-change: transform, opacity;
   animation: blackhole-event-drift var(--bh-dur, 21s) linear forwards;
 }
+.blackhole-event.palette-violet {
+  --bh-accent: 212, 174, 255;
+}
+.blackhole-event.palette-azure {
+  --bh-accent: 152, 222, 255;
+}
 
-.blackhole-event-ring {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  mix-blend-mode: screen;
-  opacity: 0.8;
+/* Minimal reactive observatory lock-on reticle (appears subtly on hover/focus/capture; zero flat PNG) */
+.blackhole-event-reticle {
+  position: absolute;
+  inset: 16%;
+  border-radius: 50%;
+  border: 1px dashed rgba(var(--bh-accent), 0.38);
+  opacity: 0;
+  transform: scale(0.92) rotate(0deg);
+  pointer-events: none;
+  transition: opacity 0.28s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease;
+}
+.blackhole-event:hover .blackhole-event-reticle,
+.blackhole-event:focus-visible .blackhole-event-reticle {
+  opacity: 0.78;
+  transform: scale(1) rotate(18deg);
+  border-color: rgba(var(--bh-accent), 0.72);
+}
+.blackhole-event.is-captured .blackhole-event-reticle {
+  opacity: 0.34;
+  border-color: rgba(255, 236, 188, 0.56);
+}
+.blackhole-event.is-captured:hover .blackhole-event-reticle {
+  opacity: 0.85;
+  transform: scale(1.03) rotate(28deg);
+}
+
+.blackhole-event-pulse {
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  border: 1.5px solid rgba(var(--bh-accent), 0.85);
   pointer-events: none;
   will-change: transform, opacity;
-  animation: blackhole-caustic-spin var(--bh-dur, 21s) linear forwards;
+  animation: blackhole-click-ring 0.88s cubic-bezier(0.16, 0.84, 0.32, 1) forwards;
 }
-.blackhole-event.is-captured .blackhole-event-ring {
-  opacity: 1;
-}
+
 .blackhole-event-tag {
-  top: 80%;
+  top: 84%;
 }
 
 /* 4. DEEP-SPACE FREIGHTER CONVOY */
@@ -482,6 +531,7 @@ button:disabled {
   height: 100%;
   overflow: visible;
   pointer-events: none;
+  transition: opacity 0.22s ease;
 }
 .phenom-convoy.is-rev .phenom-convoy-svg {
   transform: scaleX(-1);
@@ -502,9 +552,13 @@ button:disabled {
   opacity: 0;
   transform-box: fill-box;
   transform-origin: center;
-}
-.phenom-convoy.is-captured .cv-salute-lamp {
   animation: phenom-morse-salute 1.65s ease-out forwards;
+}
+.cv-salute-halo {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: phenom-morse-halo 1.65s ease-out forwards;
 }
 
 /* 5. RESONANT PULSAR SWEEP */
@@ -527,6 +581,7 @@ button:disabled {
 .phenom-pulsar-beam {
   position: absolute;
   left: 50%;
+  top: -4%;
   width: 34%;
   height: 54%;
   transform-origin: 50% 100%;
@@ -538,15 +593,13 @@ button:disabled {
     transparent 100%
   );
   clip-path: polygon(46% 100%, 54% 100%, 100% 0%, 0% 0%);
-  opacity: 0.82;
+  opacity: 0.84;
 }
 .phenom-pulsar-beam.beam-n {
-  top: -4%;
   transform: translate3d(-50%, 0, 0);
 }
+/* South beam rotates 180deg around the exact pulsar center (50% 100% = y:50%) for twin opposing lighthouse fans */
 .phenom-pulsar-beam.beam-s {
-  top: 50%;
-  transform-origin: 50% 0%;
   transform: translate3d(-50%, 0, 0) rotate(180deg);
 }
 
@@ -570,6 +623,20 @@ button:disabled {
 }
 .phenom-pulsar.is-captured .phenom-pulsar-ring {
   border-color: rgba(255, 236, 184, 0.92);
+}
+.phenom-pulsar-pulse {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44%;
+  height: 44%;
+  margin-left: -22%;
+  margin-top: -22%;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 242, 200, 0.92);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: phenom-pulsar-click-ring 0.9s cubic-bezier(0.16, 0.84, 0.32, 1) forwards;
 }
 
 .phenom-pulsar-halo {
@@ -609,6 +676,9 @@ button:disabled {
   height: 0;
   pointer-events: none;
   z-index: 9;
+}
+.phenom-reticle.is-subtle {
+  opacity: 0.72;
 }
 
 .phenom-reticle-ring {
@@ -2617,54 +2687,85 @@ button:disabled {
     transform: translate3d(-50%, -50%, 0) scale(0.88);
     opacity: 0;
   }
-  16% {
-    opacity: 0.92;
+  9% {
+    opacity: 1;
   }
   50% {
-    transform: translate3d(calc(-50% + var(--bh-dx, 18%) * 0.5), calc(-50% + var(--bh-dy, 0%) * 0.5), 0) scale(1.04);
-    opacity: 0.96;
+    transform: translate3d(calc(-50% + var(--bh-dx, 18cqw) * 0.5), calc(-50% + var(--bh-dy, 0cqh) * 0.5), 0) scale(1.04);
+    opacity: 1;
   }
-  78% {
-    opacity: 0.88;
+  82% {
+    opacity: 1;
   }
   100% {
-    transform: translate3d(calc(-50% + var(--bh-dx, 18%)), calc(-50% + var(--bh-dy, 0%)), 0) scale(0.9);
+    transform: translate3d(calc(-50% + var(--bh-dx, 18cqw)), calc(-50% + var(--bh-dy, 0cqh)), 0) scale(0.9);
     opacity: 0;
   }
 }
 
-@keyframes blackhole-caustic-spin {
+@keyframes blackhole-click-ring {
   0% {
-    transform: rotate(0deg);
-    opacity: 0.72;
-  }
-  14% {
-    transform: rotate(3.92deg);
+    transform: scale(0.75);
     opacity: 0.92;
   }
-  26% {
-    transform: rotate(7.28deg);
-    opacity: 0.66;
+  100% {
+    transform: scale(1.72);
+    opacity: 0;
   }
-  41% {
-    transform: rotate(11.48deg);
-    opacity: 0.95;
-  }
-  55% {
-    transform: rotate(15.4deg);
-    opacity: 0.7;
-  }
-  69% {
-    transform: rotate(19.32deg);
-    opacity: 0.93;
-  }
-  84% {
-    transform: rotate(23.52deg);
-    opacity: 0.68;
+}
+
+@keyframes phenom-bolide-click-burst {
+  0% {
+    transform: scale(0.38);
+    opacity: 0.98;
   }
   100% {
-    transform: rotate(28deg);
-    opacity: 0.84;
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-aurora-click-wave {
+  0% {
+    transform: scale(0.82, 0.72);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.24, 1.32);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-pulsar-click-ring {
+  0% {
+    transform: scale(0.42);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.85);
+    opacity: 0;
+  }
+}
+
+@keyframes phenom-morse-halo {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  14%,
+  40%,
+  68% {
+    opacity: 0.85;
+    transform: scale(1.15);
+  }
+  26%,
+  52% {
+    opacity: 0.08;
+    transform: scale(0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
   }
 }
 
@@ -3023,7 +3124,6 @@ button:disabled {
 .app[data-reduced="true"] .postcard-beacon,
 .app[data-reduced="true"] .phenom-aurora-sheet,
 .app[data-reduced="true"] .phenom-aurora-spine,
-.app[data-reduced="true"] .blackhole-event-ring,
 .app[data-reduced="true"] .phenom-pulsar-sweep,
 .app[data-reduced="true"] .phenom-pulsar-ring,
 .app[data-reduced="true"] .cv-strobe,

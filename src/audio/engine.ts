@@ -897,6 +897,31 @@ class AmbientEngine {
     }
   }
 
+  /** 已捕获奇观再次轻触时的短促星光共鸣回应（单次轻节点，零常驻开销） */
+  phenomenonPulse(kind: "splitting_bolide" | "aurora_curtain" | "singularity_lens" | "freighter_convoy" | "resonant_pulsar") {
+    if (!this.ready || this.muted) return;
+    const now = this.ctx.currentTime + 0.015;
+    switch (kind) {
+      case "singularity_lens":
+        this.chime("A4", now, 0.48);
+        this.bellNote("D6", 0.42, now + 0.11);
+        break;
+      case "freighter_convoy":
+        this.bellNote("E5", 0.44, now);
+        this.bellNote("A5", 0.48, now + 0.16);
+        break;
+      case "resonant_pulsar":
+        this.bellNote("F#6", 0.44, now);
+        break;
+      case "aurora_curtain":
+        this.chime("A5", now, 0.42);
+        break;
+      case "splitting_bolide":
+        this.bellNote("E6", 0.46, now);
+        break;
+    }
+  }
+
   /** 轻触背景星图星座时的一段柔和星光琶音（复用现有 D 利底亚音阶，零额外常驻节点） */
   constellation(idx: number, lit: boolean) {
     if (!this.ready || this.muted) return;

@@ -1,0 +1,83 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  computeAuroraSpec,
+  computeBolideSpec,
+  computeConvoySpec,
+  computePhenomenonDewGain,
+  computePulsarSpec,
+  computeSingularitySpec,
+  evaluateCaptureInteraction,
+  pickWeightedPhenomenon,
+  resolvePhenomenonSpawn,
+  type InstanceInteractionFlags,
+} from "./cosmicEventsLogic.ts";
+
+const makeSeqRng = (values: number[]) => {
+  let i = 0;
+  return () => values[i++ % values.length];
+};
+
+test("pickWeightedPhenomenon excludes singularity_lens while docked at exo_blackhole", () => {
+  for (let i = 0; i < 100; i++) {
+    const r = i / 100;
+    const picked = pickWeightedPhenomenon("frontier", "exo_blackhole", null, () => r);
+    assert.notEqual(picked, "singularity_lens");
+  }
+});
+
+test("resolvePhenomenonSpawn substitutes resonant_pulsar for singularity_lens at exo_blackhole", () => {
+  assert.equal(resolvePhenomenonSpawn("singularity_lens", "frontier", "exo_blackhole", null), "resonant_pulsar");
+  assert.equal(resolvePhenomenonSpawn("singularity_lens", "sol", "earth", null), "singularity_lens");
+  assert.equal(resolvePhenomenonSpawn("splitting_bolide", "sol", "earth", null), "splitting_bolide");
+});
+
+test("evaluateCaptureInteraction handles first capture, throttle, and repeat resonance pulses", () => {
+  const flags: InstanceInteractionFlags = {
+    id: 42,
+    sighted: false,
+    captured: false,
+    lastPulseAt: 0,
+  };
+
+  assert.equal(evaluateCaptureInteraction(flags, 99, 1000), "ignore");
+  assert.equal(evaluateCaptureInteraction(flags, 42, 1000), "capture");
+
+  flags.captured = true;
+  flags.lastPulseAt = 1000;
+
+  assert.equal(evaluateCaptureInteraction(flags, 42, 1100), "ignore");
+  assert.equal(evaluateCaptureInteraction(flags, 42, 1260), "resonance");
+});
+
+test("computePhenomenonDewGain tops up delta without duplicating passive sighting rewards", () => {
+  assert.equal(computePhenomenonDewGain("singularity_lens", "sighted", false), 1);
+  assert.equal(computePhenomenonDewGain("singularity_lens", "captured", false), 2);
+  assert.equal(computePhenomenonDewGain("singularity_lens", "captured", true), 1);
+});
+
+test("geometry specs stay cleanly inside viewport bounds under normal and reduced motion", () => {
+  const rng = makeSeqRng([0.1, 0.5, 0.9, 0.3, 0.7]);
+
+  const bolReduced = computeBolideSpec(true, 3, rng);
+  assert.ok(bolReduced.startX >= 32 && bolReduced.startX <= 68);
+  assert.ok(bolReduced.startY >= 22 && bolReduced.startY <= 38);
+
+  const bhReduced = computeSingularitySpec(true, "violet", rng);
+  assert.equal(bhReduced.palette, "violet");
+  assert.equal(bhReduced.endX, bhReduced.startX);
+  assert.equal(bhReduced.endY, bhReduced.startY);
+
+  const bhNormal = computeSingularitySpec(false, "gold", makeSeqRng([0.2, 0.5, 0.5, 0.5, 0.5]));
+  assert.notEqual(bhNormal.endX, bhNormal.startX);
+  assert.ok(bhNormal.endX >= 0.22 && bhNormal.endX <= 0.78);
+
+  const convoyReduced = computeConvoySpec(true, rng);
+  assert.ok(convoyReduced.startX >= 32 && convoyReduced.startX <= 68);
+
+  const aurora = computeAuroraSpec(false, 3, rng);
+  assert.ok(aurora.width >= 360 && aurora.width <= 500);
+
+  const pulsar = computePulsarSpec(false, rng);
+  assert.ok(pulsar.sizePx >= 156 && pulsar.sizePx <= 192);
+});

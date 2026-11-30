@@ -2182,14 +2182,16 @@ export type BlackHoleEventPalette = "gold" | "violet" | "azure";
 export interface PrebakedBlackHoleEventAssets {
   key: string;
   size: number;
-  /** Pre-baked obsidian event horizon + photon ring + gravitationally lensed arches */
+  /** Pre-baked obsidian event horizon + sharp photon ring + gravitationally lensed Einstein arches */
   base: HTMLCanvasElement;
-  /** Pre-baked silky spiral plasma accretion disk (drawn flattened & rotating) */
-  disk: HTMLCanvasElement;
+  /** Pre-baked outer high-contrast spiral accretion disk with distinct plasma filaments & dark lanes */
+  diskOuter: HTMLCanvasElement;
+  /** Pre-baked inner incandescent spiral vortex ring (rotated faster for Keplerian shear) */
+  diskInner: HTMLCanvasElement;
+  /** Pre-baked fixed-orientation relativistic Doppler beaming highlight on the approaching limb */
+  doppler: HTMLCanvasElement;
   /** Pre-baked relativistic twin polar plasma jets (blitted along polar axis, zero runtime gradients) */
   jets: HTMLCanvasElement;
-  /** Pre-baked transparent Einstein caustic bloom PNG data URL for pure CSS GPU compositing */
-  causticDataUrl: string;
 }
 
 const bhEventAssetCache = new Map<string, PrebakedBlackHoleEventAssets>();
@@ -2198,18 +2200,19 @@ const BH_EVENT_PALETTES: Record<
   {
     rim: readonly [number, number, number];
     glow: readonly [number, number, number];
+    jet: readonly [number, number, number];
     seed: number;
   }
 > = {
-  gold: { rim: [244, 190, 112], glow: [212, 128, 66], seed: 9103 },
-  violet: { rim: [198, 162, 248], glow: [132, 94, 214], seed: 9209 },
-  azure: { rim: [148, 212, 255], glow: [82, 146, 232], seed: 9311 },
+  gold: { rim: [248, 198, 122], glow: [216, 126, 62], jet: [176, 224, 255], seed: 9103 },
+  violet: { rim: [208, 168, 255], glow: [134, 92, 224], jet: [168, 214, 255], seed: 9209 },
+  azure: { rim: [152, 218, 255], glow: [78, 146, 238], jet: [212, 242, 255], seed: 9311 },
 };
 
 /**
- * Returns pre-baked offscreen sprites & cached caustic PNG data URL for transient Black Hole events.
+ * Returns pre-baked offscreen sprites for transient Black Hole events.
  * Strictly capped to at most 2 cached variants (compact 192px/256px canvases) and baked ONCE on demand
- * using pure Canvas 2D vector-painterly geometry (< 2ms CPU, zero per-pixel loops).
+ * using pure Canvas 2D vector-painterly geometry (< 2.5ms CPU, zero per-pixel loops, zero PNG encoding).
  */
 export function getPrebakedBlackHoleEventAssets(
   palette: BlackHoleEventPalette = "gold",
@@ -2224,178 +2227,262 @@ export function getPrebakedBlackHoleEventAssets(
   const spec = BH_EVENT_PALETTES[palette];
   const rim = spec.rim;
   const glow = spec.glow;
-  const hotCol: [number, number, number] = [255, 251, 240];
-  const bhR = size * 0.19;
+  const hotCol: [number, number, number] = [255, 251, 242];
+  const bhR = size * 0.185;
 
-  // 1. Pre-baked event horizon + photon ring + lensed Einstein arches
+  // 1. Pre-baked event horizon + sharp Doppler photon ring + lensed Einstein arches
   const [base, g] = mkCanvas(size);
   g.save();
   g.translate(c, c);
 
-  const outerAura = g.createRadialGradient(-bhR * 0.12, 0, bhR * 0.9, 0, 0, size * 0.48);
-  outerAura.addColorStop(0, rgba(hotCol, 0.52));
-  outerAura.addColorStop(0.24, rgba(rim, 0.34));
-  outerAura.addColorStop(0.55, rgba(glow, 0.12));
+  const outerAura = g.createRadialGradient(-bhR * 0.16, 0, bhR * 0.9, 0, 0, size * 0.47);
+  outerAura.addColorStop(0, rgba(hotCol, 0.46));
+  outerAura.addColorStop(0.22, rgba(rim, 0.32));
+  outerAura.addColorStop(0.56, rgba(glow, 0.12));
   outerAura.addColorStop(1, "rgba(0,0,0,0)");
   g.fillStyle = outerAura;
   g.beginPath();
-  g.arc(0, 0, size * 0.48, 0, TAU);
+  g.arc(0, 0, size * 0.47, 0, TAU);
   g.fill();
 
-  const upperArch = g.createRadialGradient(-bhR * 0.18, -bhR * 0.12, bhR * 0.88, 0, -bhR * 0.1, bhR * 1.75);
+  // Gravitationally lensed upper Einstein arch (far side of disk bent over the shadow)
+  const upperArch = g.createRadialGradient(-bhR * 0.22, -bhR * 0.12, bhR * 0.88, 0, -bhR * 0.08, bhR * 1.82);
   upperArch.addColorStop(0, "rgba(0,0,0,0)");
-  upperArch.addColorStop(0.42, rgba(hotCol, 0.8));
-  upperArch.addColorStop(0.6, rgba(rim, 0.55));
+  upperArch.addColorStop(0.36, rgba(hotCol, 0.88));
+  upperArch.addColorStop(0.58, rgba(rim, 0.56));
+  upperArch.addColorStop(0.82, rgba(glow, 0.2));
   upperArch.addColorStop(1, "rgba(0,0,0,0)");
   g.fillStyle = upperArch;
   g.beginPath();
-  g.ellipse(0, -bhR * 0.03, bhR * 1.44, bhR * 1.48, 0, Math.PI * 1.02, Math.PI * 1.98);
+  g.ellipse(0, -bhR * 0.04, bhR * 1.48, bhR * 1.54, 0, Math.PI * 1.01, Math.PI * 1.99);
   g.closePath();
   g.fill();
 
-  const lowerArch = g.createRadialGradient(-bhR * 0.15, bhR * 0.12, bhR * 0.88, 0, bhR * 0.08, bhR * 1.5);
+  // Gravitationally lensed lower Einstein arch (under-bent secondary image)
+  const lowerArch = g.createRadialGradient(-bhR * 0.18, bhR * 0.12, bhR * 0.88, 0, bhR * 0.08, bhR * 1.56);
   lowerArch.addColorStop(0, "rgba(0,0,0,0)");
-  lowerArch.addColorStop(0.48, rgba(rim, 0.5));
-  lowerArch.addColorStop(0.72, rgba(glow, 0.22));
+  lowerArch.addColorStop(0.44, rgba(rim, 0.54));
+  lowerArch.addColorStop(0.7, rgba(glow, 0.24));
   lowerArch.addColorStop(1, "rgba(0,0,0,0)");
   g.fillStyle = lowerArch;
   g.beginPath();
-  g.ellipse(0, bhR * 0.03, bhR * 1.32, bhR * 1.3, 0, 0.04, Math.PI - 0.04);
+  g.ellipse(0, bhR * 0.04, bhR * 1.34, bhR * 1.34, 0, 0.03, Math.PI - 0.03);
   g.closePath();
   g.fill();
 
-  g.fillStyle = "#020308";
+  // Jet-black obsidian event horizon shadow
+  const coreGrad = g.createRadialGradient(bhR * 0.1, 0, bhR * 0.15, 0, 0, bhR * 1.02);
+  coreGrad.addColorStop(0, "#010104");
+  coreGrad.addColorStop(0.86, "#020308");
+  coreGrad.addColorStop(1, "rgba(2,3,8,0.96)");
+  g.fillStyle = coreGrad;
   g.beginPath();
   g.arc(0, 0, bhR, 0, TAU);
   g.fill();
 
-  const pRing = g.createLinearGradient(-bhR, 0, bhR, 0);
+  // Razor-sharp Doppler-beamed photon sphere ring
+  const pRing = g.createLinearGradient(-bhR * 1.06, 0, bhR * 1.06, 0);
   pRing.addColorStop(0, rgba(hotCol, 0.98));
-  pRing.addColorStop(0.5, rgba(rim, 0.86));
-  pRing.addColorStop(1, rgba(glow, 0.58));
+  pRing.addColorStop(0.42, rgba(rim, 0.9));
+  pRing.addColorStop(1, rgba(glow, 0.48));
   g.strokeStyle = pRing;
-  g.lineWidth = Math.max(1.8, bhR * 0.052);
+  g.lineWidth = Math.max(1.9, bhR * 0.056);
   g.beginPath();
-  g.arc(0, 0, bhR * 1.025, 0, TAU);
+  g.arc(0, 0, bhR * 1.03, 0, TAU);
   g.stroke();
   g.restore();
 
-  // 2. Pre-baked silky spiral accretion plasma disk
-  const [disk, gd] = mkCanvas(size);
-  gd.save();
-  gd.translate(c, c);
-  const rIn = size * 0.16;
-  const rOut = size * 0.485;
-  const diskWash = gd.createRadialGradient(0, 0, rIn * 0.9, 0, 0, rOut);
-  diskWash.addColorStop(0, "rgba(0,0,0,0)");
-  diskWash.addColorStop(0.1, rgba(hotCol, 0.82));
-  diskWash.addColorStop(0.28, rgba(rim, 0.6));
-  diskWash.addColorStop(0.62, rgba(glow, 0.24));
-  diskWash.addColorStop(1, "rgba(0,0,0,0)");
-  gd.fillStyle = diskWash;
-  gd.beginPath();
-  gd.arc(0, 0, rOut, 0, TAU);
-  gd.fill();
+  // 2. Pre-baked OUTER high-contrast spiral accretion disk (distinct spiral arms + plasma knots so rotation pops)
+  const [diskOuter, go] = mkCanvas(size);
+  go.save();
+  go.translate(c, c);
+  const rIn = size * 0.18;
+  const rOut = size * 0.488;
+  const outerWash = go.createRadialGradient(0, 0, rIn * 0.95, 0, 0, rOut);
+  outerWash.addColorStop(0, "rgba(0,0,0,0)");
+  outerWash.addColorStop(0.16, rgba(rim, 0.22));
+  outerWash.addColorStop(0.5, rgba(glow, 0.15));
+  outerWash.addColorStop(0.84, rgba(glow, 0.05));
+  outerWash.addColorStop(1, "rgba(0,0,0,0)");
+  go.fillStyle = outerWash;
+  go.beginPath();
+  go.arc(0, 0, rOut, 0, TAU);
+  go.fill();
 
   const R = rng(spec.seed);
-  for (let i = 0; i < 16; i++) {
-    const u = i / 15;
-    const rad = rIn * 1.05 + u * (rOut - rIn) * 0.9;
+  // 4 sweeping logarithmic spiral plasma arms (asymmetric luminance makes rotation unmistakably fluid)
+  for (let arm = 0; arm < 4; arm++) {
+    const baseAng = (arm / 4) * TAU + R() * 0.45;
+    const armCol = arm % 2 === 0 ? rim : mixRgb(rim, hotCol, 0.45);
+    const steps = 18;
+    for (let s = 0; s < steps; s++) {
+      const t0 = s / steps;
+      const t1 = (s + 1.15) / steps;
+      const rad0 = rIn * 1.08 + t0 * (rOut - rIn * 1.12);
+      const rad1 = rIn * 1.08 + Math.min(1, t1) * (rOut - rIn * 1.12);
+      const a0 = baseAng + t0 * 2.55;
+      const a1 = baseAng + Math.min(1, t1) * 2.55;
+      const env = Math.sin(t0 * Math.PI);
+      const alpha = (0.28 + 0.54 * env) * (arm % 2 === 0 ? 1 : 0.82);
+      go.strokeStyle = rgba(mixRgb(glow, armCol, 0.35 + 0.65 * (1 - t0)), alpha);
+      go.lineWidth = Math.max(1.5, size * (0.022 * (1 - t0 * 0.55) + 0.005));
+      go.lineCap = "round";
+      go.beginPath();
+      go.moveTo(Math.cos(a0) * rad0, Math.sin(a0) * rad0);
+      go.lineTo(Math.cos(a1) * rad1, Math.sin(a1) * rad1);
+      go.stroke();
+    }
+  }
+
+  // Crisp bright plasma streaks & incandescent clumps along outer orbits
+  for (let i = 0; i < 18; i++) {
+    const u = i / 17;
+    const rad = rIn * 1.12 + u * (rOut - rIn * 1.2) * 0.92;
     const a0 = R() * TAU;
-    const span = 1.5 + R() * 2.4;
-    const heat = 1 - u;
-    const col = mixRgb(glow, heat > 0.6 ? hotCol : rim, heat);
-    const alpha = 0.22 + 0.42 * heat;
-    const sg = gd.createLinearGradient(
+    const span = 0.42 + R() * 1.05;
+    const heat = 1 - u * 0.8;
+    const col = mixRgb(glow, heat > 0.58 ? hotCol : rim, heat);
+    const sg = go.createLinearGradient(
       Math.cos(a0) * rad,
       Math.sin(a0) * rad,
       Math.cos(a0 + span) * rad,
       Math.sin(a0 + span) * rad
     );
     sg.addColorStop(0, rgba(col, 0));
-    sg.addColorStop(0.5, rgba(col, alpha));
+    sg.addColorStop(0.45, rgba(col, 0.35 + 0.5 * heat));
+    sg.addColorStop(0.75, rgba(hotCol, 0.25 + 0.42 * heat));
     sg.addColorStop(1, rgba(col, 0));
-    gd.strokeStyle = sg;
-    gd.lineWidth = Math.max(1.2, size * 0.011);
-    gd.lineCap = "round";
-    gd.beginPath();
-    gd.arc(0, 0, rad, a0, a0 + span);
-    gd.stroke();
+    go.strokeStyle = sg;
+    go.lineWidth = Math.max(1.1, size * (0.008 + heat * 0.008));
+    go.lineCap = "round";
+    go.beginPath();
+    go.arc(0, 0, rad, a0, a0 + span);
+    go.stroke();
+
+    // Small luminous plasma knot anchored on selected filaments
+    if (i % 2 === 0) {
+      const ka = a0 + span * 0.55;
+      const kx = Math.cos(ka) * rad;
+      const ky = Math.sin(ka) * rad;
+      const kr = size * (0.012 + heat * 0.012);
+      const kg = go.createRadialGradient(kx, ky, 0, kx, ky, kr);
+      kg.addColorStop(0, rgba(hotCol, 0.92));
+      kg.addColorStop(0.45, rgba(rim, 0.54));
+      kg.addColorStop(1, "rgba(0,0,0,0)");
+      go.fillStyle = kg;
+      go.beginPath();
+      go.arc(kx, ky, kr, 0, TAU);
+      go.fill();
+    }
   }
-  gd.restore();
+  go.restore();
 
-  // 3. Pre-baked transparent Einstein caustic shimmer halo (cached once as PNG data URL for CosmicEvents)
-  const [caustic, gc] = mkCanvas(size);
-  gc.save();
-  gc.translate(c, c);
-  const outer = gc.createRadialGradient(0, 0, size * 0.16, 0, 0, size * 0.49);
-  outer.addColorStop(0, "rgba(0,0,0,0)");
-  outer.addColorStop(0.24, rgba(rim, 0.26));
-  outer.addColorStop(0.46, rgba(glow, 0.15));
-  outer.addColorStop(0.75, rgba(glow, 0.04));
-  outer.addColorStop(1, "rgba(0,0,0,0)");
-  gc.fillStyle = outer;
-  gc.beginPath();
-  gc.arc(0, 0, size * 0.49, 0, TAU);
-  gc.fill();
+  // 3. Pre-baked INNER incandescent fast-swirling vortex ring (high Keplerian shear contrast)
+  const [diskInner, gi] = mkCanvas(size);
+  gi.save();
+  gi.translate(c, c);
+  const inMin = size * 0.165;
+  const inMax = size * 0.345;
+  for (let i = 0; i < 12; i++) {
+    const u = i / 11;
+    const rad = inMin + u * (inMax - inMin);
+    const a0 = R() * TAU;
+    const span = 0.55 + R() * 1.15;
+    const heat = 1 - u * 0.65;
+    const col = mixRgb(rim, hotCol, heat);
+    const sg = gi.createLinearGradient(
+      Math.cos(a0) * rad,
+      Math.sin(a0) * rad,
+      Math.cos(a0 + span) * rad,
+      Math.sin(a0 + span) * rad
+    );
+    sg.addColorStop(0, rgba(col, 0));
+    sg.addColorStop(0.35, rgba(col, 0.58 + 0.34 * heat));
+    sg.addColorStop(0.62, rgba(hotCol, 0.85));
+    sg.addColorStop(1, rgba(col, 0));
+    gi.strokeStyle = sg;
+    gi.lineWidth = Math.max(1.4, size * (0.011 + heat * 0.011));
+    gi.lineCap = "round";
+    gi.beginPath();
+    gi.arc(0, 0, rad, a0, a0 + span);
+    gi.stroke();
 
-  gc.strokeStyle = rgba(rim, 0.56);
-  gc.lineWidth = 1.35;
-  gc.beginPath();
-  gc.arc(0, 0, size * 0.265, 0, TAU);
-  gc.stroke();
+    // Hot white-gold flare bead on inner spirals
+    const ka = a0 + span * 0.58;
+    const kx = Math.cos(ka) * rad;
+    const ky = Math.sin(ka) * rad;
+    const kr = size * (0.014 + heat * 0.01);
+    const kg = gi.createRadialGradient(kx, ky, 0, kx, ky, kr);
+    kg.addColorStop(0, rgba(hotCol, 0.96));
+    kg.addColorStop(0.5, rgba(rim, 0.55));
+    kg.addColorStop(1, "rgba(0,0,0,0)");
+    gi.fillStyle = kg;
+    gi.beginPath();
+    gi.arc(kx, ky, kr, 0, TAU);
+    gi.fill();
+  }
+  gi.restore();
 
-  gc.strokeStyle = rgba(hotCol, 0.34);
-  gc.lineWidth = 0.85;
-  gc.setLineDash([8, 12]);
-  gc.beginPath();
-  gc.arc(0, 0, size * 0.345, 0, TAU);
-  gc.stroke();
-  gc.restore();
+  // 4. Pre-baked fixed-orientation relativistic Doppler beaming crescent (left approaching limb)
+  const [doppler, gdp] = mkCanvas(size);
+  gdp.save();
+  gdp.translate(c, c);
+  const beamX = -size * 0.255;
+  const beamR = size * 0.23;
+  const dg = gdp.createRadialGradient(beamX, 0, size * 0.015, beamX, 0, beamR);
+  dg.addColorStop(0, rgba(hotCol, 0.72));
+  dg.addColorStop(0.36, rgba(rim, 0.42));
+  dg.addColorStop(0.75, rgba(glow, 0.12));
+  dg.addColorStop(1, "rgba(0,0,0,0)");
+  gdp.fillStyle = dg;
+  gdp.beginPath();
+  gdp.arc(beamX, 0, beamR, 0, TAU);
+  gdp.fill();
+  gdp.restore();
 
-  // 4. Pre-baked relativistic twin polar plasma jets (collimated luminous cones + harmonic knots)
+  // 5. Pre-baked relativistic twin polar plasma jets (vivid collimated beams + harmonic magnetic rings)
   const [jets, gj] = mkCanvas(size);
-  const jetCol = mixRgb(rim, [164, 218, 255], 0.58);
-  const jetCore = lighten(jetCol, 0.58);
+  const jetCol = mixRgb(rim, spec.jet, 0.62);
+  const jetCore = lighten(jetCol, 0.62);
   gj.save();
   gj.translate(c, c);
-  const jetLen = size * 0.485;
+  const jetLen = size * 0.492;
   for (const dir of [-1, 1]) {
     // Outer gossamer plasma cone
-    const wide = gj.createLinearGradient(0, dir * bhR * 0.6, 0, dir * jetLen);
-    wide.addColorStop(0, rgba(jetCore, 0.52));
-    wide.addColorStop(0.28, rgba(jetCol, 0.28));
-    wide.addColorStop(0.7, rgba(glow, 0.08));
+    const wide = gj.createLinearGradient(0, dir * bhR * 0.5, 0, dir * jetLen);
+    wide.addColorStop(0, rgba(jetCore, 0.72));
+    wide.addColorStop(0.24, rgba(jetCol, 0.42));
+    wide.addColorStop(0.62, rgba(glow, 0.16));
     wide.addColorStop(1, "rgba(0,0,0,0)");
     gj.fillStyle = wide;
     gj.beginPath();
-    gj.moveTo(-size * 0.012, dir * bhR * 0.55);
-    gj.lineTo(size * 0.012, dir * bhR * 0.55);
-    gj.lineTo(size * 0.082, dir * jetLen);
-    gj.lineTo(-size * 0.082, dir * jetLen);
+    gj.moveTo(-size * 0.014, dir * bhR * 0.5);
+    gj.lineTo(size * 0.014, dir * bhR * 0.5);
+    gj.lineTo(size * 0.092, dir * jetLen);
+    gj.lineTo(-size * 0.092, dir * jetLen);
     gj.closePath();
     gj.fill();
 
     // Inner incandescent polar spine
-    const spine = gj.createLinearGradient(0, dir * bhR * 0.65, 0, dir * jetLen * 0.9);
-    spine.addColorStop(0, rgba(hotCol, 0.92));
-    spine.addColorStop(0.35, rgba(jetCore, 0.62));
-    spine.addColorStop(0.8, rgba(jetCol, 0.14));
+    const spine = gj.createLinearGradient(0, dir * bhR * 0.56, 0, dir * jetLen * 0.94);
+    spine.addColorStop(0, rgba(hotCol, 0.96));
+    spine.addColorStop(0.32, rgba(jetCore, 0.76));
+    spine.addColorStop(0.76, rgba(jetCol, 0.24));
     spine.addColorStop(1, "rgba(0,0,0,0)");
     gj.strokeStyle = spine;
-    gj.lineWidth = Math.max(1.5, size * 0.0085);
+    gj.lineWidth = Math.max(1.8, size * 0.0105);
     gj.lineCap = "round";
     gj.beginPath();
-    gj.moveTo(0, dir * bhR * 0.65);
-    gj.lineTo(0, dir * jetLen * 0.9);
+    gj.moveTo(0, dir * bhR * 0.56);
+    gj.lineTo(0, dir * jetLen * 0.94);
     gj.stroke();
 
-    // 2 delicate standing plasma shock ellipses along each jet
-    for (let k = 1; k <= 2; k++) {
-      const dist = bhR * 0.9 + (jetLen - bhR) * (0.28 * k);
-      const rw = size * (0.016 + k * 0.012);
-      gj.strokeStyle = rgba(jetCore, 0.42 - k * 0.11);
-      gj.lineWidth = Math.max(0.9, size * 0.004);
+    // 3 delicate magnetic confinement ellipses along each jet
+    for (let k = 1; k <= 3; k++) {
+      const dist = bhR * 0.85 + (jetLen - bhR) * (0.24 * k);
+      const rw = size * (0.015 + k * 0.012);
+      gj.strokeStyle = rgba(jetCore, 0.52 - k * 0.12);
+      gj.lineWidth = Math.max(0.95, size * 0.0044);
       gj.beginPath();
       gj.ellipse(0, dir * dist, rw, rw * 0.28, 0, 0, TAU);
       gj.stroke();
@@ -2407,9 +2494,10 @@ export function getPrebakedBlackHoleEventAssets(
     key,
     size,
     base,
-    disk,
+    diskOuter,
+    diskInner,
+    doppler,
     jets,
-    causticDataUrl: caustic.toDataURL("image/png"),
   };
 
   // Cap cache strictly at 2 entries to keep memory minimal
