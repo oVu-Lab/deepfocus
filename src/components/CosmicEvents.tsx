@@ -148,6 +148,42 @@ const BOLIDE_PALETTES = [
   },
 ] as const;
 
+/**
+ * Pre-rendered, low-alpha SVG stardust particle clusters (encoded once at module load).
+ * Reused via <img> so the browser rasterizes the vector texture once and composites
+ * each fading trail patch strictly on the GPU with transform + opacity (zero blur filter).
+ */
+const makeStardustSvgUri = (primary: string, secondary: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 36">` +
+      `<circle cx="14" cy="18" r="1.1" fill="${secondary}" opacity="0.28"/>` +
+      `<circle cx="28" cy="12" r="1.4" fill="${primary}" opacity="0.42"/>` +
+      `<circle cx="38" cy="23" r="0.95" fill="${secondary}" opacity="0.34"/>` +
+      `<circle cx="54" cy="16" r="1.6" fill="#fffdf6" opacity="0.48"/>` +
+      `<path d="M54 11.5L54.9 15.1L58.5 16L54.9 16.9L54 20.5L53.1 16.9L49.5 16L53.1 15.1Z" fill="${primary}" opacity="0.44"/>` +
+      `<circle cx="68" cy="22" r="1.2" fill="${primary}" opacity="0.36"/>` +
+      `<circle cx="79" cy="13" r="1.0" fill="${secondary}" opacity="0.38"/>` +
+      `<circle cx="92" cy="19" r="1.5" fill="${primary}" opacity="0.45"/>` +
+      `<path d="M92 15.5L92.7 18.3L95.5 19L92.7 19.7L92 22.5L91.3 19.7L88.5 19L91.3 18.3Z" fill="#ffffff" opacity="0.36"/>` +
+      `<circle cx="106" cy="15" r="0.9" fill="${secondary}" opacity="0.26"/>` +
+      `<circle cx="46" cy="26" r="0.8" fill="${primary}" opacity="0.24"/>` +
+      `<circle cx="84" cy="26" r="0.85" fill="${secondary}" opacity="0.22"/>` +
+      `</svg>`
+  )}`;
+
+const BOLIDE_STARDUST_WARM = makeStardustSvgUri("#f7d294", "#8ce0f0");
+const BOLIDE_STARDUST_ION = makeStardustSvgUri("#b8e6ff", "#9cf2df");
+
+const BOLIDE_DUST_STAMPS = [
+  { posFrac: 0.06, delayFrac: 0.08, dy: -3, driftY: -5, scale: 0.9, ion: false },
+  { posFrac: 0.2, delayFrac: 0.19, dy: 4, driftY: 6, scale: 1.04, ion: true },
+  { posFrac: 0.34, delayFrac: 0.31, dy: -2, driftY: -7, scale: 1.12, ion: false },
+  { posFrac: 0.48, delayFrac: 0.43, dy: 3, driftY: 8, scale: 1.24, ion: true },
+  { posFrac: 0.62, delayFrac: 0.56, dy: -4, driftY: -6, scale: 1.1, ion: false },
+  { posFrac: 0.76, delayFrac: 0.7, dy: 2, driftY: 7, scale: 0.98, ion: true },
+  { posFrac: 0.89, delayFrac: 0.83, dy: -2, driftY: -5, scale: 0.86, ion: false },
+] as const;
+
 const AURORA_PALETTES = [
   {
     c1: "rgba(86, 224, 192, 0.44)",
@@ -463,7 +499,8 @@ export function CosmicEvents({
         rewardCbRef.current?.(inst.kind, "sighted", false);
       }, sightMs);
 
-      // Auto-unmount once animation completes
+      // Auto-unmount once animation (and lingering bolide stardust trail) completes
+      const extraFadeMs = inst.kind === "splitting_bolide" ? 3950 : 260;
       clearTimer = window.setTimeout(() => {
         if (disposed) return;
         setEvent((cur) => {
@@ -474,7 +511,7 @@ export function CosmicEvents({
           return cur;
         });
         scheduleNext(false);
-      }, Math.ceil(inst.dur * 1000) + 260);
+      }, Math.ceil(inst.dur * 1000) + extraFadeMs);
     };
 
     const onManualPhenomenon = (e: Event) => {
@@ -595,9 +632,34 @@ export function CosmicEvents({
               left: `${event.startX}%`,
               top: `${event.startY}%`,
               "--bol-ang": `${event.angle}deg`,
+              "--bol-travel": `${event.travel}cqw`,
+              "--bol-len": `${event.length}px`,
+              "--bol-dur": `${event.dur}s`,
             } as CSSProperties
           }
         >
+          {/* Faint, slowly fading stardust trail left stationary along the comet's flight path */}
+          {!reduced &&
+            BOLIDE_DUST_STAMPS.map((st, idx) => (
+              <img
+                key={idx}
+                src={st.ion ? BOLIDE_STARDUST_ION : BOLIDE_STARDUST_WARM}
+                alt=""
+                draggable={false}
+                aria-hidden="true"
+                className="phenom-bolide-dust"
+                style={
+                  {
+                    left: `calc(var(--bol-travel) * ${st.posFrac} + var(--bol-len) * 0.42)`,
+                    top: `${st.dy}px`,
+                    "--dust-delay": `calc(var(--bol-dur) * ${st.delayFrac})`,
+                    "--dust-dy": `${st.driftY}px`,
+                    "--dust-scale": st.scale,
+                  } as CSSProperties
+                }
+              />
+            ))}
+
           <button
             type="button"
             className={`phenom-hit phenom-bolide${isCaptured ? " is-captured" : ""}`}
@@ -606,8 +668,6 @@ export function CosmicEvents({
             style={
               {
                 width: `${event.length}px`,
-                "--bol-travel": `${event.travel}cqw`,
-                "--bol-dur": `${event.dur}s`,
                 "--bol-head": event.head,
                 "--bol-mid": event.mid,
                 "--bol-tail": event.tail,

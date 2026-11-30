@@ -263,6 +263,20 @@ button:disabled {
   pointer-events: none;
 }
 
+/* Pre-rendered low-alpha SVG stardust wake left behind in space along the comet path */
+.phenom-bolide-dust {
+  position: absolute;
+  width: 120px;
+  height: 36px;
+  margin-left: -60px;
+  margin-top: -18px;
+  opacity: 0;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: phenom-stardust-fade 3.9s cubic-bezier(0.2, 0.72, 0.34, 1) var(--dust-delay, 0s) forwards;
+}
+
 .phenom-bolide {
   left: 0;
   top: 0;
@@ -443,7 +457,7 @@ button:disabled {
   mix-blend-mode: screen;
   opacity: 0.8;
   pointer-events: none;
-  will-change: transform;
+  will-change: transform, opacity;
   animation: blackhole-caustic-spin var(--bh-dur, 21s) linear forwards;
 }
 .blackhole-event.is-captured .blackhole-event-ring {
@@ -2432,6 +2446,25 @@ button:disabled {
   }
 }
 
+@keyframes phenom-stardust-fade {
+  0% {
+    transform: translate3d(-8px, 0, 0) scale(calc(var(--dust-scale, 1) * 0.72));
+    opacity: 0;
+  }
+  14% {
+    transform: translate3d(0, calc(var(--dust-dy, 5px) * 0.2), 0) scale(var(--dust-scale, 1));
+    opacity: 0.68;
+  }
+  58% {
+    transform: translate3d(-4px, calc(var(--dust-dy, 5px) * 0.65), 0) scale(calc(var(--dust-scale, 1) * 1.12));
+    opacity: 0.36;
+  }
+  100% {
+    transform: translate3d(-10px, var(--dust-dy, 5px), 0) scale(calc(var(--dust-scale, 1) * 1.24));
+    opacity: 0;
+  }
+}
+
 @keyframes phenom-shard-1 {
   0%,
   36% {
@@ -2603,9 +2636,35 @@ button:disabled {
 @keyframes blackhole-caustic-spin {
   0% {
     transform: rotate(0deg);
+    opacity: 0.72;
+  }
+  14% {
+    transform: rotate(3.92deg);
+    opacity: 0.92;
+  }
+  26% {
+    transform: rotate(7.28deg);
+    opacity: 0.66;
+  }
+  41% {
+    transform: rotate(11.48deg);
+    opacity: 0.95;
+  }
+  55% {
+    transform: rotate(15.4deg);
+    opacity: 0.7;
+  }
+  69% {
+    transform: rotate(19.32deg);
+    opacity: 0.93;
+  }
+  84% {
+    transform: rotate(23.52deg);
+    opacity: 0.68;
   }
   100% {
     transform: rotate(28deg);
+    opacity: 0.84;
   }
 }
 
@@ -2970,6 +3029,7 @@ button:disabled {
 .app[data-reduced="true"] .cv-strobe,
 .app[data-reduced="true"] .phenom-bolide-shard,
 .app[data-reduced="true"] .phenom-bolide-flare,
+.app[data-reduced="true"] .phenom-bolide-dust,
 .app[data-reduced="true"] .warp-telemetry-fill,
 .app[data-reduced="true"] .cabin-mote,
 .app[data-reduced="true"] .radio-vu-bar,
