@@ -30,6 +30,10 @@ export interface ActiveBlackHoleEvent {
   /** Normalized pointer offset (-1..1) from singularity center for gravitational tilt feedback */
   hoverDx?: number;
   hoverDy?: number;
+  /** Accumulated hidden-tab pause duration in ms so returning from background never jumps */
+  pausedTotalMs?: number;
+  /** Timestamp when tab became hidden, or null when visible */
+  hiddenAtMs?: number | null;
 }
 
 export interface SampledBlackHoleEvent {
@@ -72,9 +76,24 @@ export function setActiveBlackHoleEvent(ev: ActiveBlackHoleEvent | null): void {
   activeEvent = ev;
 }
 
+export function setActiveBlackHoleHidden(hidden: boolean, nowMs = performance.now()): void {
+  if (!activeEvent) return;
+  if (hidden) {
+    if (activeEvent.hiddenAtMs === undefined || activeEvent.hiddenAtMs === null) {
+      activeEvent.hiddenAtMs = nowMs;
+    }
+  } else if (activeEvent.hiddenAtMs !== undefined && activeEvent.hiddenAtMs !== null) {
+    const delta = Math.max(0, nowMs - activeEvent.hiddenAtMs);
+    activeEvent.pausedTotalMs = (activeEvent.pausedTotalMs ?? 0) + delta;
+    activeEvent.hiddenAtMs = null;
+  }
+}
+
 export function syncActiveBlackHoleStart(id: number, startAtMs = performance.now()): void {
   if (activeEvent && activeEvent.id === id) {
     activeEvent.startAt = startAtMs;
+    activeEvent.pausedTotalMs = 0;
+    activeEvent.hiddenAtMs = null;
   }
 }
 
@@ -159,32 +178,60 @@ export function hitTestBlackHoleEvent(
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smoothstep = (t: number) => t * t * (3 - 2 * t);
 
+export function createSampledBlackHoleEvent(): SampledBlackHoleEvent {
+  return {
+    progress: 0,
+    alpha: 0,
+    nx: 0,
+    ny: 0,
+    radiusPx: 0,
+    einsteinR: 0,
+    tilt: 0,
+    palette: "gold",
+    capturePulse: 0,
+    captureWave: 0,
+    resonancePulse: 0,
+    resonanceWave: 0,
+    isRepeatPulse: false,
+    hovered: false,
+    hoverDx: 0,
+    hoverDy: 0,
+  };
+}
+
 /**
- * Pure sampling helper for the current Black Hole event trajectory, envelope, and interactive state.
- * Uses linear drift synchronized 1:1 with the CSS hitbox keyframe (and freezes drift under reduced motion)
- * so pointer clicks never desync from the rendered event horizon.
+ * Zero-allocation hot-path sampler for the active Black Hole event.
+ * Mutates `out` in place and returns false when inactive or invisible.
  */
-export function sampleBlackHoleEventState(
+export function sampleBlackHoleEventStateInto(
   ev: ActiveBlackHoleEvent | null,
   nowMs: number,
-  reduced = false
-): SampledBlackHoleEvent | null {
-  if (!ev || ev.durMs <= 0) return null;
-  const elapsed = nowMs - ev.startAt;
-  if (elapsed < 0 || elapsed >= ev.durMs) return null;
+  reduced: boolean,
+  out: SampledBlackHoleEvent,
+  progressOverride?: number | null
+): boolean {
+  if (!ev || ev.durMs <= 0) return false;
+  let elapsed: number;
+  if (typeof progressOverride === "number") {
+    elapsed = clamp01(progressOverride) * ev.durMs;
+  } else {
+    const effectiveNow =
+      ev.hiddenAtMs !== undefined && ev.hiddenAtMs !== null ? ev.hiddenAtMs : nowMs;
+    elapsed = effectiveNow - ev.startAt - (ev.pausedTotalMs ?? 0);
+  }
+  if (elapsed < 0 || elapsed >= ev.durMs) return false;
 
   const p = clamp01(elapsed / ev.durMs);
-  // Crisp 9% fade-in, long serene passage, 18% fade-out
-  const fadeIn = smoothstep(clamp01(p / 0.09));
-  const fadeOut = smoothstep(clamp01((1 - p) / 0.18));
-  const alpha = fadeIn * fadeOut;
-  if (alpha <= 0.002) return null;
+  // Subtle omen + smooth fade-in (12%), serene passage, longer lingering fade-out (22%)
+  const fadeIn = smoothstep(clamp01(p / 0.12));
+  const fadeOut = smoothstep(clamp01((1 - p) / 0.22));
+  const alpha = fadeIn * fadeOut * (reduced ? 0.78 : 1);
+  if (alpha <= 0.01) return false;
 
-  // Linear drift matches `@keyframes blackhole-event-drift` 1:1 (and freezes at start under reduced motion)
+  // Linear drift matches hitbox trajectory 1:1 (and freezes at start under reduced motion)
   const drift = reduced ? 0 : p;
   const nx = ev.startX + (ev.endX - ev.startX) * drift;
   const ny = ev.startY + (ev.endY - ev.startY) * drift;
-  // Exact piecewise-linear match to CSS keyframe scale (0.88 -> 1.04 -> 0.90)
   const scale = reduced ? 1 : p <= 0.5 ? 0.88 + 0.32 * p : 1.04 - 0.28 * (p - 0.5);
 
   let capturePulse = 0;
@@ -214,24 +261,36 @@ export function sampleBlackHoleEventState(
   const hoverDx = hovered ? (ev.hoverDx ?? 0) : 0;
   const hoverDy = hovered ? (ev.hoverDy ?? 0) : 0;
 
-  return {
-    progress: p,
-    alpha,
-    nx,
-    ny,
-    radiusPx: ev.radiusPx * scale,
-    einsteinR: ev.radiusPx * scale * (1.18 + (hovered ? 0.14 : 0) + combinedPulse * 0.16),
-    tilt: ev.tilt + (reduced ? 0 : (p - 0.5) * 0.12),
-    palette: ev.palette,
-    capturePulse: combinedPulse,
-    captureWave,
-    resonancePulse,
-    resonanceWave,
-    isRepeatPulse,
-    hovered,
-    hoverDx,
-    hoverDy,
-  };
+  out.progress = p;
+  out.alpha = alpha;
+  out.nx = nx;
+  out.ny = ny;
+  out.radiusPx = ev.radiusPx * scale;
+  out.einsteinR = ev.radiusPx * scale * (1.18 + (hovered ? 0.14 : 0) + combinedPulse * 0.16);
+  out.tilt = ev.tilt + (reduced ? 0 : (p - 0.5) * 0.12);
+  out.palette = ev.palette;
+  out.capturePulse = combinedPulse;
+  out.captureWave = captureWave;
+  out.resonancePulse = resonancePulse;
+  out.resonanceWave = resonanceWave;
+  out.isRepeatPulse = isRepeatPulse;
+  out.hovered = hovered;
+  out.hoverDx = hoverDx;
+  out.hoverDy = hoverDy;
+  return true;
+}
+
+/**
+ * Pure sampling helper for the current Black Hole event trajectory, envelope, and interactive state.
+ * Kept for compatibility with tests and non-hot callers; delegates to zero-alloc sampler.
+ */
+export function sampleBlackHoleEventState(
+  ev: ActiveBlackHoleEvent | null,
+  nowMs: number,
+  reduced = false
+): SampledBlackHoleEvent | null {
+  const out = createSampledBlackHoleEvent();
+  return sampleBlackHoleEventStateInto(ev, nowMs, reduced, out) ? out : null;
 }
 
 /**

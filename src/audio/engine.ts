@@ -922,6 +922,44 @@ class AmbientEngine {
     }
   }
 
+  /** 稀有宇宙事件悄然浮现时的极轻单音预兆（复用一次性短节点，零常驻节点、不改变整体电平） */
+  phenomenonOmen(
+    kind:
+      | "splitting_bolide"
+      | "aurora_curtain"
+      | "singularity_lens"
+      | "freighter_convoy"
+      | "resonant_pulsar"
+      | "supernova_remnant"
+      | "eclipse_transit"
+  ) {
+    if (!this.ready || this.muted) return;
+    const now = this.ctx.currentTime + 0.04;
+    switch (kind) {
+      case "splitting_bolide":
+        this.bellNote("A5", 0.18, now);
+        break;
+      case "aurora_curtain":
+        this.chime("D5", now, 0.2);
+        break;
+      case "singularity_lens":
+        this.chime("A3", now, 0.22);
+        break;
+      case "freighter_convoy":
+        this.bellNote("E5", 0.16, now);
+        break;
+      case "resonant_pulsar":
+        this.bellNote("F#5", 0.18, now);
+        break;
+      case "supernova_remnant":
+        this.chime("F#4", now, 0.18);
+        break;
+      case "eclipse_transit":
+        this.chime("E4", now, 0.18);
+        break;
+    }
+  }
+
   /** 轻触背景星图星座时的一段柔和星光琶音（复用现有 D 利底亚音阶，零额外常驻节点） */
   constellation(idx: number, lit: boolean) {
     if (!this.ready || this.muted) return;

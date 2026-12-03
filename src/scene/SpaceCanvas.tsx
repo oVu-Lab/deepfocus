@@ -11,20 +11,49 @@ import {
   type Destination,
   type SectorId,
 } from "../data/destinations";
-import { getSave, useSave } from "../game/save";
+import { DEBUG, getSave, useSave } from "../game/save";
 import { useVoyage, voyage } from "../game/voyage";
 import { UI } from "../i18n";
 import {
+  createSampledBlackHoleEvent,
   deflectStarAroundLens,
   getActiveBlackHoleEvent,
   hitTestBlackHoleEvent,
-  sampleBlackHoleEventState,
+  sampleBlackHoleEventStateInto,
+  setActiveBlackHoleHidden,
   setActiveBlackHoleHover,
   triggerActiveBlackHoleInteraction,
   type SampledBlackHoleEvent,
 } from "./blackHoleEvent";
 import { drawRock, drawSphere, makeRocks, rng } from "./bodyDraw";
-import { drawExoticBody, getPrebakedBlackHoleEventAssets } from "./exoticDraw";
+import {
+  disposeBlackHoleEventAssets,
+  drawExoticBody,
+  getPrebakedBlackHoleEventAssets,
+} from "./exoticDraw";
+import {
+  DEBUG_UNTHROTTLED,
+  getDebugContinuous,
+  getDebugFrozenProgress,
+  recordDebugFrame,
+  registerCanvasBenchRunner,
+  reportOffscreenUsage,
+} from "./perfDebug";
+import {
+  createDefaultSpecForKind,
+  drawRareCanvasEvent,
+  getActiveRareCanvasEventId,
+  getActiveRareCanvasEventKind,
+  hitTestRareCanvasEvent,
+  setActiveRareCanvasEvent,
+  setRareCanvasEventHidden,
+  setRareCanvasEventHover,
+  triggerRareCanvasEventInteraction,
+  updateRareCanvasEvent,
+  type CanvasRareEventKind,
+} from "./rareEventsManager";
+import { capFrameDt, isEventDrawable } from "./rareEventsMath";
+import { bakeAmbientFarShipSprite, bakeAmbientMeteorSprite } from "./rareEventsSprites";
 
 const TAU = Math.PI * 2;
 // Precompute cos/sin once at module load to eliminate 112 trig calls per frame during warp jumps
@@ -920,8 +949,27 @@ export default function SpaceCanvas({
     let prevPhase = live0.phase;
     let oFrom = { x: 0, y: 0, r: 0 };
     const par = { x: 0, y: 0, tx: 0, ty: 0, sx: 0, sy: 0, scrollBaseY: 0 };
-    const meteors: { x: number; y: number; vx: number; vy: number; life: number; max: number; len: number }[] = [];
+    // Pre-allocated fixed pool for ambient meteors (0 push/splice/object allocations in runtime loop)
+    const METEOR_POOL_SIZE = 3;
+    const meteorPool = Array.from({ length: METEOR_POOL_SIZE }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      life: 0,
+      max: 1,
+      len: 90,
+      ang: 0,
+    }));
+    let activeMeteorCount = 0;
+    let meteorSprite: HTMLCanvasElement | null = null;
+    let farShipSprite: HTMLCanvasElement | null = null;
     let nextMeteor = 7 + Math.random() * 9;
+    const sampledBh = createSampledBlackHoleEvent();
+    let bhAssetsWereActive = false;
+    let rareNextDebugId = 90000;
+    let canvasRareHoveredId = 0;
     let stationT0 = -999;
     const rockT0 = HERO_POS.map(() => -999);
     let hits: Hit[] = [];
@@ -1519,7 +1567,56 @@ export default function SpaceCanvas({
     };
 
     const ship = { t: 0, on: false, y: 0.3, dir: 1, next: 18 + Math.random() * 20 };
-    const drawFarShip = (dt: number, vr: VR) => {
+    const syncAmbientOffscreenReport = () => {
+      if (!DEBUG) return;
+      let count = 0;
+      let bytes = 0;
+      if (meteorSprite) {
+        count++;
+        bytes += meteorSprite.width * meteorSprite.height * 4;
+      }
+      if (farShipSprite) {
+        count++;
+        bytes += farShipSprite.width * farShipSprite.height * 4;
+      }
+      reportOffscreenUsage("ambientRare", count, bytes);
+    };
+
+    const spawnAmbientMeteor = (vr: VR, deterministic = false) => {
+      for (let i = 0; i < METEOR_POOL_SIZE; i++) {
+        const m = meteorPool[i];
+        if (!m.active) {
+          const ang = deterministic ? 0.48 : 0.35 + Math.random() * 0.35;
+          const sp = deterministic ? 245 : 200 + Math.random() * 140;
+          m.active = true;
+          m.x = vr.x + vr.w * (deterministic ? 0.72 : 0.3 + Math.random() * 0.7);
+          m.y = vr.y + vr.h * (deterministic ? 0.22 : Math.random() * 0.45);
+          m.vx = -Math.cos(ang) * sp;
+          m.vy = Math.sin(ang) * sp;
+          m.ang = Math.atan2(m.vy, m.vx);
+          m.life = deterministic ? 0.35 : 0;
+          m.max = deterministic ? 2.8 : 2.4 + Math.random() * 1.4;
+          m.len = deterministic ? 116 : 70 + Math.random() * 90;
+          activeMeteorCount++;
+          return;
+        }
+      }
+    };
+
+    const drawFarShip = (dt: number, vr: VR, red: boolean, frozenProg: number | null) => {
+      // Respect prefers-reduced-motion: suppress distant drifting ship completely
+      if (red) {
+        if (ship.on) {
+          ship.on = false;
+          if (farShipSprite) {
+            farShipSprite.width = 0;
+            farShipSprite.height = 0;
+            farShipSprite = null;
+            syncAmbientOffscreenReport();
+          }
+        }
+        return;
+      }
       ship.next -= dt;
       if (!ship.on && ship.next <= 0) {
         ship.on = true;
@@ -1527,62 +1624,105 @@ export default function SpaceCanvas({
         ship.y = 0.14 + Math.random() * 0.26;
         ship.dir = Math.random() < 0.5 ? 1 : -1;
       }
-      if (!ship.on) return;
-      ship.t += dt;
+      if (!ship.on) {
+        if (farShipSprite) {
+          farShipSprite.width = 0;
+          farShipSprite.height = 0;
+          farShipSprite = null;
+          syncAmbientOffscreenReport();
+        }
+        return;
+      }
       const dur = 95;
-      const k = ship.t / dur;
+      if (frozenProg === null) {
+        ship.t += dt;
+      }
+      const k = frozenProg !== null ? clamp(frozenProg, 0, 0.999) : ship.t / dur;
       if (k >= 1) {
         ship.on = false;
         ship.next = 70 + Math.random() * 90;
+        if (farShipSprite) {
+          farShipSprite.width = 0;
+          farShipSprite.height = 0;
+          farShipSprite = null;
+          syncAmbientOffscreenReport();
+        }
         return;
       }
-      const u = Math.min(vr.w * 0.95, vr.h * 1.45);
       const fade = Math.min(1, k * 8, (1 - k) * 8);
-      const x = ship.dir > 0 ? vr.x + vr.w * (-0.05 + 1.1 * k) : vr.x + vr.w * (1.05 - 1.1 * k);
-      const y = vr.y + vr.h * ship.y;
-      const L = u * 0.05;
-      const H2 = u * 0.006;
-      ctx.save();
-      ctx.globalAlpha = 0.85 * fade;
-      ctx.fillStyle = "#0d131a";
-      ctx.fillRect(x - L / 2, y - H2 / 2, L, H2);
-      ctx.fillRect(x - L * 0.2, y - H2 * 1.6, L * 0.22, H2 * 1.2);
-      ctx.fillStyle = "rgba(150,178,206,0.16)";
-      ctx.fillRect(x - L / 2, y - H2 / 2, L, 0.8);
-      for (let i = 0; i < 6; i++) {
-        ctx.fillStyle = `rgba(255,222,176,${0.35 + 0.3 * Math.sin(real * 0.5 + i * 2.1)})`;
-        ctx.fillRect(x - L * 0.38 + i * L * 0.12, y - 0.4, 1.4, 1.2);
+      if (fade < 0.01) return;
+      const u = Math.min(vr.w * 0.95, vr.h * 1.45);
+      const x =
+        (ship.dir > 0 ? vr.x + vr.w * (-0.05 + 1.1 * k) : vr.x + vr.w * (1.05 - 1.1 * k)) +
+        par.x * 6;
+      const y = vr.y + vr.h * ship.y + par.y * 4;
+      const drawW = Math.max(36, Math.round(u * 0.062));
+      const drawH = Math.max(10, Math.round(drawW * 0.25));
+      if (!isEventDrawable(fade, x, y, drawW * 0.6, drawH * 0.6, vr)) return;
+
+      if (!farShipSprite) {
+        farShipSprite = bakeAmbientFarShipSprite();
+        syncAmbientOffscreenReport();
       }
-      const blink = Math.pow(Math.max(0, Math.sin(real * 2.2)), 4);
-      drawGlowDot(glowRed, x - (L / 2) * ship.dir, y, 12, 0.2 + 0.7 * blink);
-      drawGlowDot(glowTeal, x + (L / 2) * ship.dir, y, 10, 0.35);
+
+      ctx.save();
+      ctx.translate(x | 0, y | 0);
+      if (ship.dir < 0) ctx.scale(-1, 1);
+      ctx.globalAlpha = 0.85 * fade;
+      ctx.drawImage(farShipSprite, -((drawW * 0.5) | 0), -((drawH * 0.5) | 0), drawW, drawH);
+      // Gentle calm navigation glow (slow 0.35 Hz breath, zero harsh blink, zero string allocs)
+      const breathe = 0.3 + 0.35 * (0.5 + 0.5 * Math.sin(real * 2.2));
+      const halfL = (drawW * 0.42) | 0;
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = fade * breathe;
+      ctx.drawImage(glowRed, -halfL - 5, -5, 10, 10);
+      ctx.globalAlpha = fade * 0.32;
+      ctx.drawImage(glowTeal, halfL - 5, -5, 10, 10);
       ctx.restore();
     };
 
-    const drawMeteors = (dt: number) => {
-      for (let i = meteors.length - 1; i >= 0; i--) {
-        const m = meteors[i];
-        m.life += dt;
-        if (m.life >= m.max) {
-          meteors.splice(i, 1);
-          continue;
+    const drawMeteors = (dt: number, vr: VR, frozenProg: number | null) => {
+      if (activeMeteorCount <= 0) {
+        if (meteorSprite) {
+          meteorSprite.width = 0;
+          meteorSprite.height = 0;
+          meteorSprite = null;
+          syncAmbientOffscreenReport();
         }
-        m.x += m.vx * dt;
-        m.y += m.vy * dt;
-        const env = Math.sin((m.life / m.max) * Math.PI);
-        const sp = Math.hypot(m.vx, m.vy);
-        const tx = m.x - (m.vx / sp) * m.len;
-        const ty = m.y - (m.vy / sp) * m.len;
-        const g = ctx.createLinearGradient(tx, ty, m.x, m.y);
-        g.addColorStop(0, "rgba(210,225,255,0)");
-        g.addColorStop(1, `rgba(225,236,255,${0.7 * env})`);
-        ctx.strokeStyle = g;
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        ctx.moveTo(tx, ty);
-        ctx.lineTo(m.x, m.y);
-        ctx.stroke();
+        return;
       }
+      if (!meteorSprite) {
+        meteorSprite = bakeAmbientMeteorSprite();
+        syncAmbientOffscreenReport();
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < METEOR_POOL_SIZE; i++) {
+        const m = meteorPool[i];
+        if (!m.active) continue;
+        if (frozenProg === null) {
+          m.life += dt;
+          if (m.life >= m.max) {
+            m.active = false;
+            activeMeteorCount--;
+            continue;
+          }
+          m.x += m.vx * dt;
+          m.y += m.vy * dt;
+        }
+        const prog = frozenProg !== null ? clamp(frozenProg, 0.01, 0.99) : m.life / m.max;
+        const env = Math.sin(prog * Math.PI);
+        if (!isEventDrawable(env, m.x, m.y, m.len, m.len, vr)) continue;
+        const drawW = m.len | 0;
+        const drawH = 12;
+        ctx.save();
+        ctx.translate(m.x | 0, m.y | 0);
+        ctx.rotate(m.ang);
+        ctx.globalAlpha = env * 0.76;
+        ctx.drawImage(meteorSprite, -drawW + 4, -((drawH * 0.5) | 0), drawW, drawH);
+        ctx.restore();
+      }
+      ctx.restore();
     };
 
     const drawBelt = (vr: VR, amount: number, alpha: number) => {
@@ -1644,11 +1784,11 @@ export default function SpaceCanvas({
       bh: SampledBlackHoleEvent,
       bhX: number,
       bhY: number,
+      vr: VR,
       eco: boolean,
       red: boolean,
       dt: number
     ) => {
-      const assets = getPrebakedBlackHoleEventAssets(bh.palette, eco);
       const hoverEase = 1 - Math.exp(-dt * 8.5);
       bhHoverBlend += ((bh.hovered ? 1 : 0) - bhHoverBlend) * hoverEase;
       if (bhHoverBlend < 0.002 && !bh.hovered) bhHoverBlend = 0;
@@ -1658,227 +1798,108 @@ export default function SpaceCanvas({
       const impulse = bh.capturePulse;
       const hoverScale = 1 + bhHoverBlend * 0.045 + impulse * 0.055;
       const effR = bh.radiusPx * hoverScale;
-      const baseDraw = effR * 2.55;
-      const baseHalf = baseDraw * 0.5;
-      const diskDraw = effR * 3.45;
-      const diskHalf = diskDraw * 0.5;
-      const jetDraw = effR * 5.25;
-      const jetHalf = jetDraw * 0.5;
+      const jetDraw = (effR * 5.0) | 0;
+      const jetHalf = (jetDraw * 0.5) | 0;
 
-      // Smoothly integrate angular velocity so hover & click surges accelerate fluidly without phase jumps
+      if (!isEventDrawable(bh.alpha, bhX, bhY, jetHalf, jetHalf, vr)) return;
+
+      const assets = getPrebakedBlackHoleEventAssets(bh.palette, eco);
+      bhAssetsWereActive = true;
+
+      const baseDraw = (effR * 2.55) | 0;
+      const baseHalf = (baseDraw * 0.5) | 0;
+      const diskDraw = (effR * 3.45) | 0;
+      const diskHalf = (diskDraw * 0.5) | 0;
+
       if (!red) {
-        const speedBoost = 1 + bhHoverBlend * 1.15 + impulse * 1.85;
-        bhSpinOuter = (bhSpinOuter + dt * 0.72 * speedBoost) % TAU;
-        bhSpinInner = (bhSpinInner + dt * 1.88 * speedBoost) % TAU;
+        const speedBoost = 1 + bhHoverBlend * 0.9 + impulse * 1.4;
+        bhSpinOuter = (bhSpinOuter + dt * 0.62 * speedBoost) % TAU;
+        bhSpinInner = (bhSpinInner + dt * 1.52 * speedBoost) % TAU;
       }
 
-      const capBoost = 1 + bhHoverBlend * 0.22 + impulse * 0.52;
-      const diskFlat = clamp(0.305 + bhLeanY * 0.052, 0.23, 0.38);
+      const capBoost = 1 + bhHoverBlend * 0.2 + impulse * 0.42;
+      const diskFlat = clamp(0.305 + bhLeanY * 0.05, 0.23, 0.38);
       const dynamicTilt = bh.tilt + bhLeanX * 0.14;
 
-      const ringColor =
-        bh.palette === "violet"
-          ? "212,172,255"
-          : bh.palette === "azure"
-            ? "148,220,255"
-            : "252,214,152";
-      const hotRingColor =
-        bh.palette === "violet"
-          ? "246,226,255"
-          : bh.palette === "azure"
-            ? "226,246,255"
-            : "255,244,212";
-
       ctx.save();
-      ctx.translate(bhX, bhY);
+      ctx.translate(bhX | 0, bhY | 0);
       ctx.rotate(dynamicTilt);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
 
-      // 0. Pre-baked relativistic twin polar plasma jets + streaming outward plasma pulse knots
-      const jetWobble = red ? 0 : Math.sin(tt * 1.15) * 0.048 + bhLeanX * 0.05;
-      const jetPulse = red ? 0.8 : 0.76 + 0.18 * Math.sin(tt * 2.1);
-      ctx.save();
-      ctx.rotate(jetWobble);
+      // 1. Pre-baked polar plasma jets (bbox-scoped additive composite, zero ctx.clip)
+      const jetPulse = red ? 0.78 : 0.72 + 0.14 * Math.sin(tt * 1.6);
       ctx.globalCompositeOperation = "lighter";
       ctx.globalAlpha = Math.min(1, bh.alpha * jetPulse * capBoost);
       ctx.drawImage(assets.jets, -jetHalf, -jetHalf, jetDraw, jetDraw);
 
-      // Streaming plasma knots launched continuously along both north & south polar axes
-      if (!red) {
-        const knotPairs = eco ? 2 : 3;
-        const jetMin = effR * 0.62;
-        const jetSpan = effR * 1.85;
-        const knotRate = 0.72 + bhHoverBlend * 0.35 + impulse * 0.55;
-        for (let k = 0; k < knotPairs; k++) {
-          const phase = (tt * knotRate + k / knotPairs) % 1;
-          const env = Math.sin(phase * Math.PI);
-          const dist = jetMin + phase * jetSpan;
-          const sz = (13 - phase * 5) * (1 + bhHoverBlend * 0.22 + impulse * 0.35);
-          const alpha = Math.min(1, bh.alpha * env * (0.64 + bhHoverBlend * 0.24 + impulse * 0.3));
-          if (alpha > 0.015) {
-            ctx.globalAlpha = alpha;
-            const sprite = k % 2 === 0 ? glowCool : glowWarm;
-            ctx.drawImage(sprite, -sz * 0.5, -dist - sz * 0.5, sz, sz);
-            ctx.drawImage(sprite, -sz * 0.5, dist - sz * 0.5, sz, sz);
-          }
-        }
-      }
-      ctx.restore();
-
-      // 1. Back half of dual Keplerian rotating accretion disks (behind the obsidian event horizon)
+      // 2. Back & outer Keplerian rotating accretion disks (no ctx.clip needed; base event horizon occludes center)
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(-diskHalf, -diskHalf, diskDraw, diskHalf);
-      ctx.clip();
       ctx.scale(1, diskFlat);
-      ctx.globalCompositeOperation = "lighter";
-
-      ctx.save();
       ctx.rotate(bhSpinOuter);
-      ctx.globalAlpha = Math.min(1, bh.alpha * 0.82 * capBoost);
+      ctx.globalAlpha = Math.min(1, bh.alpha * 0.86 * capBoost);
       ctx.drawImage(assets.diskOuter, -diskHalf, -diskHalf, diskDraw, diskDraw);
-      ctx.restore();
-
-      ctx.save();
-      ctx.rotate(bhSpinInner);
-      ctx.globalAlpha = Math.min(1, bh.alpha * 0.76 * capBoost);
+      ctx.rotate(bhSpinInner - bhSpinOuter);
+      ctx.globalAlpha = Math.min(1, bh.alpha * 0.82 * capBoost);
       ctx.drawImage(assets.diskInner, -diskHalf, -diskHalf, diskDraw, diskDraw);
       ctx.restore();
-      ctx.restore();
 
-      // 1b. Back-half orbiting incandescent embers passing BEHIND the black hole shadow
-      const emberCount = eco ? 4 : 6;
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      for (let i = 0; i < emberCount; i++) {
-        const ang = (red ? 0.65 : bhSpinInner * (0.58 + (i % 3) * 0.14)) + i * (TAU / emberCount);
-        if (Math.sin(ang) >= 0) continue;
-        const orbitR = effR * (0.96 + (i % 3) * 0.25);
-        const ex = Math.cos(ang) * orbitR;
-        const ey = Math.sin(ang) * orbitR * (diskFlat + 0.02);
-        const sz = (8.5 + (i % 2) * 2.5) * (1 + impulse * 0.3);
-        ctx.globalAlpha = Math.min(1, bh.alpha * 0.42 * capBoost);
-        ctx.drawImage(i % 2 === 0 ? glowWarm : glowCool, ex - sz * 0.5, ey - sz * 0.5, sz, sz);
-      }
-      ctx.restore();
-
-      // 2. Pre-baked obsidian event horizon + sharp photon ring + lensed Einstein arches
+      // 3. Pre-baked obsidian event horizon + sharp photon ring + lensed Einstein arches
+      ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = bh.alpha * 0.98;
       ctx.drawImage(assets.base, -baseHalf, -baseHalf, baseDraw, baseDraw);
 
-      // 2b. Living shimmer arc orbiting the photon sphere (1 thin stroke, zero allocations)
-      if (!red) {
-        const photonR = baseDraw * 0.191;
-        const shimmerA = Math.min(1, bh.alpha * (0.48 + bhHoverBlend * 0.34 + impulse * 0.4));
-        ctx.save();
-        ctx.globalCompositeOperation = "lighter";
-        ctx.strokeStyle = `rgba(${hotRingColor},${shimmerA.toFixed(3)})`;
-        ctx.lineWidth = 1.65 + bhHoverBlend * 0.75 + impulse * 0.9;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.arc(0, 0, photonR, bhSpinInner * 1.1, bhSpinInner * 1.1 + 1.15);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(0, 0, photonR * 1.03, -bhSpinOuter * 1.4 + 2.6, -bhSpinOuter * 1.4 + 3.45);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // 3. Front half of dual Keplerian rotating accretion disks slicing across the event horizon
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(-diskHalf, 0, diskDraw, diskHalf);
-      ctx.clip();
-      ctx.scale(1, diskFlat);
+      // 4. Front Doppler beaming highlight crossing in front of horizon + photon shimmer sprite (0 arcs, 0 strings)
       ctx.globalCompositeOperation = "lighter";
-
       ctx.save();
-      ctx.rotate(bhSpinOuter);
-      ctx.globalAlpha = Math.min(1, bh.alpha * 0.96 * capBoost);
-      ctx.drawImage(assets.diskOuter, -diskHalf, -diskHalf, diskDraw, diskDraw);
-      ctx.restore();
-
-      ctx.save();
-      ctx.rotate(bhSpinInner);
-      ctx.globalAlpha = Math.min(1, bh.alpha * 0.94 * capBoost);
-      ctx.drawImage(assets.diskInner, -diskHalf, -diskHalf, diskDraw, diskDraw);
-      ctx.restore();
-
-      // Fixed-orientation relativistic Doppler beaming highlight on approaching left limb
-      ctx.globalAlpha = Math.min(1, bh.alpha * (0.58 + bhHoverBlend * 0.25 + impulse * 0.35));
+      ctx.scale(1, diskFlat);
+      ctx.globalAlpha = Math.min(1, bh.alpha * (0.64 + bhHoverBlend * 0.24 + impulse * 0.32));
       ctx.drawImage(assets.doppler, -diskHalf, -diskHalf, diskDraw, diskDraw);
       ctx.restore();
 
-      // 4. Front-half orbiting incandescent embers + subtle velocity sparks sweeping across the shadow
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      for (let i = 0; i < emberCount; i++) {
-        const ang = (red ? 0.65 : bhSpinInner * (0.58 + (i % 3) * 0.14)) + i * (TAU / emberCount);
-        if (Math.sin(ang) < 0) continue;
-        const orbitR = effR * (0.96 + (i % 3) * 0.25);
-        const ex = Math.cos(ang) * orbitR;
-        const ey = Math.sin(ang) * orbitR * (diskFlat + 0.02);
-        const sz = (14.5 + (i % 2) * 3.5) * (1 + bhHoverBlend * 0.18 + impulse * 0.35);
-        ctx.globalAlpha = Math.min(1, bh.alpha * 0.84 * capBoost);
-        ctx.drawImage(i % 2 === 0 ? glowWarm : glowCool, ex - sz * 0.5, ey - sz * 0.5, sz, sz);
+      if (!red) {
+        const shimSz = (baseDraw * 0.56) | 0;
+        const shimH = (shimSz * 0.5) | 0;
+        ctx.save();
+        ctx.rotate(bhSpinInner * 0.95);
+        ctx.globalAlpha = Math.min(1, bh.alpha * (0.42 + bhHoverBlend * 0.28 + impulse * 0.34));
+        ctx.drawImage(assets.shimmerRing, -shimH, -shimH, shimSz, shimSz);
+        ctx.restore();
       }
 
-      // 5. Expanding concentric Einstein gravitational wave ripples (2 thin strokes, 0 allocations)
-      const rippleRate = 0.42 + bhHoverBlend * 0.22;
+      // 5. Pre-baked feathered Einstein gravitational wave ripples (replaces 4-6 live ctx.arc + rgba strings)
+      const rippleRate = 0.32 + bhHoverBlend * 0.16;
       for (let k = 0; k < 2; k++) {
         const phase = red ? 0.36 + k * 0.34 : (tt * rippleRate + k * 0.5) % 1;
-        const ringR = effR * (0.76 + phase * 1.55);
         const env = Math.sin(phase * Math.PI);
-        const alpha = bh.alpha * env * (0.3 + bhHoverBlend * 0.22 + impulse * 0.28);
+        const alpha = bh.alpha * env * (0.28 + bhHoverBlend * 0.18 + impulse * 0.24);
         if (alpha > 0.01) {
-          ctx.strokeStyle = `rgba(${ringColor},${alpha.toFixed(3)})`;
-          ctx.lineWidth = Math.max(0.85, (1.5 - phase * 0.65) * (1 + bhHoverBlend * 0.35 + impulse * 0.4));
-          ctx.beginPath();
-          ctx.arc(0, 0, ringR, 0, TAU);
-          ctx.stroke();
+          const rs = (effR * (1.56 + phase * 2.85)) | 0;
+          const rh = (rs * 0.5) | 0;
+          ctx.globalAlpha = Math.min(1, alpha);
+          ctx.drawImage(assets.rippleRing, -rh, -rh, rs, rs);
         }
       }
 
-      // 5b. Interactive hover Einstein lock-on caustic ring
-      if (bhHoverBlend > 0.02) {
-        const lockR = effR * (1.26 + 0.04 * Math.sin(tt * 4.2));
-        ctx.strokeStyle = `rgba(${hotRingColor},${(bh.alpha * bhHoverBlend * 0.46).toFixed(3)})`;
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        ctx.arc(0, 0, lockR, 0, TAU);
-        ctx.stroke();
-      }
-
-      // 6. Golden-white capture shock-wave ring when player first clicks to capture
+      // 6. Capture / repeat resonance shockwave ring (reuses pre-baked rippleRing sprite)
       if (bh.captureWave > 0 && bh.captureWave < 1) {
         const cw = bh.captureWave;
-        const waveR = effR * (0.76 + cw * 2.75);
-        const waveA = bh.alpha * Math.pow(1 - cw, 1.4) * 0.9;
+        const waveA = bh.alpha * (1 - cw) * (1 - cw) * 0.84;
         if (waveA > 0.01) {
-          ctx.strokeStyle = `rgba(255,244,210,${waveA.toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.1, (1 - cw) * 3.1);
-          ctx.beginPath();
-          ctx.arc(0, 0, waveR, 0, TAU);
-          ctx.stroke();
+          const ws = (effR * (1.6 + cw * 5.2)) | 0;
+          const wh = (ws * 0.5) | 0;
+          ctx.globalAlpha = waveA;
+          ctx.drawImage(assets.rippleRing, -wh, -wh, ws, ws);
         }
-      }
-
-      // 7. Spectral harmonic resonance ring on repeat clicks after capture
-      if (bh.isRepeatPulse && bh.resonanceWave > 0 && bh.resonanceWave < 1) {
+      } else if (bh.isRepeatPulse && bh.resonanceWave > 0 && bh.resonanceWave < 1) {
         const rw = bh.resonanceWave;
-        const waveR = effR * (0.72 + rw * 2.4);
-        const waveA = bh.alpha * Math.pow(1 - rw, 1.35) * 0.85;
+        const waveA = bh.alpha * (1 - rw) * (1 - rw) * 0.78;
         if (waveA > 0.01) {
-          ctx.strokeStyle = `rgba(${ringColor},${waveA.toFixed(3)})`;
-          ctx.lineWidth = Math.max(1.0, (1 - rw) * 2.6);
-          ctx.beginPath();
-          ctx.arc(0, 0, waveR, 0, TAU);
-          ctx.stroke();
+          const ws = (effR * (1.5 + rw * 4.6)) | 0;
+          const wh = (ws * 0.5) | 0;
+          ctx.globalAlpha = waveA;
+          ctx.drawImage(assets.rippleRing, -wh, -wh, ws, ws);
         }
       }
 
-      ctx.restore();
       ctx.restore();
     };
 
@@ -2368,20 +2389,37 @@ export default function SpaceCanvas({
       const isTransitioning = activeWinProps.size > 0 || now - lastVrChange < 220;
       const dtRaw = (now - last) / 1000;
       const bhRawEarly = !live.warping ? getActiveBlackHoleEvent() : null;
+      const rareKindEarly = !live.warping ? getActiveRareCanvasEventKind() : null;
       const isCalmIdle =
         !isTransitioning &&
         !live.warping &&
         !bhRawEarly &&
+        !rareKindEarly &&
         live.phase === "idle" &&
         !activePulse &&
         hoverFade < 0.01 &&
         Math.abs(par.tx - par.x) < 0.018 &&
         Math.abs(par.ty - par.y) < 0.018;
-      const minFrameDt =
-        isTransitioning || live.warping ? 0.016 : isCalmIdle ? (sv.ecoSky ? 0.058 : 0.048) : 0.03;
+      // Keep calm frame pacing (~27fps) during rare events so planet QS is never degraded
+      const minFrameDt = DEBUG_UNTHROTTLED
+        ? 0
+        : isTransitioning || live.warping
+          ? 0.016
+          : isCalmIdle
+            ? sv.ecoSky
+              ? 0.058
+              : 0.048
+            : bhRawEarly || rareKindEarly
+              ? sv.ecoSky
+                ? 0.044
+                : 0.036
+              : 0.03;
       if (dtRaw < minFrameDt) return;
       last = now;
-      const dt = Math.min(dtRaw, 0.1);
+      const tFrame0 = DEBUG ? performance.now() : 0;
+      let debugEventMs = 0;
+      let debugCanvasEventId: string | null = null;
+      const dt = capFrameDt(dtRaw);
       const { reduced: red } = propsRef.current;
       const speed = red ? 0.3 : 1;
       real += dt * speed;
@@ -2558,18 +2596,29 @@ export default function SpaceCanvas({
         );
       }
 
-      // Sample rare pre-baked Black Hole event (single branch check when idle = 0 overhead)
-      const bhState = bhRawEarly ? sampleBlackHoleEventState(bhRawEarly, now, red) : null;
-      const bhX = bhState ? vr.x + vr.w * bhState.nx : 0;
-      const bhY = bhState ? vr.y + vr.h * bhState.ny : 0;
+      // Sample rare pre-baked Black Hole event (zero allocation: mutates sampledBh in place)
+      const frozenProg = DEBUG ? getDebugFrozenProgress() : null;
+      const tBh0 = DEBUG ? performance.now() : 0;
+      const hasBh =
+        bhRawEarly !== null &&
+        sampleBlackHoleEventStateInto(bhRawEarly, now, red, sampledBh, frozenProg);
+      const bhState = hasBh ? sampledBh : null;
+      const bhX = hasBh ? vr.x + vr.w * sampledBh.nx + par.x * 11 : 0;
+      const bhY = hasBh ? vr.y + vr.h * sampledBh.ny + par.y * 8 : 0;
+      if (DEBUG && hasBh) debugEventMs += performance.now() - tBh0;
 
       drawStars(vr, !clipped, bhState, bhX, bhY);
-      if (bhState && bhRawEarly) {
+      if (hasBh && bhRawEarly) {
         liveBhId = bhRawEarly.id;
         liveBhX = bhX;
         liveBhY = bhY;
-        liveBhR = bhState.radiusPx;
-        drawBlackHoleEvent(bhState, bhX, bhY, sv.ecoSky, red, dt);
+        liveBhR = sampledBh.radiusPx;
+        const tBhDraw0 = DEBUG ? performance.now() : 0;
+        drawBlackHoleEvent(sampledBh, bhX, bhY, vr, sv.ecoSky, red, dt);
+        if (DEBUG) {
+          debugEventMs += performance.now() - tBhDraw0;
+          debugCanvasEventId = "singularity_lens";
+        }
       } else {
         liveBhId = 0;
         if (bhHoverBlend > 0) {
@@ -2577,28 +2626,52 @@ export default function SpaceCanvas({
           bhLeanX = 0;
           bhLeanY = 0;
         }
+        // Release Black Hole offscreen canvases immediately when idle (returns 1.3-2.6MB to 0)
+        if (!bhRawEarly && bhAssetsWereActive) {
+          bhAssetsWereActive = false;
+          disposeBlackHoleEventAssets();
+        }
       }
+
+      // Unified Canvas 2D Rare Cosmic Event update + draw (bolide, aurora, convoy, pulsar, supernova, eclipse)
+      if (!live.warping && getActiveRareCanvasEventKind() !== null) {
+        const tRare0 = DEBUG ? performance.now() : 0;
+        updateRareCanvasEvent(dt, now, red, frozenProg);
+        const curKind = getActiveRareCanvasEventKind();
+        if (curKind) {
+          drawRareCanvasEvent(ctx, vr, par.x, par.y, sv.ecoSky, red, now);
+          if (DEBUG) {
+            debugEventMs += performance.now() - tRare0;
+            debugCanvasEventId = curKind;
+          }
+        }
+      }
+
       drawDust(vr);
-      drawFarShip(dt, vr);
+      const tShip0 = DEBUG ? performance.now() : 0;
+      drawFarShip(dt, vr, red, DEBUG && ship.on ? frozenProg : null);
+      if (DEBUG && ship.on) {
+        debugEventMs += performance.now() - tShip0;
+        if (!debugCanvasEventId) debugCanvasEventId = "ambient_far_ship";
+      }
 
       if (!red) {
         nextMeteor -= dt;
-        if (nextMeteor <= 0) {
-          nextMeteor = (live.phase === "focus" ? 16 : 11) + Math.random() * 24;
-          const ang = 0.35 + Math.random() * 0.35;
-          const sp = 200 + Math.random() * 140;
-          meteors.push({
-            x: vr.x + vr.w * (0.3 + Math.random() * 0.7),
-            y: vr.y + vr.h * Math.random() * 0.45,
-            vx: -Math.cos(ang) * sp,
-            vy: Math.sin(ang) * sp,
-            life: 0,
-            max: 2.4 + Math.random() * 1.4,
-            len: 70 + Math.random() * 90,
-          });
+        if (nextMeteor <= 0 || (DEBUG && debugMeteorKeepAlive && activeMeteorCount === 0)) {
+          nextMeteor = debugSuppressAmbient ? 99999 : (live.phase === "focus" ? 16 : 11) + Math.random() * 24;
+          spawnAmbientMeteor(vr, DEBUG && debugMeteorKeepAlive);
         }
+      } else if (activeMeteorCount > 0) {
+        for (let i = 0; i < METEOR_POOL_SIZE; i++) meteorPool[i].active = false;
+        activeMeteorCount = 0;
       }
-      drawMeteors(dt);
+      const hadMeteors = DEBUG && activeMeteorCount > 0;
+      const tMet0 = hadMeteors ? performance.now() : 0;
+      drawMeteors(dt, vr, DEBUG && activeMeteorCount > 0 ? frozenProg : null);
+      if (hadMeteors) {
+        debugEventMs += performance.now() - tMet0;
+        if (!debugCanvasEventId) debugCanvasEventId = "ambient_meteor";
+      }
 
       let bloomAnchorX = vr.x + vr.w * 0.74;
       let bloomAnchorY = vr.y + vr.h * 0.78;
@@ -2682,12 +2755,18 @@ export default function SpaceCanvas({
         else ctx.fillRect(0, 0, W, H);
       }
       if (clipped) ctx.restore();
+      if (DEBUG) {
+        recordDebugFrame(performance.now() - tFrame0, debugEventMs, debugCanvasEventId);
+      }
     };
 
     const onVis = () => {
       hidden = document.hidden;
+      const visNow = performance.now();
+      setActiveBlackHoleHidden(hidden, visNow);
+      setRareCanvasEventHidden(hidden, visNow);
       if (!hidden && !raf) {
-        last = performance.now();
+        last = visNow;
         raf = requestAnimationFrame(frame);
       }
     };
@@ -2783,6 +2862,22 @@ export default function SpaceCanvas({
         canvasBhHoveredId = 0;
       }
 
+      const activeRareId = getActiveRareCanvasEventId();
+      if (activeRareId > 0 && hitTestRareCanvasEvent(ev.clientX, ev.clientY)) {
+        hoveredChartIdx = -1;
+        canvasRareHoveredId = activeRareId;
+        setRareCanvasEventHover(activeRareId, true);
+        if (!hoverHit) {
+          hoverHit = true;
+          canvas.style.cursor = "pointer";
+        }
+        return;
+      }
+      if (canvasRareHoveredId) {
+        setRareCanvasEventHover(canvasRareHoveredId, false);
+        canvasRareHoveredId = 0;
+      }
+
       const h = findHit(ev.clientX, ev.clientY);
       if (h) {
         hoveredChartIdx = -1;
@@ -2809,6 +2904,10 @@ export default function SpaceCanvas({
         setActiveBlackHoleHover(canvasBhHoveredId, false);
         canvasBhHoveredId = 0;
       }
+      if (canvasRareHoveredId) {
+        setRareCanvasEventHover(canvasRareHoveredId, false);
+        canvasRareHoveredId = 0;
+      }
     };
     const onWheel = (ev: WheelEvent) => {
       const scale = ev.deltaMode === 1 ? 24 : ev.deltaMode === 2 ? Math.max(200, H) : 1;
@@ -2834,7 +2933,11 @@ export default function SpaceCanvas({
         const bhHit = hitTestBlackHoleEvent(ev.clientX, ev.clientY, liveBhX, liveBhY, liveBhR);
         if (bhHit.hit && triggerActiveBlackHoleInteraction(liveBhId, ev.clientX, ev.clientY)) {
           suppressNextCanvasClick = true;
+          return;
         }
+      }
+      if (triggerRareCanvasEventInteraction(ev.clientX, ev.clientY)) {
+        suppressNextCanvasClick = true;
       }
     };
     const onClick = (ev: MouseEvent) => {
@@ -2847,6 +2950,9 @@ export default function SpaceCanvas({
         if (bhHit.hit && triggerActiveBlackHoleInteraction(liveBhId, ev.clientX, ev.clientY)) {
           return;
         }
+      }
+      if (triggerRareCanvasEventInteraction(ev.clientX, ev.clientY)) {
+        return;
       }
 
       const h = findHit(ev.clientX, ev.clientY);
@@ -2869,12 +2975,146 @@ export default function SpaceCanvas({
         propsRef.current.onSelectConstellation(null);
       }
     };
+    let debugSuppressAmbient = false;
+    let debugMeteorKeepAlive = false;
+    const CANVAS_ONLY_DEBUG_EVENTS: ReadonlySet<string> = new Set([
+      "supernova_remnant",
+      "eclipse_transit",
+    ]);
+    const onDebugCanvasEvent = (ev: Event) => {
+      if (!DEBUG) return;
+      const detail = (ev as CustomEvent<{ id?: string; continuous?: boolean }>).detail;
+      const id = detail?.id;
+      debugSuppressAmbient = true;
+      debugMeteorKeepAlive = false;
+      for (let i = 0; i < METEOR_POOL_SIZE; i++) meteorPool[i].active = false;
+      activeMeteorCount = 0;
+      ship.on = false;
+      ship.next = 99999;
+      nextMeteor = 99999;
+      if (id === "clear" || id === "ambient_meteor" || id === "ambient_far_ship") {
+        setActiveRareCanvasEvent(null);
+      }
+      if (id === "ambient_meteor") {
+        debugMeteorKeepAlive = !!detail?.continuous || getDebugContinuous();
+        spawnAmbientMeteor(cachedVr, true);
+      } else if (id === "ambient_far_ship") {
+        ship.on = true;
+        ship.t = 22;
+        ship.y = 0.28;
+        ship.dir = 1;
+      } else if (id && CANVAS_ONLY_DEBUG_EVENTS.has(id)) {
+        const spec = createDefaultSpecForKind(++rareNextDebugId, id as CanvasRareEventKind);
+        spec.startX = 0.56;
+        spec.startY = 0.21;
+        spec.endX = 0.56;
+        spec.endY = 0.21;
+        spec.scale = 1.08;
+        setActiveRareCanvasEvent(spec, {
+          nowMs: performance.now(),
+          hidden: document.hidden,
+          onComplete: () => {
+            if (DEBUG && getDebugContinuous()) {
+              window.dispatchEvent(
+                new CustomEvent("dsf:debug-event", { detail: { id, continuous: true } })
+              );
+            }
+          },
+        });
+      }
+    };
+
     window.addEventListener("pointermove", onMove, { passive: true });
     document.documentElement.addEventListener("pointerleave", onLeave, { passive: true });
     window.addEventListener("wheel", onWheel, { passive: true });
     window.addEventListener("scroll", onScroll, { passive: true, capture: true });
     canvas.addEventListener("pointerdown", onPointerDownCanvas);
     canvas.addEventListener("click", onClick);
+    if (DEBUG) {
+      window.addEventListener("dsf:debug-event", onDebugCanvasEvent);
+      registerCanvasBenchRunner((id: string) => {
+        const N = 300;
+        const times = new Float64Array(N);
+        const vr = cachedVr;
+        const sv = getSave();
+        const red = propsRef.current.reduced;
+        const dtSim = 0.033;
+        const tTotal0 = performance.now();
+        if (id === "singularity_lens") {
+          const bhRaw = getActiveBlackHoleEvent();
+          if (!bhRaw) return null;
+          for (let i = 0; i < N; i++) {
+            const simNow = bhRaw.startAt + ((i / N) * 0.7 + 0.15) * bhRaw.durMs;
+            const t0 = performance.now();
+            if (sampleBlackHoleEventStateInto(bhRaw, simNow, red, sampledBh, null)) {
+              const bx = vr.x + vr.w * sampledBh.nx;
+              const by = vr.y + vr.h * sampledBh.ny;
+              drawBlackHoleEvent(sampledBh, bx, by, vr, sv.ecoSky, red, dtSim);
+            }
+            times[i] = performance.now() - t0;
+          }
+        } else if (id === "ambient_meteor") {
+          for (let i = 0; i < N; i++) {
+            if (activeMeteorCount === 0) spawnAmbientMeteor(vr, true);
+            const t0 = performance.now();
+            drawMeteors(dtSim, vr, null);
+            times[i] = performance.now() - t0;
+          }
+        } else if (id === "ambient_far_ship") {
+          ship.on = true;
+          ship.t = 20;
+          ship.y = 0.28;
+          ship.dir = 1;
+          for (let i = 0; i < N; i++) {
+            if (!ship.on) {
+              ship.on = true;
+              ship.t = 15;
+            }
+            const t0 = performance.now();
+            drawFarShip(dtSim, vr, red, null);
+            times[i] = performance.now() - t0;
+          }
+        } else if (
+          id === "splitting_bolide" ||
+          id === "aurora_curtain" ||
+          id === "freighter_convoy" ||
+          id === "resonant_pulsar" ||
+          id === "supernova_remnant" ||
+          id === "eclipse_transit"
+        ) {
+          if (getActiveRareCanvasEventKind() !== id) {
+            const spec = createDefaultSpecForKind(++rareNextDebugId, id);
+            setActiveRareCanvasEvent(spec, { nowMs: performance.now(), hidden: false });
+          }
+          const baseNow = performance.now();
+          for (let i = 0; i < N; i++) {
+            const prog = 0.12 + (i / N) * 0.74;
+            const t0 = performance.now();
+            updateRareCanvasEvent(dtSim, baseNow + i * 33, red, prog);
+            drawRareCanvasEvent(ctx, vr, par.x, par.y, sv.ecoSky, red, baseNow + i * 33);
+            times[i] = performance.now() - t0;
+          }
+        } else {
+          return null;
+        }
+        const totalMs = performance.now() - tTotal0;
+        let sum = 0;
+        let max = 0;
+        for (let i = 0; i < N; i++) {
+          sum += times[i];
+          if (times[i] > max) max = times[i];
+        }
+        times.sort();
+        return {
+          event: id,
+          frames: N,
+          avgMs: Number((sum / N).toFixed(4)),
+          p95Ms: Number(times[Math.floor(N * 0.95)].toFixed(4)),
+          maxMs: Number(max.toFixed(4)),
+          totalMs: Number(totalMs.toFixed(2)),
+        };
+      });
+    }
 
     return () => {
       if (raf) cancelAnimationFrame(raf);
@@ -2886,6 +3126,23 @@ export default function SpaceCanvas({
       window.removeEventListener("scroll", onScroll, true);
       canvas.removeEventListener("pointerdown", onPointerDownCanvas);
       canvas.removeEventListener("click", onClick);
+      if (DEBUG) {
+        window.removeEventListener("dsf:debug-event", onDebugCanvasEvent);
+        registerCanvasBenchRunner(null);
+      }
+      disposeBlackHoleEventAssets();
+      setActiveRareCanvasEvent(null);
+      if (meteorSprite) {
+        meteorSprite.width = 0;
+        meteorSprite.height = 0;
+        meteorSprite = null;
+      }
+      if (farShipSprite) {
+        farShipSprite.width = 0;
+        farShipSprite.height = 0;
+        farShipSprite = null;
+      }
+      syncAmbientOffscreenReport();
       if (winEl) {
         winEl.removeEventListener("transitionrun", onTransStart);
         winEl.removeEventListener("transitionstart", onTransStart);

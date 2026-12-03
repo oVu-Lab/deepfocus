@@ -1,5 +1,6 @@
 import type { Destination } from "../data/destinations";
 import { rng } from "./bodyDraw";
+import { reportOffscreenUsage } from "./perfDebug";
 
 const TAU = Math.PI * 2;
 
@@ -2192,6 +2193,10 @@ export interface PrebakedBlackHoleEventAssets {
   doppler: HTMLCanvasElement;
   /** Pre-baked relativistic twin polar plasma jets (blitted along polar axis, zero runtime gradients) */
   jets: HTMLCanvasElement;
+  /** Pre-baked feathered Einstein ripple / shockwave ring (eliminates per-frame ctx.arc & rgba strings) */
+  rippleRing: HTMLCanvasElement;
+  /** Pre-baked photon-sphere orbital shimmer arc (eliminates per-frame live arc strokes) */
+  shimmerRing: HTMLCanvasElement;
 }
 
 const bhEventAssetCache = new Map<string, PrebakedBlackHoleEventAssets>();
@@ -2490,6 +2495,45 @@ export function getPrebakedBlackHoleEventAssets(
   }
   gj.restore();
 
+  // 6. Pre-baked feathered Einstein ripple / resonance shockwave ring (128x128)
+  const ringS = 128;
+  const rippleRing = document.createElement("canvas");
+  rippleRing.width = ringS;
+  rippleRing.height = ringS;
+  const gr = rippleRing.getContext("2d");
+  if (gr) {
+    const rc = ringS * 0.5;
+    const rg = gr.createRadialGradient(rc, rc, rc * 0.78, rc, rc, rc);
+    rg.addColorStop(0, `rgba(${rim[0]},${rim[1]},${rim[2]},0)`);
+    rg.addColorStop(0.42, `rgba(${rim[0]},${rim[1]},${rim[2]},0.22)`);
+    rg.addColorStop(0.68, `rgba(255,246,226,0.68)`);
+    rg.addColorStop(0.84, `rgba(${rim[0]},${rim[1]},${rim[2]},0.2)`);
+    rg.addColorStop(1, `rgba(${rim[0]},${rim[1]},${rim[2]},0)`);
+    gr.fillStyle = rg;
+    gr.fillRect(0, 0, ringS, ringS);
+  }
+
+  // 7. Pre-baked photon-sphere orbital shimmer arc (128x128)
+  const shimmerRing = document.createElement("canvas");
+  shimmerRing.width = ringS;
+  shimmerRing.height = ringS;
+  const gs = shimmerRing.getContext("2d");
+  if (gs) {
+    const rc = ringS * 0.5;
+    const pr = rc * 0.72;
+    gs.lineCap = "round";
+    gs.strokeStyle = `rgba(255,246,226,0.72)`;
+    gs.lineWidth = 2.4;
+    gs.beginPath();
+    gs.arc(rc, rc, pr, 0, 1.12);
+    gs.stroke();
+    gs.strokeStyle = `rgba(${rim[0]},${rim[1]},${rim[2]},0.48)`;
+    gs.lineWidth = 1.8;
+    gs.beginPath();
+    gs.arc(rc, rc, pr * 1.03, 2.7, 3.55);
+    gs.stroke();
+  }
+
   const asset: PrebakedBlackHoleEventAssets = {
     key,
     size,
@@ -2498,14 +2542,64 @@ export function getPrebakedBlackHoleEventAssets(
     diskInner,
     doppler,
     jets,
+    rippleRing,
+    shimmerRing,
   };
 
-  // Cap cache strictly at 2 entries to keep memory minimal
-  bhEventAssetCache.set(key, asset);
-  while (bhEventAssetCache.size > 2) {
-    const oldest = bhEventAssetCache.keys().next().value;
-    if (oldest !== undefined) bhEventAssetCache.delete(oldest);
-    else break;
+  // Cap cache strictly at 1 active variant to minimize GPU/RAM footprint
+  for (const [oldKey, oldAsset] of bhEventAssetCache.entries()) {
+    if (oldKey !== key) {
+      oldAsset.base.width = 0;
+      oldAsset.base.height = 0;
+      oldAsset.diskOuter.width = 0;
+      oldAsset.diskOuter.height = 0;
+      oldAsset.diskInner.width = 0;
+      oldAsset.diskInner.height = 0;
+      oldAsset.doppler.width = 0;
+      oldAsset.doppler.height = 0;
+      oldAsset.jets.width = 0;
+      oldAsset.jets.height = 0;
+      oldAsset.rippleRing.width = 0;
+      oldAsset.rippleRing.height = 0;
+      oldAsset.shimmerRing.width = 0;
+      oldAsset.shimmerRing.height = 0;
+      bhEventAssetCache.delete(oldKey);
+    }
   }
+  bhEventAssetCache.set(key, asset);
+
+  let totalCanvases = 0;
+  let totalBytes = 0;
+  for (const a of bhEventAssetCache.values()) {
+    totalCanvases += 7;
+    totalBytes += 5 * a.size * a.size * 4 + 2 * 128 * 128 * 4;
+  }
+  reportOffscreenUsage("bhEvent", totalCanvases, totalBytes);
   return asset;
+}
+
+/**
+ * Releases all pre-baked Black Hole offscreen canvases immediately when the event ends.
+ * Keeps idle offscreen memory at 0 KB and prevents leaks across repeated triggers.
+ */
+export function disposeBlackHoleEventAssets(): void {
+  if (bhEventAssetCache.size === 0) return;
+  for (const a of bhEventAssetCache.values()) {
+    a.base.width = 0;
+    a.base.height = 0;
+    a.diskOuter.width = 0;
+    a.diskOuter.height = 0;
+    a.diskInner.width = 0;
+    a.diskInner.height = 0;
+    a.doppler.width = 0;
+    a.doppler.height = 0;
+    a.jets.width = 0;
+    a.jets.height = 0;
+    a.rippleRing.width = 0;
+    a.rippleRing.height = 0;
+    a.shimmerRing.width = 0;
+    a.shimmerRing.height = 0;
+  }
+  bhEventAssetCache.clear();
+  reportOffscreenUsage("bhEvent", 0, 0);
 }

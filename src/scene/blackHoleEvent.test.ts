@@ -136,3 +136,30 @@ test("hitTestBlackHoleEvent covers outer accretion disk and sync/interact bridge
   setActiveBlackHoleInteractHandler(null);
   setActiveBlackHoleEvent(null);
 });
+
+test("setActiveBlackHoleHidden freezes elapsed timeline without catch-up jump on resume", async () => {
+  const {
+    createSampledBlackHoleEvent,
+    sampleBlackHoleEventStateInto,
+    setActiveBlackHoleHidden,
+  } = await import("./blackHoleEvent.ts");
+
+  const ev = makeTestBh({ id: 55, startAt: 1000, durMs: 20_000 });
+  setActiveBlackHoleEvent(ev);
+  const out = createSampledBlackHoleEvent();
+
+  assert.equal(sampleBlackHoleEventStateInto(ev, 5000, false, out), true);
+  assert.ok(Math.abs(out.progress - 0.2) < 1e-6);
+
+  // Tab hidden at 5000ms for 120 seconds
+  setActiveBlackHoleHidden(true, 5000);
+  assert.equal(sampleBlackHoleEventStateInto(ev, 125_000, false, out), true);
+  assert.ok(Math.abs(out.progress - 0.2) < 1e-6, "progress must freeze while hidden");
+
+  // Tab visible again at 125_000ms; 1000ms later progress advances only by 1s (0.05)
+  setActiveBlackHoleHidden(false, 125_000);
+  assert.equal(sampleBlackHoleEventStateInto(ev, 126_000, false, out), true);
+  assert.ok(Math.abs(out.progress - 0.25) < 1e-6, `expected 0.25, got ${out.progress}`);
+
+  setActiveBlackHoleEvent(null);
+});

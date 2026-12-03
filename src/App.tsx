@@ -4,6 +4,7 @@ import { AlbumPanel } from "./components/AlbumPanel";
 import { ArrivalCeremony, CabinAtmosphere, type ArrivalCeremonyData } from "./components/ArrivalCeremony";
 import { ConstellationCard } from "./components/ConstellationCard";
 import { CosmicEvents } from "./components/CosmicEvents";
+import { DebugPerfHud } from "./components/DebugPerfHud";
 import { Hud, LangSwitch, Toolbar, type PanelId } from "./components/Hud";
 import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { PhaseChronometer } from "./components/PhaseChronometer";
@@ -42,6 +43,7 @@ import { useVoyage, voyage } from "./game/voyage";
 import { CHANNEL_TEXT, UI } from "./i18n";
 import { getRitualUI } from "./ritualI18n";
 import Cockpit, { BLOOM_AT } from "./scene/Cockpit";
+import { DEBUG_EVENT, DEBUG_PERF, initDebugBridge } from "./scene/perfDebug";
 import SpaceCanvas, { type ConstellationPulseReq } from "./scene/SpaceCanvas";
 
 const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
@@ -60,9 +62,24 @@ function useReducedMotion() {
 export default function App() {
   const autostart =
     typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("autostart") === "1";
+    (new URLSearchParams(window.location.search).get("autostart") === "1" || (DEBUG && !!DEBUG_EVENT));
   const [started, setStarted] = useState(autostart);
   const [introGone, setIntroGone] = useState(autostart);
+
+  useEffect(() => {
+    if (!DEBUG) return;
+    initDebugBridge();
+  }, []);
+
+  useEffect(() => {
+    if (!DEBUG || !DEBUG_EVENT || !started) return;
+    const tId = window.setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent("dsf:debug-event", { detail: { id: DEBUG_EVENT } })
+      );
+    }, 180);
+    return () => window.clearTimeout(tId);
+  }, [started]);
   const [panel, setPanel] = useState<PanelId>(null);
   const [dnd, setDnd] = useState(false);
   const [whisper, setWhisper] = useState({ text: "", key: 0 });
@@ -773,6 +790,7 @@ export default function App() {
           <p className="mt-7 px-6 text-center text-[11px] tracking-[0.12em] text-[#6d7c8a]">{t.introHint}</p>
         </div>
       )}
+      {DEBUG_PERF && <DebugPerfHud />}
     </div>
   );
 }
