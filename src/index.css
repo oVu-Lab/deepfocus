@@ -231,8 +231,7 @@ button:disabled {
   overflow: hidden;
   border-radius: inherit;
   pointer-events: none;
-  contain: strict;
-  container-type: size;
+  contain: layout style;
   z-index: 6;
 }
 
@@ -299,11 +298,38 @@ button:disabled {
 .phenom-bolide {
   left: 0;
   top: 0;
-  height: 68px;
+  height: 92px;
   opacity: 0;
   transform-origin: 100% 50%;
   will-change: transform, opacity;
-  animation: phenom-bolide-flight var(--bol-dur, 5.6s) cubic-bezier(0.24, 0.34, 0.38, 1) forwards;
+  animation: phenom-bolide-flight var(--bol-dur, 8s) cubic-bezier(0.24, 0.34, 0.38, 1) forwards;
+}
+
+/* Subtle interactive coma lock-on ring (zero blur filter, pure transform/opacity) */
+.phenom-bolide-reticle {
+  position: absolute;
+  right: -14px;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 224, 166, 0.45);
+  opacity: 0.22;
+  transform: scale(0.86);
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease;
+}
+.phenom-bolide:hover .phenom-bolide-reticle,
+.phenom-bolide:focus-visible .phenom-bolide-reticle {
+  opacity: 0.9;
+  transform: scale(1.06) rotate(24deg);
+  border-color: rgba(255, 238, 194, 0.9);
+}
+.phenom-bolide.is-captured .phenom-bolide-reticle {
+  opacity: 0.62;
+  border-style: solid;
+  border-color: rgba(255, 236, 184, 0.78);
 }
 
 .phenom-bolide-wake {
@@ -421,7 +447,6 @@ button:disabled {
 /* 2. SOLAR-WIND AURORA CURTAIN (3 overlapping harmonic silk curtains, 0 blur filter) */
 .phenom-aurora {
   opacity: 0;
-  mix-blend-mode: screen;
   will-change: transform, opacity;
   animation: phenom-aurora-glide var(--au-dur, 20s) cubic-bezier(0.32, 0.04, 0.68, 0.96) forwards;
 }
@@ -430,6 +455,7 @@ button:disabled {
   position: absolute;
   inset: 0;
   border-radius: 50%;
+  mix-blend-mode: screen;
   pointer-events: none;
   will-change: transform, opacity;
 }
@@ -458,6 +484,7 @@ button:disabled {
   position: absolute;
   inset: 30% 6%;
   border-radius: 50%;
+  mix-blend-mode: screen;
   background:
     radial-gradient(ellipse 52% 16% at 50% 52%, var(--au-spine) 0%, transparent 72%),
     radial-gradient(1.6px 1.6px at 24% 52%, rgba(255, 255, 255, 0.85), transparent),
@@ -469,18 +496,55 @@ button:disabled {
   will-change: transform, opacity;
   animation: phenom-aurora-spine 5.4s ease-in-out infinite;
 }
+.phenom-aurora:hover .phenom-aurora-spine,
+.phenom-aurora.is-captured .phenom-aurora-spine {
+  opacity: 0.96;
+}
+
+/* Shared crisp observatory lock-on corner frame for aurora & convoy (zero blur, pure CSS gradients) */
+.phenom-lock-frame {
+  position: absolute;
+  inset: 12% 8%;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.95);
+  background:
+    linear-gradient(90deg, rgba(244, 218, 174, 0.72) 10px, transparent 10px) 0 0 / 100% 1px no-repeat,
+    linear-gradient(270deg, rgba(244, 218, 174, 0.72) 10px, transparent 10px) 100% 0 / 100% 1px no-repeat,
+    linear-gradient(90deg, rgba(244, 218, 174, 0.72) 10px, transparent 10px) 0 100% / 100% 1px no-repeat,
+    linear-gradient(270deg, rgba(244, 218, 174, 0.72) 10px, transparent 10px) 100% 100% / 100% 1px no-repeat,
+    linear-gradient(180deg, rgba(244, 218, 174, 0.72) 10px, transparent 10px) 0 0 / 1px 100% no-repeat,
+    linear-gradient(180deg, rgba(244, 218, 174, 0.72) 10px, transparent 10px) 100% 0 / 1px 100% no-repeat,
+    linear-gradient(0deg, rgba(244, 218, 174, 0.72) 10px, transparent 10px) 0 100% / 1px 100% no-repeat,
+    linear-gradient(0deg, rgba(244, 218, 174, 0.72) 10px, transparent 10px) 100% 100% / 1px 100% no-repeat;
+  transition: opacity 0.25s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.phenom-hit:hover .phenom-lock-frame,
+.phenom-hit:focus-visible .phenom-lock-frame {
+  opacity: 0.82;
+  transform: scale(1);
+}
+.phenom-hit.is-captured .phenom-lock-frame {
+  opacity: 0.42;
+  transform: scale(1);
+}
+.phenom-hit.is-captured:hover .phenom-lock-frame {
+  opacity: 0.9;
+}
+
 /* Dedicated magnetic shimmer wave on capture & repeat clicks (never overridden by spine wave) */
 .phenom-aurora-pulse {
   position: absolute;
   inset: 14% 2%;
   border-radius: 50%;
+  mix-blend-mode: screen;
   background: radial-gradient(ellipse 68% 34% at 50% 50%, rgba(232, 255, 248, 0.84) 0%, var(--au-c1) 42%, transparent 74%);
   pointer-events: none;
   will-change: transform, opacity;
   animation: phenom-aurora-click-wave 0.95s cubic-bezier(0.18, 0.82, 0.34, 1) forwards;
 }
 
-/* 3. ROGUE SINGULARITY (1:1 synced interactive hitbox paired with animated SpaceCanvas singularity) */
+/* 3. ROGUE SINGULARITY (1:1 synced full-disk interactive hitbox paired with animated SpaceCanvas singularity) */
 .blackhole-event {
   opacity: 0;
   border-radius: 50%;
@@ -495,50 +559,53 @@ button:disabled {
   --bh-accent: 152, 222, 255;
 }
 
-/* Minimal reactive observatory lock-on reticle (appears subtly on hover/focus/capture; zero flat PNG) */
+/* Reactive observatory lock-on reticle (subtle resting affordance -> crisp lock-on on hover -> gold seal on capture) */
 .blackhole-event-reticle {
   position: absolute;
-  inset: 16%;
+  inset: 23%;
   border-radius: 50%;
-  border: 1px dashed rgba(var(--bh-accent), 0.38);
-  opacity: 0;
-  transform: scale(0.92) rotate(0deg);
+  border: 1px dashed rgba(var(--bh-accent), 0.42);
+  opacity: 0.22;
+  transform: scale(0.94) rotate(0deg);
   pointer-events: none;
   transition: opacity 0.28s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease;
 }
 .blackhole-event:hover .blackhole-event-reticle,
 .blackhole-event:focus-visible .blackhole-event-reticle {
-  opacity: 0.78;
-  transform: scale(1) rotate(18deg);
-  border-color: rgba(var(--bh-accent), 0.72);
+  opacity: 0.86;
+  transform: scale(1.01) rotate(18deg);
+  border-color: rgba(var(--bh-accent), 0.82);
 }
 .blackhole-event.is-captured .blackhole-event-reticle {
-  opacity: 0.34;
-  border-color: rgba(255, 236, 188, 0.56);
+  opacity: 0.52;
+  border-color: rgba(255, 236, 188, 0.72);
 }
 .blackhole-event.is-captured:hover .blackhole-event-reticle {
-  opacity: 0.85;
-  transform: scale(1.03) rotate(28deg);
+  opacity: 0.92;
+  transform: scale(1.04) rotate(28deg);
 }
 
 .blackhole-event-pulse {
   position: absolute;
-  inset: 18%;
+  inset: 24%;
   border-radius: 50%;
-  border: 1.5px solid rgba(var(--bh-accent), 0.85);
+  border: 1.6px solid rgba(var(--bh-accent), 0.9);
   pointer-events: none;
   will-change: transform, opacity;
   animation: blackhole-click-ring 0.88s cubic-bezier(0.16, 0.84, 0.32, 1) forwards;
 }
 
 .blackhole-event-tag {
-  top: 84%;
+  top: 81%;
 }
 
 /* 4. DEEP-SPACE FREIGHTER CONVOY */
 .phenom-convoy {
-  width: 210px;
-  height: 76px;
+  width: 222px;
+  height: 88px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   opacity: 0;
   will-change: transform, opacity;
   animation: phenom-convoy-glide var(--cv-dur, 22s) linear forwards;
@@ -546,14 +613,18 @@ button:disabled {
 
 .phenom-convoy-svg {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: 210px;
+  height: 76px;
   overflow: visible;
   pointer-events: none;
   transition: opacity 0.22s ease;
 }
 .phenom-convoy.is-rev .phenom-convoy-svg {
   transform: scaleX(-1);
+}
+.cv-captured-beacon {
+  opacity: 0.72;
+  animation: phenom-strobe-blink 2.2s ease-in-out infinite;
 }
 
 .cv-strobe {
@@ -584,14 +655,35 @@ button:disabled {
 .phenom-pulsar {
   opacity: 0;
   border-radius: 50%;
-  mix-blend-mode: screen;
   will-change: transform, opacity;
   animation: phenom-pulsar-drift var(--ps-dur, 17s) ease-in-out forwards;
+}
+
+.phenom-pulsar-reticle {
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  border: 1px dashed rgba(164, 224, 255, 0.45);
+  opacity: 0.16;
+  transform: scale(0.92);
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease;
+}
+.phenom-pulsar:hover .phenom-pulsar-reticle,
+.phenom-pulsar:focus-visible .phenom-pulsar-reticle {
+  opacity: 0.84;
+  transform: scale(1.03) rotate(20deg);
+  border-color: rgba(214, 240, 255, 0.82);
+}
+.phenom-pulsar.is-captured .phenom-pulsar-reticle {
+  opacity: 0.52;
+  border-color: rgba(255, 236, 184, 0.78);
 }
 
 .phenom-pulsar-sweep {
   position: absolute;
   inset: 0;
+  mix-blend-mode: screen;
   pointer-events: none;
   will-change: transform;
   animation: phenom-pulsar-spin 6.4s linear infinite;
@@ -667,8 +759,13 @@ button:disabled {
   margin-left: -18px;
   margin-top: -18px;
   border-radius: 50%;
+  mix-blend-mode: screen;
   background: radial-gradient(circle, #ffffff 0%, rgba(128, 210, 255, 0.72) 34%, transparent 72%);
   pointer-events: none;
+  transition: transform 0.24s ease;
+}
+.phenom-pulsar:hover .phenom-pulsar-halo {
+  transform: scale(1.22);
 }
 
 .phenom-pulsar-core {
@@ -679,6 +776,7 @@ button:disabled {
   height: 24px;
   margin-left: -12px;
   margin-top: -12px;
+  mix-blend-mode: screen;
   background:
     linear-gradient(90deg, transparent 8%, rgba(255, 255, 255, 0.92) 50%, transparent 92%),
     linear-gradient(0deg, transparent 8%, rgba(255, 255, 255, 0.92) 50%, transparent 92%);
@@ -1207,9 +1305,13 @@ button:disabled {
   background: transparent;
   border-top: none;
   box-shadow: none;
+  pointer-events: none;
   transition:
     transform 1.6s ease,
     opacity 1.2s ease;
+}
+.console > svg {
+  pointer-events: none;
 }
 .app[data-dnd="true"] .console {
   transform: translateY(40px);
@@ -1222,6 +1324,7 @@ button:disabled {
   pointer-events: none;
 }
 .obj.live {
+  pointer-events: auto;
   cursor: pointer;
   transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -2389,14 +2492,14 @@ button:disabled {
     opacity: 0.98;
   }
   44% {
-    transform: translate3d(calc(var(--bol-travel, 74cqw) * 0.45), -50%, 0) scaleX(1.1);
+    transform: translate3d(calc(var(--bol-travel, 760px) * 0.45), -50%, 0) scaleX(1.1);
     opacity: 1;
   }
   78% {
     opacity: 0.88;
   }
   100% {
-    transform: translate3d(var(--bol-travel, 74cqw), -50%, 0) scaleX(0.74);
+    transform: translate3d(var(--bol-travel, 760px), -50%, 0) scaleX(0.74);
     opacity: 0;
   }
 }
@@ -2525,7 +2628,7 @@ button:disabled {
     opacity: 0.92;
   }
   52% {
-    transform: translate3d(calc(-50% + var(--au-dx, 20cqw) * 0.52), calc(-50% + var(--au-dy, 4cqh) * 0.52), 0)
+    transform: translate3d(calc(-50% + var(--au-dx, 220px) * 0.52), calc(-50% + var(--au-dy, 24px) * 0.52), 0)
       rotate(calc(var(--au-ang, -8deg) + 2.2deg)) scale(1.05, 1.02);
     opacity: 0.96;
   }
@@ -2533,7 +2636,7 @@ button:disabled {
     opacity: 0.72;
   }
   100% {
-    transform: translate3d(calc(-50% + var(--au-dx, 20cqw)), calc(-50% + var(--au-dy, 4cqh)), 0)
+    transform: translate3d(calc(-50% + var(--au-dx, 220px)), calc(-50% + var(--au-dy, 24px)), 0)
       rotate(calc(var(--au-ang, -8deg) + 4deg)) scale(1.12, 0.92);
     opacity: 0;
   }
@@ -2596,14 +2699,14 @@ button:disabled {
     opacity: 1;
   }
   50% {
-    transform: translate3d(calc(-50% + var(--bh-dx, 18cqw) * 0.5), calc(-50% + var(--bh-dy, 0cqh) * 0.5), 0) scale(1.04);
+    transform: translate3d(calc(-50% + var(--bh-dx, 180px) * 0.5), calc(-50% + var(--bh-dy, 0px) * 0.5), 0) scale(1.04);
     opacity: 1;
   }
   82% {
     opacity: 1;
   }
   100% {
-    transform: translate3d(calc(-50% + var(--bh-dx, 18cqw)), calc(-50% + var(--bh-dy, 0cqh)), 0) scale(0.9);
+    transform: translate3d(calc(-50% + var(--bh-dx, 180px)), calc(-50% + var(--bh-dy, 0px)), 0) scale(0.9);
     opacity: 0;
   }
 }
@@ -2686,7 +2789,7 @@ button:disabled {
     opacity: 0.96;
   }
   100% {
-    transform: translate3d(calc(-50% + var(--cv-dx, 62cqw)), calc(-50% + var(--cv-dy, 2cqh)), 0)
+    transform: translate3d(calc(-50% + var(--cv-dx, 680px)), calc(-50% + var(--cv-dy, 12px)), 0)
       scale(var(--cv-scale, 1));
     opacity: 0;
   }
@@ -2746,7 +2849,7 @@ button:disabled {
     opacity: 0.94;
   }
   100% {
-    transform: translate3d(calc(-50% + var(--ps-dx, 14cqw)), calc(-50% + var(--ps-dy, 3cqh)), 0)
+    transform: translate3d(calc(-50% + var(--ps-dx, 160px)), calc(-50% + var(--ps-dy, 18px)), 0)
       rotate(calc(var(--ps-tilt, -16deg) + 8deg)) scale(0.92);
     opacity: 0;
   }

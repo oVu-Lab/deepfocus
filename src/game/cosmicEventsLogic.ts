@@ -168,7 +168,7 @@ export function computeBolideSpec(
     angle,
     travel: rand(rng, 64, 80),
     length: rand(rng, 200, 268),
-    dur: rand(rng, 5.4, 6.6),
+    dur: rand(rng, 7.4, 9.0),
     paletteIndex: Math.floor(rng() * Math.max(1, paletteCount)) % Math.max(1, paletteCount),
   };
 }
@@ -297,4 +297,21 @@ export function computePhenomenonDewGain(
   const def = typeof idOrDef === "string" ? getPhenomenon(idOrDef) : idOrDef;
   if (mode === "sighted") return def.dewPassive;
   return alreadySightedInInstance ? Math.max(1, def.dewCapture - def.dewPassive) : def.dewCapture;
+}
+
+/**
+ * Converts a percentage displacement (e.g. `18` for 18% of window width) into a crisp CSS pixel value
+ * so GPU-composited `@keyframes` transforms never rely on container-query units (`cqw`/`cqh`).
+ */
+export function resolveViewportPixels(pct: number, axisSizePx: number): number {
+  const safeSize = Number.isFinite(axisSizePx) && axisSizePx > 0 ? axisSizePx : 0;
+  return Math.round(((pct / 100) * safeSize) * 10) / 10;
+}
+
+/**
+ * Computes the circular interactive hitbox diameter for the rogue singularity so the full
+ * glowing accretion disk and Einstein corona are clickable without falling through to constellations.
+ */
+export function computeSingularityHitboxSize(radiusPx: number): number {
+  return Math.max(120, Math.round(radiusPx * 4.5));
 }

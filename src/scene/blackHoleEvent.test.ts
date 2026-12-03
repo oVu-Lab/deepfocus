@@ -97,3 +97,42 @@ test("deflectStarAroundLens bends and magnifies nearby stars while leaving dista
   assert.equal(out.y, 500);
   assert.equal(out.boost, 1);
 });
+
+test("hitTestBlackHoleEvent covers outer accretion disk and sync/interact bridge fires cleanly", async () => {
+  const {
+    hitTestBlackHoleEvent,
+    setActiveBlackHoleInteractHandler,
+    syncActiveBlackHoleStart,
+    triggerActiveBlackHoleInteraction,
+  } = await import("./blackHoleEvent.ts");
+
+  const centerHit = hitTestBlackHoleEvent(400, 220, 400, 220, 56);
+  assert.equal(centerHit.hit, true);
+  assert.equal(centerHit.normDx, 0);
+  assert.equal(centerHit.normDy, 0);
+
+  // Outer glowing accretion disk wing (~2.0x radiusPx away) must still register as a hit
+  const diskWingHit = hitTestBlackHoleEvent(400 + 112, 220, 400, 220, 56);
+  assert.equal(diskWingHit.hit, true);
+  assert.ok(diskWingHit.normDx > 0.7 && diskWingHit.normDx <= 1);
+
+  // Far away misses cleanly
+  const miss = hitTestBlackHoleEvent(400 + 200, 220, 400, 220, 56);
+  assert.equal(miss.hit, false);
+
+  const ev = makeTestBh({ id: 99, startAt: 1000 });
+  setActiveBlackHoleEvent(ev);
+  syncActiveBlackHoleStart(99, 1420);
+  assert.equal(getActiveBlackHoleEvent()?.startAt, 1420);
+
+  let received: [number, number, number] | null = null;
+  setActiveBlackHoleInteractHandler((id, x, y) => {
+    received = [id, x, y];
+  });
+  assert.equal(triggerActiveBlackHoleInteraction(98, 10, 20), false);
+  assert.equal(triggerActiveBlackHoleInteraction(99, 412, 228), true);
+  assert.deepEqual(received, [99, 412, 228]);
+
+  setActiveBlackHoleInteractHandler(null);
+  setActiveBlackHoleEvent(null);
+});

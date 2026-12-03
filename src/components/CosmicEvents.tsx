@@ -1,10 +1,12 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type MouseEvent,
   type PointerEvent,
+  type RefObject,
 } from "react";
 import { audio } from "../audio/engine";
 import type { SectorId } from "../data/destinations";
@@ -15,10 +17,12 @@ import {
   computeBolideSpec,
   computeConvoySpec,
   computePulsarSpec,
+  computeSingularityHitboxSize,
   computeSingularitySpec,
   evaluateCaptureInteraction,
   pickWeightedPhenomenon,
   resolvePhenomenonSpawn,
+  resolveViewportPixels,
   type InstanceInteractionFlags,
 } from "../game/cosmicEventsLogic";
 import type { Lang } from "../i18n";
@@ -26,6 +30,8 @@ import {
   markActiveBlackHoleCaptured,
   setActiveBlackHoleEvent,
   setActiveBlackHoleHover,
+  setActiveBlackHoleInteractHandler,
+  syncActiveBlackHoleStart,
   triggerActiveBlackHolePulse,
   type ActiveBlackHoleEvent,
 } from "../scene/blackHoleEvent";
@@ -39,6 +45,7 @@ export interface PhenomenonRewardFeedback {
 }
 
 interface Props {
+  windowRef?: RefObject<HTMLDivElement | null>;
   active: boolean;
   reduced: boolean;
   ecoSky?: boolean;
@@ -288,7 +295,7 @@ function makeSingularity(
     startY: spec.startY * 100,
     dx: (spec.endX - spec.startX) * 100,
     dy: (spec.endY - spec.startY) * 100,
-    sizePx: Math.round(spec.radiusPx * 3.3),
+    sizePx: computeSingularityHitboxSize(spec.radiusPx),
     dur: spec.durSec,
     palette: spec.palette,
   };
@@ -320,6 +327,7 @@ function makePulsar(reduced: boolean): PulsarInstance {
  * 严格零性能增加：空闲期返回 null（0 DOM 节点、0 命中区、0 rAF）；活跃期全部采用 GPU 合成层 transform/opacity 与预烘焙离屏资产。
  */
 export function CosmicEvents({
+  windowRef,
   active,
   reduced,
   ecoSky = false,
@@ -335,6 +343,7 @@ export function CosmicEvents({
   const [pulseSeq, setPulseSeq] = useState<number>(0);
   const [burst, setBurst] = useState<CaptureBurst | null>(null);
   const [banner, setBanner] = useState<CaptureBanner | null>(null);
+  const [layerSize, setLayerSize] = useState<{ w: number; h: number }>({ w: 1200, h: 600 });
 
   const layerRef = useRef<HTMLDivElement>(null);
   const rewardCbRef = useRef(onPhenomenonReward);
@@ -352,6 +361,20 @@ export function CosmicEvents({
   const reducedRef = useRef(reduced);
   reducedRef.current = reduced;
 
+  const measureViewport = () => {
+    const el = windowRef?.current ?? layerRef.current?.parentElement ?? layerRef.current;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        return { w: r.width, h: r.height };
+      }
+    }
+    return {
+      w: typeof window !== "undefined" ? Math.max(320, window.innerWidth - 20) : 1200,
+      h: typeof window !== "undefined" ? Math.max(240, window.innerHeight * 0.68) : 600,
+    };
+  };
+
   // Per-instance sighting / capture / resonance state (prevents duplicate rewards without extra re-renders)
   const instanceFlagsRef = useRef<InstanceInteractionFlags>({
     id: 0,
@@ -360,14 +383,17 @@ export function CosmicEvents({
     lastPulseAt: 0,
   });
   const lastKindRef = useRef<PhenomenonId | null>(null);
-  const lastPointerDownAtRef = useRef<number>(0);
+  const suppressNextClickRef = useRef<boolean>(false);
   const bannerTimerRef = useRef<number>(0);
   const burstTimerRef = useRef<number>(0);
+  const activeEventRef = useRef<ActivePhenomenon | null>(null);
+  activeEventRef.current = event;
 
   useEffect(() => {
     if (!active || warping) {
       setEvent(null);
       setActiveBlackHoleEvent(null);
+      setActiveBlackHoleInteractHandler(null);
       return;
     }
 
@@ -441,6 +467,8 @@ export function CosmicEvents({
         captured: false,
         lastPulseAt: 0,
       };
+      suppressNextClickRef.current = false;
+      setLayerSize(measureViewport());
       setCapturedId(null);
       setPulseSeq(0);
       setEvent(inst);
@@ -503,9 +531,36 @@ export function CosmicEvents({
     () => () => {
       window.clearTimeout(bannerTimerRef.current);
       window.clearTimeout(burstTimerRef.current);
+      setActiveBlackHoleInteractHandler(null);
     },
     []
   );
+
+  // Keep viewport pixel trajectories exact if window resizes while an event is mounted (0 listeners when idle)
+  useEffect(() => {
+    if (!event) return;
+    const onResize = () => setLayerSize(measureViewport());
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => window.removeEventListener("resize", onResize);
+  }, [event?.instanceId]);
+
+  // Align SpaceCanvas black-hole clock with the exact commit frame of the DOM button and bind canvas hit fallback
+  useLayoutEffect(() => {
+    if (!event || event.kind !== "singularity_lens") {
+      setActiveBlackHoleInteractHandler(null);
+      return;
+    }
+    syncActiveBlackHoleStart(event.instanceId, performance.now());
+    setActiveBlackHoleInteractHandler((id, clientX, clientY) => {
+      const cur = activeEventRef.current;
+      if (cur && cur.kind === "singularity_lens" && cur.instanceId === id) {
+        triggerInteractionRef.current(cur, clientX, clientY);
+      }
+    });
+    return () => {
+      setActiveBlackHoleInteractHandler(null);
+    };
+  }, [event?.instanceId, event?.kind]);
 
   const spawnReticleBurst = (ev: ActivePhenomenon, clientX: number, clientY: number, subtle: boolean) => {
     const layerRect = layerRef.current?.getBoundingClientRect();
@@ -586,13 +641,16 @@ export function CosmicEvents({
     }
   };
 
+  const triggerInteractionRef = useRef(triggerInteraction);
+  triggerInteractionRef.current = triggerInteraction;
+
   /**
    * Instant zero-miss capture on pointerdown (moving cosmic targets never drop clicks between down/up).
    */
   const handlePointerDown = (ev: ActivePhenomenon, e: PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.stopPropagation();
-    lastPointerDownAtRef.current = performance.now();
+    suppressNextClickRef.current = true;
     triggerInteraction(ev, e.clientX, e.clientY);
   };
 
@@ -601,7 +659,11 @@ export function CosmicEvents({
    */
   const handleClick = (ev: ActivePhenomenon, e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    if (e.detail > 0 && performance.now() - lastPointerDownAtRef.current < 450) return;
+    if (e.detail > 0 && suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    suppressNextClickRef.current = false;
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = e.clientX > 0 || e.clientY > 0 ? e.clientX : rect.left + rect.width * 0.5;
     const cy = e.clientX > 0 || e.clientY > 0 ? e.clientY : rect.top + rect.height * 0.5;
@@ -614,8 +676,8 @@ export function CosmicEvents({
   ) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const normDx = ((e.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.5));
-    const normDy = ((e.clientY - (rect.top + rect.height * 0.5)) / (rect.height * 0.5));
+    const normDx = (e.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.5);
+    const normDy = (e.clientY - (rect.top + rect.height * 0.5)) / (rect.height * 0.5);
     setActiveBlackHoleHover(instanceId, true, normDx, normDy);
   };
 
@@ -640,7 +702,7 @@ export function CosmicEvents({
               left: `${event.startX}%`,
               top: `${event.startY}%`,
               "--bol-ang": `${event.angle}deg`,
-              "--bol-travel": `${event.travel}cqw`,
+              "--bol-travel": `${resolveViewportPixels(event.travel, layerSize.w)}px`,
               "--bol-len": `${event.length}px`,
               "--bol-dur": `${event.dur}s`,
             } as CSSProperties
@@ -686,6 +748,7 @@ export function CosmicEvents({
           >
             <span className="phenom-bolide-wake" aria-hidden="true" />
             <span className="phenom-bolide-body" aria-hidden="true" />
+            <span className="phenom-bolide-reticle" aria-hidden="true" />
             <span className="phenom-bolide-flare" aria-hidden="true" />
             {pulseSeq > 0 && (
               <span
@@ -718,8 +781,8 @@ export function CosmicEvents({
               width: `${event.width}px`,
               height: `${event.height}px`,
               "--au-ang": `${event.angle}deg`,
-              "--au-dx": `${event.dx}cqw`,
-              "--au-dy": `${event.dy}cqh`,
+              "--au-dx": `${resolveViewportPixels(event.dx, layerSize.w)}px`,
+              "--au-dy": `${resolveViewportPixels(event.dy, layerSize.h)}px`,
               "--au-dur": `${event.dur}s`,
               "--au-c1": event.c1,
               "--au-c2": event.c2,
@@ -732,6 +795,7 @@ export function CosmicEvents({
           <span className="phenom-aurora-sheet sheet-b" aria-hidden="true" />
           <span className="phenom-aurora-sheet sheet-c" aria-hidden="true" />
           <span className="phenom-aurora-spine" aria-hidden="true" />
+          <span className="phenom-lock-frame" aria-hidden="true" />
           {pulseSeq > 0 && (
             <span
               key={`au-pulse-${pulseSeq}`}
@@ -766,8 +830,8 @@ export function CosmicEvents({
               top: `${event.startY}%`,
               width: `${event.sizePx}px`,
               height: `${event.sizePx}px`,
-              "--bh-dx": `${event.dx}cqw`,
-              "--bh-dy": `${event.dy}cqh`,
+              "--bh-dx": `${resolveViewportPixels(event.dx, layerSize.w)}px`,
+              "--bh-dy": `${resolveViewportPixels(event.dy, layerSize.h)}px`,
               "--bh-dur": `${event.dur}s`,
             } as CSSProperties
           }
@@ -801,13 +865,14 @@ export function CosmicEvents({
             {
               left: `${event.startX}%`,
               top: `${event.startY}%`,
-              "--cv-dx": `${event.dx}cqw`,
-              "--cv-dy": `${event.dy}cqh`,
+              "--cv-dx": `${resolveViewportPixels(event.dx, layerSize.w)}px`,
+              "--cv-dy": `${resolveViewportPixels(event.dy, layerSize.h)}px`,
               "--cv-dur": `${event.dur}s`,
               "--cv-scale": event.scale,
             } as CSSProperties
           }
         >
+          <span className="phenom-lock-frame" aria-hidden="true" />
           <svg
             className="phenom-convoy-svg"
             viewBox="0 0 210 76"
@@ -859,6 +924,9 @@ export function CosmicEvents({
               {/* Navigation beacons & Morse salute bridge lamp (re-triggers on repeat hails) */}
               <circle className="cv-strobe strobe-b" cx="66" cy="11.6" r="2.1" fill="#f7c06c" />
               <circle className="cv-strobe strobe-a" cx="117" cy="11.6" r="1.5" fill="#7be6d0" />
+              {isCaptured && (
+                <circle className="cv-captured-beacon" cx="101" cy="7.4" r="3.4" fill="#ffe6a8" />
+              )}
               {pulseSeq > 0 && (
                 <g key={`cv-salute-${pulseSeq}`}>
                   <circle
@@ -911,13 +979,14 @@ export function CosmicEvents({
               top: `${event.startY}%`,
               width: `${event.sizePx}px`,
               height: `${event.sizePx}px`,
-              "--ps-dx": `${event.dx}cqw`,
-              "--ps-dy": `${event.dy}cqh`,
+              "--ps-dx": `${resolveViewportPixels(event.dx, layerSize.w)}px`,
+              "--ps-dy": `${resolveViewportPixels(event.dy, layerSize.h)}px`,
               "--ps-tilt": `${event.tilt}deg`,
               "--ps-dur": `${event.dur}s`,
             } as CSSProperties
           }
         >
+          <span className="phenom-pulsar-reticle" aria-hidden="true" />
           <span className="phenom-pulsar-ring ring-1" aria-hidden="true" />
           <span className="phenom-pulsar-ring ring-2" aria-hidden="true" />
           {pulseSeq > 0 && (

@@ -66,9 +66,32 @@ export interface SampledBlackHoleEvent {
 }
 
 let activeEvent: ActiveBlackHoleEvent | null = null;
+let activeInteractHandler: ((id: number, clientX: number, clientY: number) => void) | null = null;
 
 export function setActiveBlackHoleEvent(ev: ActiveBlackHoleEvent | null): void {
   activeEvent = ev;
+}
+
+export function syncActiveBlackHoleStart(id: number, startAtMs = performance.now()): void {
+  if (activeEvent && activeEvent.id === id) {
+    activeEvent.startAt = startAtMs;
+  }
+}
+
+export function setActiveBlackHoleInteractHandler(
+  handler: ((id: number, clientX: number, clientY: number) => void) | null
+): void {
+  activeInteractHandler = handler;
+}
+
+export function triggerActiveBlackHoleInteraction(
+  id: number,
+  clientX: number,
+  clientY: number
+): boolean {
+  if (!activeEvent || activeEvent.id !== id || !activeInteractHandler) return false;
+  activeInteractHandler(id, clientX, clientY);
+  return true;
 }
 
 export function markActiveBlackHoleCaptured(id: number, nowMs = performance.now()): void {
@@ -107,6 +130,30 @@ export function setActiveBlackHoleHover(
 
 export function getActiveBlackHoleEvent(): ActiveBlackHoleEvent | null {
   return activeEvent;
+}
+
+/**
+ * Pure screen-space hit test for the active black hole event, covering the event horizon,
+ * glowing accretion disk wings, and Einstein lensing corona (2.35x effective radius).
+ */
+export function hitTestBlackHoleEvent(
+  px: number,
+  py: number,
+  bhX: number,
+  bhY: number,
+  radiusPx: number
+): { hit: boolean; normDx: number; normDy: number } {
+  const hitR = Math.max(48, radiusPx * 2.35);
+  const dx = px - bhX;
+  const dy = py - bhY;
+  if (dx * dx + dy * dy > hitR * hitR) {
+    return { hit: false, normDx: 0, normDy: 0 };
+  }
+  return {
+    hit: true,
+    normDx: Math.max(-1, Math.min(1, dx / hitR)),
+    normDy: Math.max(-1, Math.min(1, dy / hitR)),
+  };
 }
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);

@@ -109,7 +109,7 @@ export function Hud({
 
   return (
     <div
-      className={`hud-text pointer-events-none absolute inset-x-0 bottom-[56px] flex flex-col items-center px-3 text-center transition-opacity duration-700 max-[700px]:bottom-[50px] ${
+      className={`hud-text pointer-events-none absolute inset-x-0 bottom-[56px] z-10 flex flex-col items-center px-3 text-center transition-opacity duration-700 max-[700px]:bottom-[50px] ${
         ceremonyOpen ? "opacity-0" : cruising && !dnd ? "hud-cruise-calm" : "opacity-100"
       }`}
       aria-hidden={ceremonyOpen}

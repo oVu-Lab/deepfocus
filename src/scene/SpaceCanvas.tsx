@@ -17,7 +17,10 @@ import { UI } from "../i18n";
 import {
   deflectStarAroundLens,
   getActiveBlackHoleEvent,
+  hitTestBlackHoleEvent,
   sampleBlackHoleEventState,
+  setActiveBlackHoleHover,
+  triggerActiveBlackHoleInteraction,
   type SampledBlackHoleEvent,
 } from "./blackHoleEvent";
 import { drawRock, drawSphere, makeRocks, rng } from "./bodyDraw";
@@ -1630,6 +1633,12 @@ export default function SpaceCanvas({
     let bhHoverBlend = 0;
     let bhLeanX = 0;
     let bhLeanY = 0;
+    let liveBhId = 0;
+    let liveBhX = 0;
+    let liveBhY = 0;
+    let liveBhR = 0;
+    let canvasBhHoveredId = 0;
+    let suppressNextCanvasClick = false;
 
     const drawBlackHoleEvent = (
       bh: SampledBlackHoleEvent,
@@ -2555,12 +2564,19 @@ export default function SpaceCanvas({
       const bhY = bhState ? vr.y + vr.h * bhState.ny : 0;
 
       drawStars(vr, !clipped, bhState, bhX, bhY);
-      if (bhState) {
+      if (bhState && bhRawEarly) {
+        liveBhId = bhRawEarly.id;
+        liveBhX = bhX;
+        liveBhY = bhY;
+        liveBhR = bhState.radiusPx;
         drawBlackHoleEvent(bhState, bhX, bhY, sv.ecoSky, red, dt);
-      } else if (bhHoverBlend > 0) {
-        bhHoverBlend = 0;
-        bhLeanX = 0;
-        bhLeanY = 0;
+      } else {
+        liveBhId = 0;
+        if (bhHoverBlend > 0) {
+          bhHoverBlend = 0;
+          bhLeanX = 0;
+          bhLeanY = 0;
+        }
       }
       drawDust(vr);
       drawFarShip(dt, vr);
@@ -2739,11 +2755,32 @@ export default function SpaceCanvas({
 
       if (ev.target !== canvas) {
         hoveredChartIdx = -1;
+        if (canvasBhHoveredId) {
+          canvasBhHoveredId = 0;
+        }
         if (hoverHit) {
           hoverHit = false;
           canvas.style.cursor = "default";
         }
         return;
+      }
+
+      if (liveBhId > 0) {
+        const bhHit = hitTestBlackHoleEvent(ev.clientX, ev.clientY, liveBhX, liveBhY, liveBhR);
+        if (bhHit.hit) {
+          hoveredChartIdx = -1;
+          canvasBhHoveredId = liveBhId;
+          setActiveBlackHoleHover(liveBhId, true, bhHit.normDx, bhHit.normDy);
+          if (!hoverHit) {
+            hoverHit = true;
+            canvas.style.cursor = "pointer";
+          }
+          return;
+        }
+      }
+      if (canvasBhHoveredId) {
+        setActiveBlackHoleHover(canvasBhHoveredId, false);
+        canvasBhHoveredId = 0;
       }
 
       const h = findHit(ev.clientX, ev.clientY);
@@ -2768,6 +2805,10 @@ export default function SpaceCanvas({
       par.tx = 0;
       par.ty = 0;
       hoveredChartIdx = -1;
+      if (canvasBhHoveredId) {
+        setActiveBlackHoleHover(canvasBhHoveredId, false);
+        canvasBhHoveredId = 0;
+      }
     };
     const onWheel = (ev: WheelEvent) => {
       const scale = ev.deltaMode === 1 ? 24 : ev.deltaMode === 2 ? Math.max(200, H) : 1;
@@ -2787,7 +2828,27 @@ export default function SpaceCanvas({
         }
       }
     };
+    const onPointerDownCanvas = (ev: PointerEvent) => {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      if (liveBhId > 0) {
+        const bhHit = hitTestBlackHoleEvent(ev.clientX, ev.clientY, liveBhX, liveBhY, liveBhR);
+        if (bhHit.hit && triggerActiveBlackHoleInteraction(liveBhId, ev.clientX, ev.clientY)) {
+          suppressNextCanvasClick = true;
+        }
+      }
+    };
     const onClick = (ev: MouseEvent) => {
+      if (suppressNextCanvasClick) {
+        suppressNextCanvasClick = false;
+        return;
+      }
+      if (liveBhId > 0) {
+        const bhHit = hitTestBlackHoleEvent(ev.clientX, ev.clientY, liveBhX, liveBhY, liveBhR);
+        if (bhHit.hit && triggerActiveBlackHoleInteraction(liveBhId, ev.clientX, ev.clientY)) {
+          return;
+        }
+      }
+
       const h = findHit(ev.clientX, ev.clientY);
       if (h) {
         if (h.kind === "rock") {
@@ -2812,6 +2873,7 @@ export default function SpaceCanvas({
     document.documentElement.addEventListener("pointerleave", onLeave, { passive: true });
     window.addEventListener("wheel", onWheel, { passive: true });
     window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    canvas.addEventListener("pointerdown", onPointerDownCanvas);
     canvas.addEventListener("click", onClick);
 
     return () => {
@@ -2822,6 +2884,7 @@ export default function SpaceCanvas({
       document.documentElement.removeEventListener("pointerleave", onLeave);
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("scroll", onScroll, true);
+      canvas.removeEventListener("pointerdown", onPointerDownCanvas);
       canvas.removeEventListener("click", onClick);
       if (winEl) {
         winEl.removeEventListener("transitionrun", onTransStart);

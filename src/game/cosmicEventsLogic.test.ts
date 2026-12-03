@@ -81,3 +81,14 @@ test("geometry specs stay cleanly inside viewport bounds under normal and reduce
   const pulsar = computePulsarSpec(false, rng);
   assert.ok(pulsar.sizePx >= 156 && pulsar.sizePx <= 192);
 });
+
+test("resolveViewportPixels and computeSingularityHitboxSize compute crisp GPU pixel values", async () => {
+  const { computeSingularityHitboxSize, resolveViewportPixels } = await import("./cosmicEventsLogic.ts");
+  assert.equal(resolveViewportPixels(50, 1200), 600);
+  assert.equal(resolveViewportPixels(-15.5, 1000), -155);
+  assert.equal(resolveViewportPixels(20, 0), 0);
+  assert.equal(resolveViewportPixels(20, Number.NaN), 0);
+
+  assert.equal(computeSingularityHitboxSize(56), 252);
+  assert.equal(computeSingularityHitboxSize(10), 120);
+});

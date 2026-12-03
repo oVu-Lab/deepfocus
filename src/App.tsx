@@ -576,6 +576,7 @@ export default function App() {
         <div ref={windowRef} className="scene-window">
           <CabinAtmosphere active={started} dnd={dnd} reduced={reduced} />
           <CosmicEvents
+            windowRef={windowRef}
             active={started}
             reduced={reduced}
             ecoSky={ecoSky}
