@@ -6,7 +6,9 @@ export const RARE_FIRST_MIN_MS = 5 * 60 * 1000;
 export const RARE_FIRST_MAX_MS = 12 * 60 * 1000; // ~8.5 min first appearance
 export const RARE_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes cooldown after completion
 export const RARE_MAX_DT_SEC = 0.05; // 50 ms frame step ceiling
-export const SLOW_EVENT_STEP_SEC = 1 / 18; // 18 fps internal logic step for slow cinematic events
+export const FIXED_LOGIC_STEP_SEC = 1 / 30; // 30 Hz fixed-timestep logic simulation (interpolated at 60/90/120/144Hz)
+export const SLOW_EVENT_STEP_SEC = 1 / 20; // 20 Hz slow-varying internal state step (interpolated smoothly)
+export const MIN_BRIGHTNESS_PERIOD_SEC = 2.0; // Hard constraint: no brightness modulation faster than 2s cycle
 
 export function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
@@ -32,21 +34,23 @@ export function smootherstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Quiet cinematic opacity envelope:
+ * Quiet cinematic opacity envelope with guaranteed fade-out >= 1.5x fade-in:
  * - [0, omenEnd]: subtle pre-omen glimmer (0 -> omenLevel)
  * - [omenEnd, fadeInEnd]: calm easeInOutSine rise (omenLevel -> 1)
  * - [fadeInEnd, fadeOutStart]: steady calm peak (1)
- * - [fadeOutStart, 1]: longer lingering afterglow (1 -> 0 via smootherstep)
+ * - [fadeOutStart, 1]: longer lingering afterglow (1 -> 0 via smootherstep), always >= 1.5x fadeInEnd
  */
 export function cinematicEnvelope(
   progress: number,
-  omenEnd = 0.1,
-  fadeInEnd = 0.24,
-  fadeOutStart = 0.68,
-  omenLevel = 0.14
+  omenEnd = 0.09,
+  fadeInEnd = 0.21,
+  fadeOutStart = 0.64,
+  omenLevel = 0.13
 ): number {
   const p = clamp01(progress);
   if (p <= 0 || p >= 1) return 0;
+  // Enforce fade-out duration >= 1.5 * fade-in duration defensively
+  const safeFadeOutStart = Math.min(fadeOutStart, Math.max(fadeInEnd + 0.02, 1 - fadeInEnd * 1.5));
   if (p < omenEnd) {
     return omenLevel * smootherstep(0, omenEnd, p);
   }
@@ -54,18 +58,113 @@ export function cinematicEnvelope(
     const k = (p - omenEnd) / Math.max(0.001, fadeInEnd - omenEnd);
     return omenLevel + (1 - omenLevel) * easeInOutSine(k);
   }
-  if (p <= fadeOutStart) {
+  if (p <= safeFadeOutStart) {
     return 1;
   }
-  return 1 - smootherstep(fadeOutStart, 1, p);
+  return 1 - smootherstep(safeFadeOutStart, 1, p);
 }
 
 /**
  * Gentle static fade envelope for prefers-reduced-motion mode:
- * lower peak brightness and slow symmetric-plus-tail fade.
+ * lower peak brightness and slow entry with >= 1.5x lingering tail fade.
  */
 export function reducedMotionEnvelope(progress: number): number {
-  return cinematicEnvelope(progress, 0.12, 0.28, 0.62, 0.1) * 0.62;
+  return cinematicEnvelope(progress, 0.1, 0.22, 0.62, 0.09) * 0.58;
+}
+
+/**
+ * Exponentially smoothed, 50ms-capped delta-time filter.
+ * Absorbs micro-jitter across 60/90/120/144Hz displays and prevents spikes on tab resume.
+ */
+export interface DtSmoother {
+  smoothedDt: number;
+  initialized: boolean;
+}
+
+export function createDtSmoother(initialDt = 1 / 60): DtSmoother {
+  return { smoothedDt: initialDt, initialized: false };
+}
+
+export function resetDtSmoother(s: DtSmoother, initialDt = 1 / 60): void {
+  s.smoothedDt = initialDt;
+  s.initialized = false;
+}
+
+export function stepDtSmoother(s: DtSmoother, rawDtSec: number, alpha = 0.28): number {
+  const capped = capFrameDt(rawDtSec);
+  if (capped <= 0) return 0;
+  if (!s.initialized) {
+    s.smoothedDt = capped;
+    s.initialized = true;
+    return capped;
+  }
+  s.smoothedDt = s.smoothedDt + (capped - s.smoothedDt) * alpha;
+  return s.smoothedDt > RARE_MAX_DT_SEC ? RARE_MAX_DT_SEC : s.smoothedDt;
+}
+
+/**
+ * Organic calm oscillation helper strictly respecting MIN_BRIGHTNESS_PERIOD_SEC (>= 2s).
+ * Returns a smooth [0, 1] value with phase offset so multiple layers never move in robotic lockstep.
+ */
+export function calmOsc01(timeSec: number, periodSec: number, phaseRad = 0): number {
+  const safePeriod = periodSec < MIN_BRIGHTNESS_PERIOD_SEC ? MIN_BRIGHTNESS_PERIOD_SEC : periodSec;
+  const ang = (timeSec * Math.PI * 2) / safePeriod + phaseRad;
+  return 0.5 + 0.5 * Math.sin(ang);
+}
+
+/**
+ * Surrounding background star perturbation descriptor (zero-allocation struct updated by active event).
+ * Lets nearby stars gently dim under eclipse/aurora veils or softly shimmer near shock fronts.
+ */
+export interface RareStarPerturb {
+  active: boolean;
+  cx: number;
+  cy: number;
+  radius: number;
+  /** Positive boosts nearby star alpha softly (shimmer); negative gently dims (occultation/veil) */
+  strength: number;
+  /** Optional subtle ring modulation (0 = solid disc falloff, >0 = ring emphasis) */
+  ringFrac: number;
+}
+
+export function createRareStarPerturb(): RareStarPerturb {
+  return {
+    active: false,
+    cx: 0,
+    cy: 0,
+    radius: 0,
+    strength: 0,
+    ringFrac: 0,
+  };
+}
+
+/**
+ * Evaluates subtle alpha multiplier for a background star near an active rare cosmic event.
+ * Pure scalar math (zero allocations, early AABB reject).
+ */
+export function modulateStarAlphaNearEvent(
+  starX: number,
+  starY: number,
+  p: RareStarPerturb
+): number {
+  if (!p.active || p.radius <= 1 || Math.abs(p.strength) < 0.004) return 1;
+  const dx = starX - p.cx;
+  const dy = starY - p.cy;
+  const r = p.radius;
+  if (dx > r || dx < -r || dy > r || dy < -r) return 1;
+  const d2 = dx * dx + dy * dy;
+  if (d2 >= r * r) return 1;
+  const u = Math.sqrt(d2) / r; // 0 at center .. 1 at outer rim
+  let weight: number;
+  if (p.ringFrac > 0.01) {
+    const band = Math.abs(u - p.ringFrac) / Math.max(0.18, 1 - p.ringFrac);
+    weight = band >= 1 ? 0 : (1 - band) * (1 - band);
+  } else {
+    const inv = 1 - u;
+    weight = inv * inv * (3 - 2 * inv);
+  }
+  const mult = 1 + p.strength * weight;
+  return mult < 0.25 ? 0.25 : mult > 1.32 ? 1.32 : mult;
 }
 
 export interface ScheduleContext {

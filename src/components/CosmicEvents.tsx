@@ -34,11 +34,13 @@ import {
 } from "../scene/blackHoleEvent";
 import {
   disposeBlackHoleEventAssets,
+  prebakeBlackHoleEventAssetsIdle,
   type BlackHoleEventPalette,
 } from "../scene/exoticDraw";
 import { getDebugContinuous, setDebugDomEvent } from "../scene/perfDebug";
 import {
   createDefaultSpecForKind,
+  prebakeRareCanvasEventIdle,
   pulseRareCanvasEvent,
   setActiveRareCanvasEvent,
   setRareCanvasEventHover,
@@ -239,7 +241,9 @@ export function CosmicEvents({
     let clearTimer = 0;
     let disposed = false;
 
+    let prebakeTimer = 0;
     const clearCurrent = () => {
+      window.clearTimeout(prebakeTimer);
       window.clearTimeout(sightTimer);
       window.clearTimeout(clearTimer);
       setActiveBlackHoleEvent(null);
@@ -250,6 +254,7 @@ export function CosmicEvents({
     const scheduleNext = (isFirst: boolean, overrideMs?: number) => {
       if (disposed || document.hidden) return;
       window.clearTimeout(spawnTimer);
+      window.clearTimeout(prebakeTimer);
       const snap = voyage.getSnap();
       const remSec = snap.remainingMs / 1000;
       const elapsedSec = Math.max(0, (snap.durationMs - snap.remainingMs) / 1000);
@@ -261,6 +266,31 @@ export function CosmicEvents({
           elapsedSec,
           isFirst,
         });
+
+      // Pre-select upcoming event so we can incrementally bake its sprites in browser idle time ~10s before spawn
+      const willBeBonus = !reducedRef.current && Math.random() < 0.16;
+      const upcomingBonus: CanvasRareEventKind =
+        Math.random() < 0.5 ? "supernova_remnant" : "eclipse_transit";
+      const upcomingPhenom: PhenomenonId = pickWeightedPhenomenon(
+        sectorRef.current,
+        currentDestIdRef.current,
+        lastKindRef.current
+      );
+
+      if (delay > 14_000) {
+        prebakeTimer = window.setTimeout(() => {
+          if (disposed || document.hidden || activeEventRef.current !== null) return;
+          const dprNow = Math.min(2, window.devicePixelRatio || 1);
+          const ecoNow = Boolean(ecoSkyRef.current);
+          if (willBeBonus) {
+            prebakeRareCanvasEventIdle(upcomingBonus, dprNow, ecoNow);
+          } else if (upcomingPhenom === "singularity_lens") {
+            prebakeBlackHoleEventAssetsIdle("gold", ecoNow);
+          } else {
+            prebakeRareCanvasEventIdle(upcomingPhenom, dprNow, ecoNow);
+          }
+        }, Math.max(2_000, delay - 10_000));
+      }
 
       spawnTimer = window.setTimeout(() => {
         if (disposed) return;
@@ -284,12 +314,10 @@ export function CosmicEvents({
         }
 
         // Low-probability quiet non-cataloged bonus cinema moment (supernova / eclipse)
-        if (!reducedRef.current && Math.random() < 0.16) {
-          const bonusKind: CanvasRareEventKind =
-            Math.random() < 0.5 ? "supernova_remnant" : "eclipse_transit";
+        if (willBeBonus && !reducedRef.current) {
           const bonusId = nextInstanceId++;
-          const spec = createDefaultSpecForKind(bonusId, bonusKind);
-          audio.phenomenonOmen(bonusKind);
+          const spec = createDefaultSpecForKind(bonusId, upcomingBonus);
+          audio.phenomenonOmen(upcomingBonus);
           setActiveRareCanvasEvent(spec, {
             nowMs: performance.now(),
             hidden: document.hidden,
@@ -301,12 +329,7 @@ export function CosmicEvents({
           return;
         }
 
-        const chosen = pickWeightedPhenomenon(
-          sectorRef.current,
-          currentDestIdRef.current,
-          lastKindRef.current
-        );
-        spawnPhenomenon(chosen);
+        spawnPhenomenon(upcomingPhenom);
       }, delay);
     };
 

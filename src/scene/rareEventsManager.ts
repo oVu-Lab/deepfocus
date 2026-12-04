@@ -1,27 +1,32 @@
 import type { PhenomenonId } from "../data/phenomena";
 import {
+  FIXED_LOGIC_STEP_SEC,
   SLOW_EVENT_STEP_SEC,
-  capFrameDt,
+  calmOsc01,
   cinematicEnvelope,
   clamp01,
+  createDtSmoother,
   createPauseableClock,
+  createRareStarPerturb,
   easeInOutSine,
   getPauseableElapsedMs,
   isEventDrawable,
   lerpNum,
   reducedMotionEnvelope,
+  resetDtSmoother,
   setPauseableClockHidden,
   smootherstep,
+  stepDtSmoother,
+  type DtSmoother,
   type PauseableClock,
+  type RareStarPerturb,
   type ViewportRect,
 } from "./rareEventsMath";
+import { pickMip, type MipPyramid } from "./rareEventsNoise";
 import {
-  bakeAuroraSprites,
-  bakeBolideSprites,
-  bakeConvoySprites,
-  bakeEclipseSprites,
-  bakePulsarSprites,
-  bakeSupernovaSprites,
+  acquireRareEventSprites,
+  disposeAllRareEventSprites,
+  scheduleIdlePrebake,
   type AuroraSprites,
   type BolideSprites,
   type ConvoySprites,
@@ -61,48 +66,69 @@ export interface RareEventScreenBounds {
   progress: number;
 }
 
-// Pre-allocated stardust particle ring buffer for splitting_bolide (28 particles x 6 floats = 0 GC allocs)
-const MAX_DUST = 28;
-const DUST_STRIDE = 6; // [x, y, vx, vy, age, maxAge]
+// Pre-allocated stardust particle ring buffer for splitting_bolide (32 particles x 8 floats = 0 GC allocs)
+// Layout: [prevX, prevY, x, y, vx, vy, age, maxAge]
+const MAX_DUST = 32;
+const DUST_STRIDE = 8;
 const dustPool = new Float32Array(MAX_DUST * DUST_STRIDE);
 let dustWriteIdx = 0;
 
-// Deterministic small ember offsets for bolide quiet split (no runtime array creation)
-const SHARD_ANG = new Float32Array([-0.24, 0.16, -0.09]);
-const SHARD_SPD = new Float32Array([0.74, 0.56, 0.42]);
-const SHARD_SZ = new Float32Array([0.72, 0.58, 0.48]);
+// Deterministic small ember offsets for bolide quiet split (zero runtime allocations)
+const SHARD_ANG = new Float32Array([-0.24, 0.16, -0.09, 0.27]);
+const SHARD_SPD = new Float32Array([0.74, 0.56, 0.42, 0.34]);
+const SHARD_SZ = new Float32Array([0.74, 0.58, 0.46, 0.38]);
+
+// Pre-allocated aurora 5-curtain descriptor tables (no objects allocated per frame)
+const AURORA_CURTAIN_COUNT = 5;
+const AURORA_TEX_IDX = new Uint8Array([2, 1, 1, 0, 0]); // 0=A(emerald), 1=B(cyan), 2=C(amethyst)
+const AURORA_PAR = new Float32Array([7, 10, 13, 16, 19]);
+const AURORA_YOFF = new Float32Array([-0.22, -0.11, -0.02, 0.05, 0.12]);
+const AURORA_HSCALE = new Float32Array([0.76, 0.88, 0.96, 1.02, 0.92]);
+const AURORA_PHASE = new Float32Array([2.6, 1.7, 0.9, 0.0, 3.8]);
+const AURORA_SCROLL = new Float32Array([-0.011, 0.014, -0.017, 0.021, 0.015]);
+const AURORA_WAVE_AMP = new Float32Array([6.5, 9.0, 11.5, 13.5, 10.5]);
+const AURORA_ALPHA = new Float32Array([0.48, 0.58, 0.68, 0.78, 0.54]);
 
 interface ActiveCanvasEventState {
   spec: RareCanvasEventSpec;
   clock: PauseableClock;
+  dtSmoother: DtSmoother;
   sprites: RareEventSpritePack | null;
   spritesEco: boolean;
+  spritesDpr: number;
   hovered: boolean;
   pulseAtMs: number;
   pulseCount: number;
-  /** Throttled 18fps accumulator & interpolated wave/spin phases */
+  /** 30Hz fixed-timestep accumulator + interpolated simulation clock */
+  logicAccum: number;
+  prevSimTime: number;
+  currSimTime: number;
+  /** 20Hz slow-varying phase clock for gentle nebulae / aurora / corona drift */
   slowAccum: number;
-  prevTime: number;
-  currTime: number;
-  /** Bolide dust emitter timer & previous position in viewport px */
-  dustTimer: number;
+  prevSlowTime: number;
+  currSlowTime: number;
+  /** Previous & current normalized progress for smooth high-Hz interpolation */
+  prevProgress: number;
+  currProgress: number;
+  /** Bolide dust emitter previous head coords */
   lastHeadX: number;
   lastHeadY: number;
   hasLastHead: boolean;
-  /** Current sampled screen bounds for interactive hitbox & culling */
+  /** Sampled screen bounds for interactive hitbox, culling, and starfield perturbation */
   progress: number;
   alpha: number;
   cx: number;
   cy: number;
   halfW: number;
   halfH: number;
-  /** Callback fired once when event completes naturally */
+  starPerturb: RareStarPerturb;
   onComplete?: (id: number) => void;
   completedNotified: boolean;
 }
 
 let active: ActiveCanvasEventState | null = null;
 let lastEcoSky = false;
+let lastDpr = 1;
 
 function clearDustPool(): void {
   dustPool.fill(0);
@@ -113,60 +139,77 @@ function spawnDustParticle(x: number, y: number, vx: number, vy: number, maxAge:
   const base = dustWriteIdx * DUST_STRIDE;
   dustPool[base] = x;
   dustPool[base + 1] = y;
-  dustPool[base + 2] = vx;
-  dustPool[base + 3] = vy;
-  dustPool[base + 4] = 0.001; // > 0 marks alive
-  dustPool[base + 5] = maxAge;
+  dustPool[base + 2] = x;
+  dustPool[base + 3] = y;
+  dustPool[base + 4] = vx;
+  dustPool[base + 5] = vy;
+  dustPool[base + 6] = 0.001; // > 0 marks alive
+  dustPool[base + 7] = maxAge;
   dustWriteIdx = (dustWriteIdx + 1) % MAX_DUST;
 }
 
-function disposeActiveSprites(): void {
-  if (active?.sprites) {
-    active.sprites.dispose();
-    active.sprites = null;
+function ensureSprites(
+  st: ActiveCanvasEventState,
+  dpr: number,
+  ecoSky: boolean,
+  forceSync: boolean
+): RareEventSpritePack {
+  const dprChanged = (dpr >= 1.5) !== (st.spritesDpr >= 1.5);
+  if (!st.sprites || st.spritesEco !== ecoSky || dprChanged) {
+    st.spritesEco = ecoSky;
+    st.spritesDpr = dpr;
+    st.sprites = acquireRareEventSprites(st.spec.kind, dpr, ecoSky);
   }
+  if (!st.sprites.ready) {
+    if (forceSync) {
+      st.sprites.finishSync();
+    } else {
+      // Strict <= 4.5ms per-frame chunk budget so cold first-spawn NEVER causes a >16ms frame
+      st.sprites.stepBake(4.5);
+    }
+  }
+  return st.sprites;
 }
 
-function ensureSprites(st: ActiveCanvasEventState, ecoSky: boolean): RareEventSpritePack {
-  if (st.sprites && st.spritesEco === ecoSky) return st.sprites;
-  if (st.sprites) {
-    st.sprites.dispose();
-    st.sprites = null;
-  }
-  st.spritesEco = ecoSky;
-  const k = st.spec.kind;
-  if (k === "splitting_bolide") st.sprites = bakeBolideSprites(ecoSky);
-  else if (k === "aurora_curtain") st.sprites = bakeAuroraSprites(ecoSky);
-  else if (k === "freighter_convoy") st.sprites = bakeConvoySprites(ecoSky);
-  else if (k === "resonant_pulsar") st.sprites = bakePulsarSprites(ecoSky);
-  else if (k === "supernova_remnant") st.sprites = bakeSupernovaSprites(ecoSky);
-  else st.sprites = bakeEclipseSprites(ecoSky);
-  return st.sprites;
+export function prebakeRareCanvasEventIdle(kind: CanvasRareEventKind, dpr = lastDpr, ecoSky = lastEcoSky): void {
+  scheduleIdlePrebake(kind, dpr, ecoSky);
 }
 
 export function setActiveRareCanvasEvent(
   spec: RareCanvasEventSpec | null,
   opts?: { nowMs?: number; hidden?: boolean; onComplete?: (id: number) => void }
 ): void {
-  disposeActiveSprites();
   clearDustPool();
   if (!spec) {
     active = null;
+    // Release offscreen sprite packs so idle memory returns strictly to 0 canvases / 0 KB
+    disposeAllRareEventSprites();
     return;
   }
   const now = opts?.nowMs ?? performance.now();
+  // Kick off incremental idle prebake immediately so layers are ready without frame spikes
+  const pack = acquireRareEventSprites(spec.kind, lastDpr, lastEcoSky);
+  if (!pack.ready) {
+    scheduleIdlePrebake(spec.kind, lastDpr, lastEcoSky);
+  }
   active = {
     spec,
     clock: createPauseableClock(now, Boolean(opts?.hidden)),
-    sprites: null,
+    dtSmoother: createDtSmoother(1 / 60),
+    sprites: pack,
     spritesEco: lastEcoSky,
+    spritesDpr: lastDpr,
     hovered: false,
     pulseAtMs: -99999,
     pulseCount: 0,
+    logicAccum: 0,
+    prevSimTime: 0,
+    currSimTime: 0,
     slowAccum: 0,
-    prevTime: 0,
-    currTime: 0,
-    dustTimer: 0,
+    prevSlowTime: 0,
+    currSlowTime: 0,
+    prevProgress: 0,
+    currProgress: 0,
     lastHeadX: 0,
     lastHeadY: 0,
     hasLastHead: false,
@@ -176,6 +219,7 @@ export function setActiveRareCanvasEvent(
     cy: 0,
     halfW: 80,
     halfH: 60,
+    starPerturb: createRareStarPerturb(),
     onComplete: opts?.onComplete,
     completedNotified: false,
   };
@@ -192,6 +236,12 @@ export function getActiveRareCanvasEventId(): number {
 export function setRareCanvasEventHidden(hidden: boolean, nowMs = performance.now()): void {
   if (!active) return;
   setPauseableClockHidden(active.clock, hidden, nowMs);
+  if (!hidden) {
+    // Reset dt smoother on resume so returning from background never jumps or catches up
+    resetDtSmoother(active.dtSmoother, 1 / 60);
+    active.logicAccum = 0;
+    active.slowAccum = 0;
+  }
 }
 
 export function setRareCanvasEventHover(id: number, hovered: boolean): void {
@@ -227,6 +277,24 @@ export function getRareCanvasEventBounds(out: RareEventScreenBounds): boolean {
   return true;
 }
 
+/**
+ * Copies the active event's subtle starfield perturbation into `out` (0 allocations).
+ */
+export function getRareStarPerturb(out: RareStarPerturb): boolean {
+  if (!active || !active.starPerturb.active || active.alpha < 0.01) {
+    out.active = false;
+    return false;
+  }
+  const sp = active.starPerturb;
+  out.active = true;
+  out.cx = sp.cx;
+  out.cy = sp.cy;
+  out.radius = sp.radius;
+  out.strength = sp.strength;
+  out.ringFrac = sp.ringFrac;
+  return true;
+}
+
 export function hitTestRareCanvasEvent(px: number, py: number): boolean {
   if (!active || active.alpha < 0.04) return false;
   const hw = Math.max(46, active.halfW);
@@ -250,8 +318,37 @@ export function triggerRareCanvasEventInteraction(clientX: number, clientY: numb
 }
 
 /**
+ * Steps the 30Hz fixed-timestep particle pool (zero allocations, stores prev/curr for smooth render interp).
+ */
+function stepDustPoolFixed(stepSec: number): void {
+  const drag = 1 - stepSec * 0.62;
+  for (let i = 0; i < MAX_DUST; i++) {
+    const base = i * DUST_STRIDE;
+    const age = dustPool[base + 6];
+    if (age <= 0) continue;
+    const nextAge = age + stepSec;
+    if (nextAge >= dustPool[base + 7]) {
+      dustPool[base + 6] = 0;
+      continue;
+    }
+    const x = dustPool[base + 2];
+    const y = dustPool[base + 3];
+    dustPool[base] = x;
+    dustPool[base + 1] = y;
+    dustPool[base + 2] = x + dustPool[base + 4] * stepSec;
+    dustPool[base + 3] = y + dustPool[base + 5] * stepSec;
+    dustPool[base + 4] *= drag;
+    dustPool[base + 5] *= drag;
+    dustPool[base + 6] = nextAge;
+  }
+}
+
+/**
  * Updates the active rare cosmic event inside SpaceCanvas's single rAF loop.
- * Caps dt <= 50ms, pauses completely when hidden, updates slow events at ~18 fps.
+ * - Exponentially smooths & caps dt <= 50ms
+ * - Steps simulation at fixed 30Hz and slow internal phases at 20Hz
+ * - Preserves prev/curr state for silky interpolation on 60/90/120/144Hz screens
+ * - Enforces fade-out >= 1.5x fade-in on all events
  */
 export function updateRareCanvasEvent(
   rawDtSec: number,
@@ -260,12 +357,14 @@ export function updateRareCanvasEvent(
   progressOverride?: number | null
 ): void {
   if (!active) return;
-  const dt = capFrameDt(rawDtSec);
+  const dt = stepDtSmoother(active.dtSmoother, rawDtSec);
   const spec = active.spec;
 
   let p: number;
   if (typeof progressOverride === "number") {
     p = clamp01(progressOverride);
+    active.prevProgress = p;
+    active.currProgress = p;
   } else {
     const elapsed = getPauseableElapsedMs(active.clock, nowMs);
     if (elapsed >= spec.durMs) {
@@ -278,65 +377,138 @@ export function updateRareCanvasEvent(
       return;
     }
     p = clamp01(elapsed / spec.durMs);
+    active.prevProgress = active.currProgress;
+    active.currProgress = p;
   }
 
   active.progress = p;
   if (reduced) {
     active.alpha = reducedMotionEnvelope(p);
   } else if (spec.kind === "splitting_bolide") {
-    active.alpha = cinematicEnvelope(p, 0.09, 0.2, 0.66, 0.16);
+    // fade-in 0.20, fade-out 0.36 (1.8x fade-in!)
+    active.alpha = cinematicEnvelope(p, 0.08, 0.20, 0.64, 0.14);
   } else if (spec.kind === "supernova_remnant") {
-    active.alpha = cinematicEnvelope(p, 0.14, 0.3, 0.64, 0.12);
+    // quiet pre-nova omen (0..0.11), expansion rise (0.11..0.24), long cooling afterglow (0.58..1.0 = 1.75x!)
+    active.alpha = cinematicEnvelope(p, 0.11, 0.24, 0.58, 0.12);
   } else if (spec.kind === "eclipse_transit") {
-    active.alpha = cinematicEnvelope(p, 0.1, 0.22, 0.72, 0.14);
+    // fade-in 0.20, fade-out 0.32 (1.6x fade-in!)
+    active.alpha = cinematicEnvelope(p, 0.08, 0.20, 0.68, 0.13);
   } else {
-    active.alpha = cinematicEnvelope(p, 0.1, 0.24, 0.68, 0.14);
+    // aurora, convoy, pulsar: fade-in 0.21, fade-out 0.36 (1.71x fade-in!)
+    active.alpha = cinematicEnvelope(p, 0.09, 0.21, 0.64, 0.13);
   }
 
-  // Advance slow-event 18fps logical clock (interpolated smoothly in draw)
+  // Fixed-step 30Hz logic simulation + 20Hz slow-state clock (paused when hidden or reduced)
   if (!reduced && active.clock.hiddenAtMs === null) {
-    active.slowAccum += dt;
-    while (active.slowAccum >= SLOW_EVENT_STEP_SEC) {
-      active.slowAccum -= SLOW_EVENT_STEP_SEC;
-      active.prevTime = active.currTime;
-      active.currTime += SLOW_EVENT_STEP_SEC;
-    }
-  }
-
-  // Update pre-allocated stardust particle ring buffer for bolide (zero allocations)
-  if (spec.kind === "splitting_bolide" && !reduced) {
-    for (let i = 0; i < MAX_DUST; i++) {
-      const base = i * DUST_STRIDE;
-      const age = dustPool[base + 4];
-      if (age <= 0) continue;
-      const nextAge = age + dt;
-      if (nextAge >= dustPool[base + 5]) {
-        dustPool[base + 4] = 0;
-        continue;
+    active.logicAccum += dt;
+    let guard = 0;
+    while (active.logicAccum >= FIXED_LOGIC_STEP_SEC && guard < 3) {
+      active.logicAccum -= FIXED_LOGIC_STEP_SEC;
+      active.prevSimTime = active.currSimTime;
+      active.currSimTime += FIXED_LOGIC_STEP_SEC;
+      if (spec.kind === "splitting_bolide") {
+        stepDustPoolFixed(FIXED_LOGIC_STEP_SEC);
       }
-      dustPool[base] += dustPool[base + 2] * dt;
-      dustPool[base + 1] += dustPool[base + 3] * dt;
-      // Gentle cosmic drag
-      const drag = 1 - dt * 0.65;
-      dustPool[base + 2] *= drag;
-      dustPool[base + 3] *= drag;
-      dustPool[base + 4] = nextAge;
+      guard++;
+    }
+    active.slowAccum += dt;
+    let slowGuard = 0;
+    while (active.slowAccum >= SLOW_EVENT_STEP_SEC && slowGuard < 2) {
+      active.slowAccum -= SLOW_EVENT_STEP_SEC;
+      active.prevSlowTime = active.currSlowTime;
+      active.currSlowTime += SLOW_EVENT_STEP_SEC;
+      slowGuard++;
     }
   }
 }
 
 /* =========================================================================
- * Per-Event Draw Routines (Strictly drawImage + transform + globalAlpha)
+ * Per-Event Draw Routines (Strictly pickMip + drawImage + transform + globalAlpha)
  * Zero createRadialGradient, zero string concat, zero shadowBlur, zero allocs
+ * Sub-pixel smooth coordinates for all drifting elements
  * ========================================================================= */
 
 function getPulseBoost(st: ActiveCanvasEventState, nowMs: number): number {
   const el = nowMs - st.pulseAtMs;
-  if (el < 0 || el >= 1350) return 0;
-  const k = el / 1350;
+  if (el < 0 || el >= 1450) return 0;
+  const k = el / 1450;
   return (1 - k) * (1 - k);
 }
 
+function drawCenteredMip(
+  ctx: CanvasRenderingContext2D,
+  mip: MipPyramid | null,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  dpr: number
+): void {
+  if (!mip) return;
+  const img = pickMip(mip, w * dpr);
+  ctx.drawImage(img, x - w * 0.5, y - h * 0.5, w, h);
+}
+
+/**
+ * Draws a horizontally seamless tileable texture scrolled by `scrollU` across [dx, dx + dw]
+ * using 2 fast drawImage blits with smooth horizontal edge fade (zero per-frame noise/gradients).
+ */
+function drawTileableCurtainSlice(
+  ctx: CanvasRenderingContext2D,
+  mip: MipPyramid,
+  dpr: number,
+  scrollU: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  slices: number,
+  waveT: number,
+  phaseShift: number,
+  waveAmp: number,
+  baseAlpha: number
+): void {
+  const tex = pickMip(mip, dw * dpr);
+  const tw = tex.width;
+  const th = tex.height;
+  const uBase = ((scrollU % 1) + 1) % 1;
+  const sliceW = dw / slices;
+  const srcSliceU = 1 / slices;
+
+  for (let i = 0; i < slices; i++) {
+    const k = i / (slices - 1);
+    const arch = Math.sin(k * Math.PI); // Smooth 0 -> 1 -> 0 edge feather & natural aurora arc
+    const edgeA = baseAlpha * (0.14 + 0.86 * Math.pow(arch, 0.85));
+    if (edgeA < 0.01) continue;
+
+    // Gentle out-of-phase undulation (sub-pixel smooth!)
+    const rippleX = Math.sin(waveT * 0.48 + k * 4.4 + phaseShift) * waveAmp * arch;
+    const swayY = Math.cos(waveT * 0.34 + k * 3.1 + phaseShift * 1.15) * (waveAmp * 0.44);
+    const curDx = dx + i * sliceW + rippleX * 0.34;
+    const curDy = dy - arch * dh * 0.16 + swayY;
+    const curDh = dh * (0.84 + 0.24 * arch + 0.05 * Math.sin(waveT * 0.58 + i * 0.7 + phaseShift));
+
+    const u0 = (uBase + i * srcSliceU) % 1;
+    const u1 = u0 + srcSliceU;
+    ctx.globalAlpha = edgeA > 1 ? 1 : edgeA;
+    if (u1 <= 1) {
+      ctx.drawImage(tex, u0 * tw, 0, srcSliceU * tw, th, curDx, curDy, sliceW + 0.75, curDh);
+    } else {
+      // Seamless wrap across X = 1 -> 0 boundary in 2 tiny blits
+      const fracA = (1 - u0) / srcSliceU;
+      const wA = sliceW * fracA;
+      const wB = sliceW - wA;
+      if (wA > 0.25) {
+        ctx.drawImage(tex, u0 * tw, 0, (1 - u0) * tw, th, curDx, curDy, wA + 0.6, curDh);
+      }
+      if (wB > 0.25) {
+        ctx.drawImage(tex, 0, 0, (u1 - 1) * tw, th, curDx + wA, curDy, wB + 0.6, curDh);
+      }
+    }
+  }
+}
+
+/* 1. Splitting Bolide (7 layered sprites + scrolling ion stream + 30Hz interpolated stardust pool) */
 function drawBolide(
   ctx: CanvasRenderingContext2D,
   st: ActiveCanvasEventState,
@@ -344,46 +516,55 @@ function drawBolide(
   vr: ViewportRect,
   parX: number,
   parY: number,
+  dpr: number,
   reduced: boolean,
-  pulse: number
+  pulse: number,
+  simT: number,
+  interpAlpha: number
 ): void {
   const spec = st.spec;
   const p = st.progress;
-  const sc = spec.scale * Math.min(1.15, Math.max(0.72, Math.min(vr.w, vr.h) / 680));
+  const sc = spec.scale * Math.min(1.16, Math.max(0.74, Math.min(vr.w, vr.h) / 680));
 
-  // Graceful gently curved flight path from start -> end over [0.06 .. 0.72]
-  const flightT = reduced ? 0.45 : easeInOutSine(clamp01((p - 0.05) / 0.68));
+  const flightT = reduced ? 0.45 : easeInOutSine(clamp01((p - 0.05) / 0.66));
   const sx = vr.x + vr.w * spec.startX;
   const sy = vr.y + vr.h * spec.startY;
   const ex = vr.x + vr.w * spec.endX;
   const ey = vr.y + vr.h * spec.endY;
-  const bowY = -vr.h * 0.045 * Math.sin(flightT * Math.PI);
+  const bowY = -vr.h * 0.048 * Math.sin(flightT * Math.PI);
 
-  const px = parX * 14;
+  const px = parX * 15;
   const py = parY * 10;
   const hx = lerpNum(sx, ex, flightT) + px;
   const hy = lerpNum(sy, ey, flightT) + bowY + py;
 
-  // Compute flight tangent angle cleanly
   const dx = ex - sx;
   const dy = ey - sy;
   const ang = Math.atan2(dy, dx);
 
   st.cx = hx;
   st.cy = hy;
-  st.halfW = 120 * sc;
-  st.halfH = 68 * sc;
+  st.halfW = 135 * sc;
+  st.halfH = 72 * sc;
 
-  if (!isEventDrawable(st.alpha, hx, hy, st.halfW + 90, st.halfH + 90, vr)) return;
+  // Subtle shimmer perturbation on background stars near the comet coma
+  st.starPerturb.active = st.alpha > 0.05;
+  st.starPerturb.cx = hx;
+  st.starPerturb.cy = hy;
+  st.starPerturb.radius = 96 * sc;
+  st.starPerturb.strength = 0.20 * st.alpha;
+  st.starPerturb.ringFrac = 0;
 
-  // Emit gentle drifting stardust motes into ring buffer during active glide
-  if (!reduced && p > 0.1 && p < 0.68) {
+  if (!isEventDrawable(st.alpha, hx, hy, st.halfW + 110, st.halfH + 95, vr)) return;
+
+  // Emit gentle drifting stardust motes into pre-allocated pool during active glide
+  if (!reduced && p > 0.10 && p < 0.66) {
     if (st.hasLastHead) {
       const dist = Math.hypot(hx - st.lastHeadX, hy - st.lastHeadY);
-      if (dist > 14) {
-        const vx = (hx - st.lastHeadX) * 0.18;
-        const vy = (hy - st.lastHeadY) * 0.18 + 3.5;
-        spawnDustParticle(hx - Math.cos(ang) * 14 * sc, hy - Math.sin(ang) * 14 * sc, vx, vy, 2.8);
+      if (dist > 12) {
+        const vx = (hx - st.lastHeadX) * 0.16;
+        const vy = (hy - st.lastHeadY) * 0.16 + 2.8;
+        spawnDustParticle(hx - Math.cos(ang) * 14 * sc, hy - Math.sin(ang) * 14 * sc, vx, vy, 3.2);
         st.lastHeadX = hx;
         st.lastHeadY = hy;
       }
@@ -394,98 +575,137 @@ function drawBolide(
     }
   }
 
-  // Head fades smoothly after p > 0.62 while dust trail & omen afterglow linger to p = 1
+  // Phase-offset envelopes: omen precedes head; dust afterglow lingers >= 1.8x fade-in
   const headEnv = reduced
     ? st.alpha
-    : smootherstep(0.06, 0.18, p) * (1 - smootherstep(0.58, 0.82, p));
-  const omenEnv = smootherstep(0, 0.12, p) * (1 - smootherstep(0.14, 0.34, p));
-  const afterglowEnv = smootherstep(0.45, 0.65, p) * (1 - smootherstep(0.72, 1, p));
+    : smootherstep(0.05, 0.18, p) * (1 - smootherstep(0.56, 0.84, p));
+  const omenEnv = smootherstep(0, 0.11, p) * (1 - smootherstep(0.14, 0.34, p));
+  const afterglowEnv = smootherstep(0.42, 0.62, p) * (1 - smootherstep(0.68, 1, p));
+  const tailStretch = reduced ? 1 : 0.72 + 0.32 * smootherstep(0.08, 0.42, p);
 
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
 
-  // 1. Pre-entry faint omen glimmer at entry point
-  if (omenEnv > 0.01) {
-    const os = (92 * sc) | 0;
-    const oh = (os * 0.5) | 0;
-    ctx.globalAlpha = omenEnv * 0.58;
-    ctx.drawImage(sprites.omenHalo, ((sx + px) | 0) - oh, ((sy + py) | 0) - oh, os, os);
+  // Layer 1: Pre-entry faint omen glimmer at entry point
+  if (omenEnv > 0.01 && sprites.omenHalo) {
+    const os = 108 * sc * (0.88 + 0.18 * omenEnv);
+    ctx.globalAlpha = omenEnv * 0.54;
+    drawCenteredMip(ctx, sprites.omenHalo, sx + px, sy + py, os, os, dpr);
   }
 
-  // 2. Lingering warm stardust wake particles (zero allocations, integer coords)
-  if (!reduced) {
+  // Layer 2: Interpolated warm stardust wake particles (30Hz physics -> silky sub-pixel 60/120Hz draw)
+  if (!reduced && sprites.ember) {
+    const eImg = pickMip(sprites.ember, 24 * sc * dpr);
     for (let i = 0; i < MAX_DUST; i++) {
       const base = i * DUST_STRIDE;
-      const age = dustPool[base + 4];
+      const age = dustPool[base + 6];
       if (age <= 0) continue;
-      const k = age / dustPool[base + 5];
-      const a = Math.sin(k * Math.PI) * (1 - k) * 0.62 * Math.max(st.alpha, afterglowEnv);
+      const k = age / dustPool[base + 7];
+      const a = Math.sin(k * Math.PI) * (1 - k) * 0.56 * Math.max(st.alpha, afterglowEnv);
       if (a < 0.01) continue;
-      const sz = ((10 + (1 - k) * 10) * sc) | 0;
-      const hsz = (sz * 0.5) | 0;
+      const pxPos = lerpNum(dustPool[base], dustPool[base + 2], interpAlpha);
+      const pyPos = lerpNum(dustPool[base + 1], dustPool[base + 3], interpAlpha);
+      const sz = (9 + (1 - k) * 11) * sc;
       ctx.globalAlpha = a;
-      ctx.drawImage(sprites.ember, (dustPool[base] | 0) - hsz, (dustPool[base + 1] | 0) - hsz, sz, sz);
+      ctx.drawImage(eImg, pxPos - sz * 0.5, pyPos - sz * 0.5, sz, sz);
     }
   }
 
-  // 3. Soft warm dust afterglow near fragmentation zone
-  if (afterglowEnv > 0.01) {
-    const ax = lerpNum(sx, ex, 0.66) + px;
-    const ay = lerpNum(sy, ey, 0.66) + py;
-    const as = (138 * sc) | 0;
-    const ah = (as * 0.5) | 0;
-    ctx.globalAlpha = afterglowEnv * 0.32;
-    ctx.drawImage(sprites.omenHalo, (ax | 0) - ah, (ay | 0) - ah, as, as);
+  // Layer 3: Lingering warm atmospheric afterglow near fragmentation zone
+  if (afterglowEnv > 0.01 && sprites.omenHalo) {
+    const ax = lerpNum(sx, ex, 0.65) + px;
+    const ay = lerpNum(sy, ey, 0.65) + py;
+    const as = 152 * sc * (0.94 + 0.12 * afterglowEnv);
+    ctx.globalAlpha = afterglowEnv * 0.30;
+    drawCenteredMip(ctx, sprites.omenHalo, ax, ay, as, as, dpr);
   }
 
-  // 4. Dual tails (distinct curvature: straight blue ion tail + curved golden dust tail) & coma
+  // Layers 4–7: Dual tails (curved warm dust + straight cyan ion + scrolling plasma flow) + dual coma + diffraction
   if (headEnv > 0.01) {
-    const hoverGain = st.hovered ? 1.12 : 1;
-    const glowGain = Math.min(1, headEnv * (0.94 + pulse * 0.25) * hoverGain);
+    const hoverGain = st.hovered ? 1.1 : 1;
+    const breathA = reduced ? 1 : 0.94 + 0.06 * calmOsc01(simT, 2.8, 0.4);
+    const breathB = reduced ? 1 : 0.93 + 0.07 * calmOsc01(simT, 3.4, 1.9);
+    const glowGain = Math.min(0.95, headEnv * (0.90 + pulse * 0.22) * hoverGain);
 
-    // 4a. Curved warm golden-amber dust tail
-    ctx.save();
-    ctx.translate(hx | 0, hy | 0);
-    ctx.rotate(ang - 0.07);
-    const dw = (210 * sc) | 0;
-    const dh = (64 * sc) | 0;
-    ctx.globalAlpha = glowGain * 0.78;
-    ctx.drawImage(sprites.dustTail, -dw + ((6 * sc) | 0), -((dh * 0.3) | 0), dw, dh);
-    ctx.restore();
+    // Layer 4: Curved, wider, softer warm champagne-ochre fBm dust tail (stretched & faded, never dot-by-dot)
+    if (sprites.dustTail) {
+      ctx.save();
+      ctx.translate(hx, hy);
+      ctx.rotate(ang - 0.065);
+      const dw = 248 * sc * tailStretch;
+      const dh = 82 * sc;
+      ctx.globalAlpha = glowGain * 0.74 * breathB;
+      ctx.drawImage(pickMip(sprites.dustTail, dw * dpr), -dw + 10 * sc, -dh * 0.28, dw, dh);
+      ctx.restore();
+    }
 
-    // 4b. Straight pale-blue ion tail (distinct anti-solar angle)
-    ctx.save();
-    ctx.translate(hx | 0, hy | 0);
-    ctx.rotate(ang + 0.12);
-    const iw = (196 * sc) | 0;
-    const ih = (26 * sc) | 0;
-    ctx.globalAlpha = glowGain * 0.82;
-    ctx.drawImage(sprites.ionTail, -iw + ((4 * sc) | 0), -((ih * 0.5) | 0), iw, ih);
-    ctx.restore();
+    // Layer 5: Straight glacier-sapphire ion tail + subtle scrolling fBm plasma streamer overlay
+    if (sprites.ionTail) {
+      ctx.save();
+      ctx.translate(hx, hy);
+      ctx.rotate(ang + 0.115);
+      const iw = 236 * sc * tailStretch;
+      const ih = 34 * sc;
+      ctx.globalAlpha = glowGain * 0.80 * breathA;
+      ctx.drawImage(pickMip(sprites.ionTail, iw * dpr), -iw + 5 * sc, -ih * 0.5, iw, ih);
 
-    // 4c. Layered luminous coma & optical cross
-    const cs = (68 * sc * (1 + pulse * 0.22)) | 0;
-    const ch = (cs * 0.5) | 0;
-    ctx.globalAlpha = glowGain;
-    ctx.drawImage(sprites.coma, (hx | 0) - ch, (hy | 0) - ch, cs, cs);
+      if (sprites.ionStream && !reduced) {
+        const stImg = pickMip(sprites.ionStream, iw * 0.7 * dpr);
+        const scrollU = (simT * 0.28) % 1;
+        const streamW = iw * 0.68;
+        const streamH = ih * 0.62;
+        const sx0 = -streamW - 6 * sc;
+        const split = (1 - scrollU) * streamW;
+        ctx.globalAlpha = glowGain * 0.34;
+        if (split > 1) {
+          ctx.drawImage(stImg, scrollU * stImg.width, 0, (1 - scrollU) * stImg.width, stImg.height, sx0, -streamH * 0.5, split, streamH);
+        }
+        if (streamW - split > 1) {
+          ctx.drawImage(stImg, 0, 0, scrollU * stImg.width, stImg.height, sx0 + split, -streamH * 0.5, streamW - split, streamH);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Layer 6: Double coma (dithered cool chromatic outer coma + warm incandescent inner coma)
+    if (sprites.comaOuter) {
+      const ocs = 84 * sc * (0.96 + 0.08 * breathB) * (1 + pulse * 0.18);
+      ctx.globalAlpha = glowGain * 0.76;
+      drawCenteredMip(ctx, sprites.comaOuter, hx, hy, ocs, ocs, dpr);
+    }
+    if (sprites.comaInner) {
+      const ics = 46 * sc * (0.96 + 0.06 * breathA) * (1 + pulse * 0.16);
+      ctx.globalAlpha = glowGain * 0.92;
+      drawCenteredMip(ctx, sprites.comaInner, hx, hy, ics, ics, dpr);
+    }
+
+    // Layer 7: Delicate slowly rotating 6-point low-glare diffraction spikes
+    if (sprites.diffraction) {
+      ctx.save();
+      ctx.translate(hx, hy);
+      ctx.rotate(ang * 0.4 + simT * 0.05);
+      const ds = 64 * sc * (1 + pulse * 0.16);
+      ctx.globalAlpha = glowGain * 0.54;
+      drawCenteredMip(ctx, sprites.diffraction, 0, 0, ds, ds, dpr);
+      ctx.restore();
+    }
   }
 
-  // 5. Quiet fragmentation shards (gentle drift, no sudden flash) over [0.46 .. 0.80]
-  if (!reduced && p > 0.44 && p < 0.84) {
-    const sp = clamp01((p - 0.44) / 0.36);
-    const sEnv = Math.sin(sp * Math.PI) * (1 - sp * 0.35);
+  // Quiet fragmentation ember shards over [0.44 .. 0.84]
+  if (!reduced && p > 0.44 && p < 0.84 && sprites.ember) {
+    const sp = clamp01((p - 0.44) / 0.38);
+    const sEnv = Math.sin(sp * Math.PI) * (1 - sp * 0.32);
     if (sEnv > 0.01) {
-      const splitX = lerpNum(sx, ex, 0.58) + px;
-      const splitY = lerpNum(sy, ey, 0.58) + py;
-      for (let i = 0; i < 3; i++) {
+      const splitX = lerpNum(sx, ex, 0.57) + px;
+      const splitY = lerpNum(sy, ey, 0.57) + py;
+      for (let i = 0; i < 4; i++) {
         const sa = ang + SHARD_ANG[i];
-        const dist = (12 + sp * 68 * SHARD_SPD[i]) * sc;
+        const dist = (10 + sp * 74 * SHARD_SPD[i]) * sc;
         const fx = splitX + Math.cos(sa) * dist;
-        const fy = splitY + Math.sin(sa) * dist + sp * sp * 14 * sc;
-        const es = (28 * SHARD_SZ[i] * sc) | 0;
-        const eh = (es * 0.5) | 0;
-        ctx.globalAlpha = sEnv * 0.72;
-        ctx.drawImage(sprites.ember, (fx | 0) - eh, (fy | 0) - eh, es, es);
+        const fy = splitY + Math.sin(sa) * dist + sp * sp * 13 * sc;
+        const es = 26 * SHARD_SZ[i] * sc;
+        ctx.globalAlpha = sEnv * 0.66;
+        drawCenteredMip(ctx, sprites.ember, fx, fy, es, es, dpr);
       }
     }
   }
@@ -493,6 +713,7 @@ function drawBolide(
   ctx.restore();
 }
 
+/* 2. Solar-Wind Aurora Curtain (5 vertically striated flowing curtains + zenith veil + seamless tile scrolling) */
 function drawAurora(
   ctx: CanvasRenderingContext2D,
   st: ActiveCanvasEventState,
@@ -500,72 +721,88 @@ function drawAurora(
   vr: ViewportRect,
   parX: number,
   parY: number,
+  dpr: number,
   ecoSky: boolean,
   reduced: boolean,
-  pulse: number
+  pulse: number,
+  slowT: number
 ): void {
   const spec = st.spec;
   const u = Math.min(vr.w, vr.h);
-  const totalW = Math.round(clamp01(spec.scale * 0.52) * vr.w * 0.88 + u * 0.14);
-  const totalH = Math.round(totalW * 0.36);
-  const cx = vr.x + vr.w * lerpNum(spec.startX, spec.endX, reduced ? 0.5 : st.progress);
-  const cy = vr.y + vr.h * lerpNum(spec.startY, spec.endY, reduced ? 0.5 : st.progress);
+  const totalW = clamp01(spec.scale * 0.54) * vr.w * 0.88 + u * 0.15;
+  const totalH = totalW * 0.37;
+  const driftT = reduced ? 0.5 : easeInOutSine(st.progress);
+  const cx = vr.x + vr.w * lerpNum(spec.startX, spec.endX, driftT);
+  const cy = vr.y + vr.h * lerpNum(spec.startY, spec.endY, driftT);
 
   st.cx = cx + parX * 13;
   st.cy = cy + parY * 9;
   st.halfW = totalW * 0.48;
   st.halfH = totalH * 0.48;
 
-  if (!isEventDrawable(st.alpha, st.cx, st.cy, st.halfW + 40, st.halfH + 40, vr)) return;
+  // Subtle background star atmospheric veil modulation across aurora band
+  st.starPerturb.active = st.alpha > 0.05;
+  st.starPerturb.cx = st.cx;
+  st.starPerturb.cy = st.cy;
+  st.starPerturb.radius = totalW * 0.46;
+  st.starPerturb.strength = -0.18 * st.alpha;
+  st.starPerturb.ringFrac = 0;
 
-  // Smoothly interpolate 18fps wave clock
-  const frac = clamp01(st.slowAccum / SLOW_EVENT_STEP_SEC);
-  const waveT = reduced ? 0.8 : lerpNum(st.prevTime, st.currTime, frac);
+  if (!isEventDrawable(st.alpha, st.cx, st.cy, st.halfW + 44, st.halfH + 44, vr)) return;
+
+  const hoverGain = st.hovered ? 1.1 : 1;
+  const baseA = st.alpha * (0.84 + pulse * 0.18) * hoverGain;
   const slices = ecoSky ? 8 : 11;
-  const hoverGain = st.hovered ? 1.12 : 1;
-  const baseA = st.alpha * (0.86 + pulse * 0.22) * hoverGain;
 
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
 
-  // Helper to draw a pre-baked curtain sheet as undulating vertical strips (0 gradients, 0 CSS skewX)
-  const drawCurtainSheet = (
-    tex: HTMLCanvasElement,
-    parMult: number,
-    yOffFrac: number,
-    hScale: number,
-    phaseShift: number,
-    waveAmp: number,
-    layerAlpha: number
-  ) => {
-    const a = baseA * layerAlpha;
-    if (a < 0.01) return;
-    const lx = cx + parX * parMult - totalW * 0.5;
-    const ly = cy + parY * (parMult * 0.72) - totalH * 0.5 + totalH * yOffFrac;
-    const dh = Math.round(totalH * hScale);
-    const sw = tex.width / slices;
-    const dw = Math.ceil(totalW / slices) + 1;
-    ctx.globalAlpha = Math.min(1, a);
-    for (let i = 0; i < slices; i++) {
-      const k = i / (slices - 1);
-      const arch = Math.sin(k * Math.PI);
-      const ripple = Math.sin(waveT * 0.55 + k * 4.2 + phaseShift) * waveAmp * arch;
-      const swayY = Math.cos(waveT * 0.36 + k * 2.9 + phaseShift) * (waveAmp * 0.48);
-      const dx = (lx + i * (totalW / slices) + ripple * 0.35) | 0;
-      const dy = (ly - arch * totalH * 0.14 + swayY) | 0;
-      const shMod = (dh * (0.86 + 0.22 * arch + 0.06 * Math.sin(waveT * 0.7 + i))) | 0;
-      ctx.drawImage(tex, i * sw, 0, sw, tex.height, dx, dy, dw, shMod);
-    }
-  };
+  // Layer 1: Ultra-soft dithered zenith atmospheric glow veil (also serves as quiet frame-0 omen)
+  if (sprites.zenithVeil) {
+    const zw = totalW * 1.18;
+    const zh = totalH * 1.05;
+    const breathe = reduced ? 1 : 0.88 + 0.12 * calmOsc01(slowT, 5.2, 0.7);
+    ctx.globalAlpha = Math.min(0.65, baseA * 0.52 * breathe);
+    drawCenteredMip(ctx, sprites.zenithVeil, cx + parX * 6, cy + parY * 4, zw, zh, dpr);
+  }
 
-  // Back-to-front depth layering: upper amethyst crown -> mid cyan veil -> front emerald curtain
-  drawCurtainSheet(sprites.curtainHigh, 8, -0.18, 0.82, 2.2, 8, 0.62);
-  drawCurtainSheet(sprites.curtainMid, 12, -0.04, 0.94, 1.1, 12, 0.76);
-  drawCurtainSheet(sprites.curtainLow, 16, 0.06, 1.02, 0.0, 15, 0.88);
+  // Layers 2–6: 5 depth-graded vertical curtains scrolling seamlessly through tileable fBm ray sheets
+  for (let c = 0; c < AURORA_CURTAIN_COUNT; c++) {
+    const tIdx = AURORA_TEX_IDX[c];
+    const texMip = tIdx === 0 ? sprites.tileCurtainA : tIdx === 1 ? sprites.tileCurtainB : sprites.tileCurtainC;
+    if (!texMip) continue;
+    const parMult = AURORA_PAR[c];
+    const phase = AURORA_PHASE[c];
+    const breathe = reduced ? 1 : 0.84 + 0.16 * calmOsc01(slowT, 4.4 + c * 0.9, phase);
+    const layerA = baseA * AURORA_ALPHA[c] * breathe;
+    if (layerA < 0.01) continue;
+
+    const lx = cx + parX * parMult - totalW * 0.5;
+    const ly = cy + parY * (parMult * 0.72) - totalH * 0.5 + totalH * AURORA_YOFF[c];
+    const dh = totalH * AURORA_HSCALE[c];
+    const scrollU = reduced ? phase * 0.11 : slowT * AURORA_SCROLL[c] + phase * 0.13;
+
+    drawTileableCurtainSlice(
+      ctx,
+      texMip,
+      dpr,
+      scrollU,
+      lx,
+      ly,
+      totalW,
+      dh,
+      slices,
+      reduced ? 0.6 : slowT,
+      phase,
+      AURORA_WAVE_AMP[c],
+      layerA
+    );
+  }
 
   ctx.restore();
 }
 
+/* 3. Deep-Space Freighter Convoy (7 layered mipmapped sprites + sub-pixel cruise + specular hull glint) */
 function drawConvoy(
   ctx: CanvasRenderingContext2D,
   st: ActiveCanvasEventState,
@@ -573,13 +810,15 @@ function drawConvoy(
   vr: ViewportRect,
   parX: number,
   parY: number,
+  dpr: number,
   reduced: boolean,
   pulse: number,
+  simT: number,
   nowMs: number
 ): void {
   const spec = st.spec;
   const p = st.progress;
-  const sc = spec.scale * Math.min(1.12, Math.max(0.75, Math.min(vr.w, vr.h) / 690));
+  const sc = spec.scale * Math.min(1.14, Math.max(0.76, Math.min(vr.w, vr.h) / 690));
   const moveT = reduced ? 0.48 : p;
 
   const baseX = vr.x + vr.w * lerpNum(spec.startX, spec.endX, moveT);
@@ -588,67 +827,100 @@ function drawConvoy(
 
   st.cx = baseX + parX * 14;
   st.cy = baseY + parY * 10;
-  st.halfW = 104 * sc;
-  st.halfH = 44 * sc;
+  st.halfW = 108 * sc;
+  st.halfH = 46 * sc;
 
-  if (!isEventDrawable(st.alpha, st.cx, st.cy, st.halfW + 60, st.halfH + 40, vr)) return;
+  // Subtle occultation of stars right behind the lead armored hull
+  st.starPerturb.active = st.alpha > 0.08;
+  st.starPerturb.cx = st.cx;
+  st.starPerturb.cy = st.cy;
+  st.starPerturb.radius = 48 * sc;
+  st.starPerturb.strength = -0.32 * st.alpha;
+  st.starPerturb.ringFrac = 0;
 
-  const frac = clamp01(st.slowAccum / SLOW_EVENT_STEP_SEC);
-  const t = reduced ? 0.5 : lerpNum(st.prevTime, st.currTime, frac);
-  // Calm slow 0.38 Hz breathing beacons (zero harsh strobing!)
-  const breatheA = 0.36 + 0.36 * (0.5 + 0.5 * Math.sin(t * 2.4));
-  const breatheB = 0.34 + 0.34 * (0.5 + 0.5 * Math.sin(t * 2.1 + 1.8));
-  const morseWave = pulse > 0.01 ? 0.5 + 0.5 * Math.sin((nowMs - st.pulseAtMs) * 0.018) : 0;
+  if (!isEventDrawable(st.alpha, st.cx, st.cy, st.halfW + 64, st.halfH + 44, vr)) return;
+
+  // Calm >= 2.6s period breathing navigation lights (zero strobing!)
+  const breatheA = 0.34 + 0.38 * calmOsc01(simT, 2.8, 0);
+  const breatheB = 0.32 + 0.36 * calmOsc01(simT, 3.3, 1.9);
+  const wakeBreathe = 0.88 + 0.12 * calmOsc01(simT, 3.6, 0.8);
+  const morseWave = pulse > 0.01 ? 0.5 + 0.5 * Math.sin((nowMs - st.pulseAtMs) * 0.015) : 0;
 
   const drawVessel = (
-    hull: HTMLCanvasElement,
+    hullMip: MipPyramid | null,
     ox: number,
     oy: number,
     parMult: number,
-    vesselScale: number,
+    logicalW: number,
+    logicalH: number,
     wakeScale: number,
     depthAlpha: number,
-    beaconBreath: number
+    beaconBreath: number,
+    showGlint: boolean
   ) => {
-    const vx = (baseX + ox * dir * sc + parX * parMult) | 0;
-    const vy = (baseY + oy * sc + parY * (parMult * 0.72)) | 0;
-    const hw = (hull.width * vesselScale * sc) | 0;
-    const hh = (hull.height * vesselScale * sc) | 0;
+    if (!hullMip) return;
+    // Sub-pixel smooth coordinates for slow graceful cruise (no 1px staircase jumping!)
+    const vx = baseX + ox * dir * sc + parX * parMult;
+    const vy = baseY + oy * sc + parY * (parMult * 0.72);
+    const hw = logicalW * sc;
+    const hh = logicalH * sc;
 
     ctx.save();
     ctx.translate(vx, vy);
     if (dir < 0) ctx.scale(-1, 1);
 
-    // Ion engine wake behind stern (additive)
-    const ww = (sprites.ionWake.width * wakeScale * sc) | 0;
-    const wh = (sprites.ionWake.height * wakeScale * sc) | 0;
+    // 1. Two-layer glacial ion exhaust wake (outer fBm plume + tight nozzle core)
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = st.alpha * depthAlpha * (0.62 + pulse * 0.24);
-    ctx.drawImage(sprites.ionWake, -((hw * 0.38) | 0) - ww, -((wh * 0.44) | 0), ww, wh);
+    if (sprites.ionWakePlume) {
+      const pw = 92 * wakeScale * sc * (0.96 + 0.06 * wakeBreathe);
+      const ph = 26 * wakeScale * sc;
+      ctx.globalAlpha = st.alpha * depthAlpha * (0.52 + pulse * 0.20) * wakeBreathe;
+      ctx.drawImage(pickMip(sprites.ionWakePlume, pw * dpr), -hw * 0.36 - pw, -ph * 0.46, pw, ph);
+    }
+    if (sprites.ionWakeCore) {
+      const cw = 48 * wakeScale * sc;
+      const ch = 12 * wakeScale * sc;
+      ctx.globalAlpha = st.alpha * depthAlpha * (0.68 + pulse * 0.22);
+      ctx.drawImage(pickMip(sprites.ionWakeCore, cw * dpr), -hw * 0.37 - cw, -ch * 0.44, cw, ch);
+    }
 
-    // Pre-rendered armored hull + warm cabin windows
+    // 2. High-DPR mipmapped armored hull silhouette + cabin lights
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = st.alpha * depthAlpha;
-    ctx.drawImage(hull, -((hw * 0.5) | 0), -((hh * 0.5) | 0), hw, hh);
+    ctx.drawImage(pickMip(hullMip, hw * dpr), -hw * 0.5, -hh * 0.5, hw, hh);
 
-    // Gentle breathing bow & stern navigation lights + Morse salute on capture/click
+    // 3. Subtle specular starlight glint drifting gently across lead dorsal ridge
     ctx.globalCompositeOperation = "lighter";
-    const bs = (18 * vesselScale * sc) | 0;
-    const bh = (bs * 0.5) | 0;
-    ctx.globalAlpha = Math.min(1, st.alpha * depthAlpha * (beaconBreath + pulse * morseWave * 0.5));
-    ctx.drawImage(sprites.beaconAmber, ((hw * 0.4) | 0) - bh, -bh, bs, bs);
-    ctx.globalAlpha = Math.min(1, st.alpha * depthAlpha * (0.42 + pulse * 0.26));
-    ctx.drawImage(sprites.beaconTeal, -((hw * 0.36) | 0) - bh, -((hh * 0.1) | 0) - bh, bs, bs);
+    if (showGlint && sprites.hullGlint) {
+      const glintU = calmOsc01(simT, 7.2, 0.5);
+      const gx = lerpNum(-hw * 0.14, hw * 0.24, glintU);
+      const gy = -hh * 0.24;
+      const gs = 22 * sc;
+      ctx.globalAlpha = st.alpha * depthAlpha * (0.28 + 0.22 * Math.sin(glintU * Math.PI));
+      drawCenteredMip(ctx, sprites.hullGlint, gx, gy, gs, gs, dpr);
+    }
+
+    // 4. Calm breathing bow & stern navigation beacons + Morse pulse on capture
+    const bs = 18 * (logicalW / 140) * sc;
+    if (sprites.beaconAmber) {
+      ctx.globalAlpha = Math.min(0.95, st.alpha * depthAlpha * (beaconBreath + pulse * morseWave * 0.44));
+      drawCenteredMip(ctx, sprites.beaconAmber, hw * 0.41, 0, bs, bs, dpr);
+    }
+    if (sprites.beaconTeal) {
+      ctx.globalAlpha = Math.min(0.9, st.alpha * depthAlpha * (0.38 + pulse * 0.24));
+      drawCenteredMip(ctx, sprites.beaconTeal, -hw * 0.36, -hh * 0.10, bs, bs, dpr);
+    }
 
     ctx.restore();
   };
 
   // Back-to-front parallax depth: distant escort -> mid lead freighter -> closer escort
-  drawVessel(sprites.escortFar, -54, -22, 9, 0.92, 0.55, 0.72, breatheB);
-  drawVessel(sprites.leadShip, 0, 0, 14, 1.0, 0.92, 0.94, breatheA);
-  drawVessel(sprites.escortNear, -42, 24, 18, 0.95, 0.68, 0.84, breatheB);
+  drawVessel(sprites.escortFar, -56, -23, 9, 76, 27, 0.52, 0.70, breatheB, false);
+  drawVessel(sprites.leadShip, 0, 0, 14, 146, 48, 0.96, 0.94, breatheA, true);
+  drawVessel(sprites.escortNear, -44, 25, 18, 96, 34, 0.66, 0.84, breatheB, false);
 }
 
+/* 4. Resonant Pulsar (6 layered mipmapped sprites, strict >= 2.4s modulation periods) */
 function drawPulsar(
   ctx: CanvasRenderingContext2D,
   st: ActiveCanvasEventState,
@@ -656,61 +928,105 @@ function drawPulsar(
   vr: ViewportRect,
   parX: number,
   parY: number,
+  dpr: number,
   reduced: boolean,
-  pulse: number
+  pulse: number,
+  simT: number
 ): void {
   const spec = st.spec;
-  const sc = spec.scale * Math.min(1.14, Math.max(0.74, Math.min(vr.w, vr.h) / 680));
-  const cx = vr.x + vr.w * lerpNum(spec.startX, spec.endX, reduced ? 0.5 : st.progress) + parX * 11;
-  const cy = vr.y + vr.h * lerpNum(spec.startY, spec.endY, reduced ? 0.5 : st.progress) + parY * 8;
+  const sc = spec.scale * Math.min(1.14, Math.max(0.75, Math.min(vr.w, vr.h) / 680));
+  const moveT = reduced ? 0.5 : easeInOutSine(st.progress);
+  const cx = vr.x + vr.w * lerpNum(spec.startX, spec.endX, moveT) + parX * 11;
+  const cy = vr.y + vr.h * lerpNum(spec.startY, spec.endY, moveT) + parY * 8;
 
   st.cx = cx;
   st.cy = cy;
-  st.halfW = 92 * sc;
-  st.halfH = 92 * sc;
+  st.halfW = 98 * sc;
+  st.halfH = 98 * sc;
 
-  if (!isEventDrawable(st.alpha, cx, cy, st.halfW + 40, st.halfH + 40, vr)) return;
+  // Subtle synchrotron ring shimmer on surrounding stars
+  st.starPerturb.active = st.alpha > 0.05;
+  st.starPerturb.cx = cx;
+  st.starPerturb.cy = cy;
+  st.starPerturb.radius = 128 * sc;
+  st.starPerturb.strength = 0.22 * st.alpha;
+  st.starPerturb.ringFrac = 0.65;
 
-  const frac = clamp01(st.slowAccum / SLOW_EVENT_STEP_SEC);
-  const t = reduced ? 0 : lerpNum(st.prevTime, st.currTime, frac);
-  const hoverGain = st.hovered ? 1.14 : 1;
+  if (!isEventDrawable(st.alpha, cx, cy, st.halfW + 44, st.halfH + 44, vr)) return;
+
+  const hoverGain = st.hovered ? 1.12 : 1;
   const baseA = st.alpha * hoverGain;
+  // All brightness cycles strictly >= 2.8s (calm, zero strobe)
+  const haloBreath = reduced ? 1 : 0.86 + 0.14 * calmOsc01(simT, 4.6, 0.3);
+  const beamBreath = reduced ? 1 : 0.88 + 0.12 * calmOsc01(simT, 3.2, 1.4);
+  const coreBreath = reduced ? 1 : 0.93 + 0.07 * calmOsc01(simT, 2.8, 2.6);
 
   ctx.save();
-  ctx.translate(cx | 0, cy | 0);
+  ctx.translate(cx, cy);
   ctx.globalCompositeOperation = "lighter";
 
-  // 1. Two serene expanding concentric synchrotron rings (pre-baked, zero ctx.arc!)
-  for (let k = 0; k < 2; k++) {
-    const phase = reduced ? 0.35 + k * 0.32 : (t * 0.24 + k * 0.5) % 1;
-    const env = Math.sin(phase * Math.PI);
-    const a = baseA * env * (0.34 + pulse * 0.28);
-    if (a < 0.01) continue;
-    const rs = ((52 + phase * 116) * sc) | 0;
-    const rh = (rs * 0.5) | 0;
-    ctx.globalAlpha = Math.min(1, a);
-    ctx.drawImage(sprites.ring, -rh, -rh, rs, rs);
+  // Layer 1: Dithered fBm synchrotron wind magnetosphere halo (slow counter-rotation)
+  if (sprites.magnetoHalo) {
+    ctx.save();
+    ctx.rotate(-simT * 0.045);
+    const ms = 166 * sc * haloBreath;
+    ctx.globalAlpha = Math.min(0.85, baseA * 0.52);
+    drawCenteredMip(ctx, sprites.magnetoHalo, 0, 0, ms, ms, dpr);
+    ctx.restore();
   }
 
-  // 2. Smooth collimated relativistic twin lighthouse beam sweep (serene ~12s rotation)
+  // Layer 2: 3 phase-staggered slowly expanding concentric magnetic wave rings (period 4.8s)
+  if (sprites.ring) {
+    for (let k = 0; k < 3; k++) {
+      const phase = reduced ? 0.28 + k * 0.24 : (simT / 4.8 + k / 3) % 1;
+      const env = Math.sin(phase * Math.PI);
+      const a = baseA * env * (0.28 + pulse * 0.24);
+      if (a < 0.01) continue;
+      const rs = (48 + easeInOutSine(phase) * 134) * sc;
+      ctx.globalAlpha = Math.min(0.85, a);
+      drawCenteredMip(ctx, sprites.ring, 0, 0, rs, rs, dpr);
+    }
+  }
+
+  // Layers 3 & 4: Wide feathered scatter cone + collimated inner plasma beam (serene ~14s full rotation)
+  const beamRot = spec.angle + (reduced ? 0 : simT * 0.44);
   ctx.save();
-  ctx.rotate(spec.angle + t * 0.52);
-  const bw = (228 * sc * (1 + pulse * 0.14)) | 0;
-  const bh = (62 * sc) | 0;
-  ctx.globalAlpha = Math.min(1, baseA * (0.76 + pulse * 0.22));
-  ctx.drawImage(sprites.beamFan, -((bw * 0.5) | 0), -((bh * 0.5) | 0), bw, bh);
+  ctx.rotate(beamRot);
+  if (sprites.beamWide) {
+    const ww = 264 * sc * (1 + pulse * 0.12);
+    const wh = 72 * sc;
+    ctx.globalAlpha = Math.min(0.9, baseA * 0.64 * beamBreath);
+    drawCenteredMip(ctx, sprites.beamWide, 0, 0, ww, wh, dpr);
+  }
+  if (sprites.beamCore) {
+    const cw = 248 * sc * (1 + pulse * 0.14);
+    const ch = 28 * sc;
+    ctx.globalAlpha = Math.min(0.92, baseA * (0.76 + pulse * 0.18) * beamBreath);
+    drawCenteredMip(ctx, sprites.beamCore, 0, 0, cw, ch, dpr);
+  }
   ctx.restore();
 
-  // 3. Crystalline neutron core + optical cross diffraction
-  const breathe = reduced ? 1 : 0.94 + 0.06 * Math.sin(t * 1.9);
-  const cs = (88 * sc * breathe * (1 + pulse * 0.18)) | 0;
-  const ch = (cs * 0.5) | 0;
-  ctx.globalAlpha = Math.min(1, baseA * (0.94 + pulse * 0.2));
-  ctx.drawImage(sprites.core, -ch, -ch, cs, cs);
+  // Layer 5: Delicate counter-rotating 4-point diffraction star spikes
+  if (sprites.diffraction) {
+    ctx.save();
+    ctx.rotate(-spec.angle * 0.5 - (reduced ? 0 : simT * 0.09));
+    const ds = 96 * sc * coreBreath;
+    ctx.globalAlpha = Math.min(0.85, baseA * 0.54);
+    drawCenteredMip(ctx, sprites.diffraction, 0, 0, ds, ds, dpr);
+    ctx.restore();
+  }
+
+  // Layer 6: Crystalline neutron core
+  if (sprites.core) {
+    const cs = 84 * sc * coreBreath * (1 + pulse * 0.15);
+    ctx.globalAlpha = Math.min(0.94, baseA * (0.90 + pulse * 0.16));
+    drawCenteredMip(ctx, sprites.core, 0, 0, cs, cs, dpr);
+  }
 
   ctx.restore();
 }
 
+/* 5. Supernova Remnant (7 layered mipmapped sprites: omen -> blast -> dual shells -> temperature cooling) */
 function drawSupernova(
   ctx: CanvasRenderingContext2D,
   st: ActiveCanvasEventState,
@@ -718,62 +1034,113 @@ function drawSupernova(
   vr: ViewportRect,
   parX: number,
   parY: number,
-  reduced: boolean
+  dpr: number,
+  reduced: boolean,
+  slowT: number
 ): void {
   const spec = st.spec;
   const p = st.progress;
-  const sc = spec.scale * Math.min(1.15, Math.max(0.75, Math.min(vr.w, vr.h) / 680));
+  const sc = spec.scale * Math.min(1.16, Math.max(0.76, Math.min(vr.w, vr.h) / 680));
   const cx = vr.x + vr.w * spec.startX + parX * 9;
   const cy = vr.y + vr.h * spec.startY + parY * 7;
 
-  const grow = reduced ? 0.45 : easeInOutSine(p);
-  const outerSz = ((112 + grow * 96) * sc) | 0;
+  // Expansion slows naturally into long quiet remnant drift
+  const expandT = reduced ? 0.52 : smootherstep(0.06, 0.96, p);
+  const outerSz = (106 + expandT * 124) * sc;
   st.cx = cx;
   st.cy = cy;
-  st.halfW = outerSz * 0.5;
-  st.halfH = outerSz * 0.5;
+  st.halfW = outerSz * 0.52;
+  st.halfH = outerSz * 0.52;
 
-  if (!isEventDrawable(st.alpha, cx, cy, st.halfW + 30, st.halfH + 30, vr)) return;
+  // Expanding shockwave ring subtly boosts brightness of stars right on the blast front
+  st.starPerturb.active = st.alpha > 0.05;
+  st.starPerturb.cx = cx;
+  st.starPerturb.cy = cy;
+  st.starPerturb.radius = outerSz * 0.62;
+  st.starPerturb.strength = 0.24 * st.alpha;
+  st.starPerturb.ringFrac = 0.82;
 
-  const frac = clamp01(st.slowAccum / SLOW_EVENT_STEP_SEC);
-  const t = reduced ? 0 : lerpNum(st.prevTime, st.currTime, frac);
+  if (!isEventDrawable(st.alpha, cx, cy, st.halfW + 36, st.halfH + 36, vr)) return;
+
+  // Pre-nova quiet omen peaks early (p ~ 0.10) then softens into shell expansion
+  const omenEnv = smootherstep(0, 0.11, p) * (1 - smootherstep(0.14, 0.34, p));
+  const shellEnv = reduced ? st.alpha : smootherstep(0.09, 0.26, p) * st.alpha;
+  // Color-temperature cooling curve: warm amber inner shell gradually cools into dusty rose/violet over afterglow
+  const coolMix = reduced ? 0.45 : smootherstep(0.26, 0.78, p);
+  const corePulse = reduced ? 1 : 0.88 + 0.12 * calmOsc01(slowT, 4.2, 0.6);
 
   ctx.save();
-  ctx.translate(cx | 0, cy | 0);
+  ctx.translate(cx, cy);
   ctx.globalCompositeOperation = "lighter";
 
-  // 1. Ultra-faint spherical expanding shockwave ring
-  const swSz = ((126 + grow * 124) * sc) | 0;
-  const swH = (swSz * 0.5) | 0;
-  ctx.globalAlpha = st.alpha * 0.44 * (1 - p * 0.35);
-  ctx.drawImage(sprites.shockwave, -swH, -swH, swSz, swSz);
+  // Layer 1: Quiet pearl-gold pre-explosion omen halo
+  if (omenEnv > 0.01 && sprites.omenGlow) {
+    const os = (62 + omenEnv * 48) * sc;
+    ctx.globalAlpha = omenEnv * 0.68;
+    drawCenteredMip(ctx, sprites.omenGlow, 0, 0, os, os, dpr);
+  }
 
-  // 2. Outer ionized pale-cyan/indigo shell
-  ctx.save();
-  ctx.rotate(spec.angle + t * 0.015);
-  const oh = (outerSz * 0.5) | 0;
-  ctx.globalAlpha = st.alpha * 0.72;
-  ctx.drawImage(sprites.outerShell, -oh, -oh, outerSz, outerSz);
-  ctx.restore();
+  // Layer 2: Ultra-faint spherical expanding blast shockwave ring
+  if (shellEnv > 0.01 && sprites.shockwave) {
+    const swSz = (122 + expandT * 156) * sc;
+    ctx.globalAlpha = shellEnv * 0.42 * (1 - p * 0.32);
+    drawCenteredMip(ctx, sprites.shockwave, 0, 0, swSz, swSz, dpr);
+  }
 
-  // 3. Inner warm rose-amber filament ejecta shell
-  ctx.save();
-  ctx.rotate(-spec.angle - t * 0.012);
-  const inSz = ((82 + grow * 74) * sc) | 0;
-  const ih = (inSz * 0.5) | 0;
-  ctx.globalAlpha = st.alpha * 0.68;
-  ctx.drawImage(sprites.innerShell, -ih, -ih, inSz, inSz);
-  ctx.restore();
+  // Layer 3: Outer ionized pale-cyan / indigo Worley+fBm filament shell
+  if (shellEnv > 0.01 && sprites.outerShell) {
+    ctx.save();
+    ctx.rotate(spec.angle + (reduced ? 0 : slowT * 0.016));
+    ctx.globalAlpha = shellEnv * 0.74;
+    drawCenteredMip(ctx, sprites.outerShell, 0, 0, outerSz, outerSz, dpr);
+    ctx.restore();
+  }
 
-  // 4. Quiet remnant white-dwarf ember at core
-  const cSz = (38 * sc) | 0;
-  const ch = (cSz * 0.5) | 0;
-  ctx.globalAlpha = st.alpha * (0.78 + 0.14 * Math.sin(t * 1.4));
-  ctx.drawImage(sprites.remnantCore, -ch, -ch, cSz, cSz);
+  // Layers 4 & 5: Inner ejecta shell smoothly cooling from warm amber -> dusty rose-violet
+  const inSz = (76 + expandT * 92) * sc;
+  if (shellEnv > 0.01 && sprites.innerShellWarm) {
+    const warmA = shellEnv * (1 - coolMix * 0.72) * 0.72;
+    if (warmA > 0.01) {
+      ctx.save();
+      ctx.rotate(-spec.angle - (reduced ? 0 : slowT * 0.012));
+      ctx.globalAlpha = warmA;
+      drawCenteredMip(ctx, sprites.innerShellWarm, 0, 0, inSz, inSz, dpr);
+      ctx.restore();
+    }
+  }
+  if (shellEnv > 0.01 && sprites.innerShellCool) {
+    const coolA = shellEnv * (0.18 + coolMix * 0.68) * 0.68;
+    if (coolA > 0.01) {
+      ctx.save();
+      ctx.rotate(-spec.angle * 0.6 + (reduced ? 0 : slowT * 0.010));
+      const cSz = inSz * 1.08;
+      ctx.globalAlpha = coolA;
+      drawCenteredMip(ctx, sprites.innerShellCool, 0, 0, cSz, cSz, dpr);
+      ctx.restore();
+    }
+  }
+
+  // Layer 6: Micro-star dust knots drifting at distinct rotation rate
+  if (shellEnv > 0.01 && sprites.dustKnots) {
+    ctx.save();
+    ctx.rotate(spec.angle * 0.5 + (reduced ? 0 : slowT * 0.022));
+    const knSz = (86 + expandT * 84) * sc;
+    ctx.globalAlpha = shellEnv * 0.58;
+    drawCenteredMip(ctx, sprites.dustKnots, 0, 0, knSz, knSz, dpr);
+    ctx.restore();
+  }
+
+  // Layer 7: Quiet cooling white-dwarf ember core
+  if (sprites.remnantCore) {
+    const cSz = 44 * sc * (0.94 + 0.06 * corePulse);
+    ctx.globalAlpha = Math.max(omenEnv * 0.5, st.alpha * 0.78 * corePulse);
+    drawCenteredMip(ctx, sprites.remnantCore, 0, 0, cSz, cSz, dpr);
+  }
 
   ctx.restore();
 }
 
+/* 6. Exoplanet Eclipse / Transit (6 layered mipmapped sprites + rotating corona filaments + star dimming) */
 function drawEclipse(
   ctx: CanvasRenderingContext2D,
   st: ActiveCanvasEventState,
@@ -781,62 +1148,101 @@ function drawEclipse(
   vr: ViewportRect,
   parX: number,
   parY: number,
-  reduced: boolean
+  dpr: number,
+  reduced: boolean,
+  slowT: number
 ): void {
   const spec = st.spec;
   const p = st.progress;
-  const sc = spec.scale * Math.min(1.14, Math.max(0.75, Math.min(vr.w, vr.h) / 680));
+  const sc = spec.scale * Math.min(1.16, Math.max(0.76, Math.min(vr.w, vr.h) / 680));
   const starX = vr.x + vr.w * spec.startX + parX * 8;
   const starY = vr.y + vr.h * spec.startY + parY * 6;
 
-  const starSz = (124 * sc) | 0;
-  const starH = (starSz * 0.5) | 0;
+  const coronaSz = 162 * sc;
+  const starSz = 104 * sc;
   st.cx = starX;
   st.cy = starY;
-  st.halfW = starH;
-  st.halfH = starH;
+  st.halfW = coronaSz * 0.5;
+  st.halfH = coronaSz * 0.5;
 
-  if (!isEventDrawable(st.alpha, starX, starY, starH + 24, starH + 24, vr)) return;
+  if (!isEventDrawable(st.alpha, starX, starY, st.halfW + 28, st.halfH + 28, vr)) return;
 
-  // Exoplanet silhouette glides calmly across the host star face
-  const transitT = reduced ? 0.42 : easeInOutSine(p);
-  const span = 58 * sc;
+  // Sub-pixel smooth exoplanet silhouette gliding gently across the host star face
+  const transitT = reduced ? 0.41 : easeInOutSine(p);
+  const span = 62 * sc;
   const dx = lerpNum(-span, span, transitT) * spec.dir;
-  const dy = Math.sin((transitT - 0.5) * 1.1) * 7 * sc;
-  const occX = starX + dx + parX * 3;
-  const occY = starY + dy + parY * 2;
+  const dy = Math.sin((transitT - 0.5) * 1.05) * 7.5 * sc;
+  const occX = starX + dx + parX * 3.5;
+  const occY = starY + dy + parY * 2.2;
 
-  const starR = starSz * 0.155;
+  // Background stars directly behind the exoplanet shadow softly dim
+  st.starPerturb.active = st.alpha > 0.05;
+  st.starPerturb.cx = occX;
+  st.starPerturb.cy = occY;
+  st.starPerturb.radius = 52 * sc;
+  st.starPerturb.strength = -0.45 * st.alpha;
+  st.starPerturb.ringFrac = 0;
+
+  const starR = starSz * 0.255;
   const dist = Math.hypot(occX - starX, occY - starY);
-
-  // Edge-diffraction diamond-ring blooms gently when exoplanet limb kisses host star limb
-  const limbProx = Math.max(0, 1 - Math.abs(dist - starR * 1.15) / (starR * 1.05));
-  const diffAlpha = st.alpha * limbProx * limbProx * 0.85;
+  // Grazing limb contact blooms diamond-ring diffraction softly (zero sudden flash!)
+  const limbProx = Math.max(0, 1 - Math.abs(dist - starR * 1.1) / (starR * 1.08));
+  const diffAlpha = st.alpha * smootherstep(0, 1, limbProx) * 0.82;
+  const coronaBreath = reduced ? 1 : 0.92 + 0.08 * calmOsc01(slowT, 5.4, 0.9);
 
   ctx.save();
-  // 1. Host star + soft golden corona
+  // Layer 1: Wide Bayer-dithered warm champagne corona outer halo
   ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = st.alpha * 0.86;
-  ctx.drawImage(sprites.hostStar, (starX | 0) - starH, (starY | 0) - starH, starSz, starSz);
+  if (sprites.coronaOuter) {
+    ctx.globalAlpha = st.alpha * 0.72 * coronaBreath;
+    drawCenteredMip(ctx, sprites.coronaOuter, starX, starY, coronaSz, coronaSz, dpr);
+  }
 
-  // 2. Dark velvety exoplanet occluder silhouette (normal composite)
-  ctx.globalCompositeOperation = "source-over";
-  const occSz = (46 * sc) | 0;
-  const occH = (occSz * 0.5) | 0;
-  ctx.globalAlpha = st.alpha * 0.96;
-  ctx.drawImage(sprites.occluder, (occX | 0) - occH, (occY | 0) - occH, occSz, occSz);
+  // Layer 2: Pre-baked radial fBm solar corona streamer filaments (imperceptibly slow rotation)
+  if (sprites.coronaFilaments) {
+    ctx.save();
+    ctx.translate(starX, starY);
+    ctx.rotate(reduced ? 0.3 : slowT * 0.024);
+    const fSz = coronaSz * 1.06;
+    ctx.globalAlpha = st.alpha * 0.64 * (0.90 + 0.10 * calmOsc01(slowT, 6.2, 2.1));
+    drawCenteredMip(ctx, sprites.coronaFilaments, 0, 0, fSz, fSz, dpr);
+    ctx.restore();
+  }
 
-  // 3. Edge diffraction diamond-ring glow at grazing contact angle
+  // Layer 3: Crisp limb-darkened photosphere disc
+  if (sprites.hostStar) {
+    ctx.globalAlpha = st.alpha * 0.90;
+    drawCenteredMip(ctx, sprites.hostStar, starX, starY, starSz, starSz, dpr);
+  }
+
+  // Layer 4: Velvety dark obsidian exoplanet occluder (normal source-over composite)
+  if (sprites.occluder) {
+    ctx.globalCompositeOperation = "source-over";
+    const occSz = 50 * sc;
+    ctx.globalAlpha = st.alpha * 0.97;
+    drawCenteredMip(ctx, sprites.occluder, occX, occY, occSz, occSz, dpr);
+  }
+
+  // Layers 5 & 6: Chromatic edge-diffraction diamond-ring crescent + optical star spikes on grazing contact
   if (diffAlpha > 0.01) {
     const contactAng = Math.atan2(starY - occY, starX - occX);
     ctx.save();
-    ctx.translate(starX | 0, starY | 0);
+    ctx.translate(starX, starY);
     ctx.rotate(contactAng);
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = diffAlpha;
-    ctx.drawImage(sprites.diffractionCrescent, -starH, -starH, starSz, starSz);
+    if (sprites.diffractionCrescent) {
+      ctx.globalAlpha = diffAlpha;
+      drawCenteredMip(ctx, sprites.diffractionCrescent, 0, 0, coronaSz * 0.96, coronaSz * 0.96, dpr);
+    }
+    if (sprites.diffractionSpikes) {
+      const beadX = coronaSz * 0.96 * 0.152;
+      const spSz = 78 * sc * (0.85 + 0.25 * limbProx);
+      ctx.globalAlpha = diffAlpha * 0.72;
+      drawCenteredMip(ctx, sprites.diffractionSpikes, beadX, 0, spSz, spSz, dpr);
+    }
     ctx.restore();
   }
+
   ctx.restore();
 }
 
@@ -847,31 +1253,41 @@ export function drawRareCanvasEvent(
   parY: number,
   ecoSky: boolean,
   reduced: boolean,
-  nowMs: number
+  nowMs: number,
+  dpr = 1,
+  forceSyncBake = false
 ): void {
   lastEcoSky = ecoSky;
+  lastDpr = dpr;
   if (!active || active.alpha < 0.01) return;
-  const sprites = ensureSprites(active, ecoSky);
+
+  const sprites = ensureSprites(active, dpr, ecoSky, forceSyncBake);
   const pulse = getPulseBoost(active, nowMs);
+
+  // Smooth high-refresh interpolation factor between previous and current fixed-step states
+  const interpAlpha = reduced ? 1 : clamp01(active.logicAccum / FIXED_LOGIC_STEP_SEC);
+  const simT = reduced ? 0.5 : lerpNum(active.prevSimTime, active.currSimTime, interpAlpha);
+  const slowAlpha = reduced ? 1 : clamp01(active.slowAccum / SLOW_EVENT_STEP_SEC);
+  const slowT = reduced ? 0.5 : lerpNum(active.prevSlowTime, active.currSlowTime, slowAlpha);
 
   switch (sprites.kind) {
     case "splitting_bolide":
-      drawBolide(ctx, active, sprites, vr, parX, parY, reduced, pulse);
+      drawBolide(ctx, active, sprites, vr, parX, parY, dpr, reduced, pulse, simT, interpAlpha);
       break;
     case "aurora_curtain":
-      drawAurora(ctx, active, sprites, vr, parX, parY, ecoSky, reduced, pulse);
+      drawAurora(ctx, active, sprites, vr, parX, parY, dpr, ecoSky, reduced, pulse, slowT);
       break;
     case "freighter_convoy":
-      drawConvoy(ctx, active, sprites, vr, parX, parY, reduced, pulse, nowMs);
+      drawConvoy(ctx, active, sprites, vr, parX, parY, dpr, reduced, pulse, simT, nowMs);
       break;
     case "resonant_pulsar":
-      drawPulsar(ctx, active, sprites, vr, parX, parY, reduced, pulse);
+      drawPulsar(ctx, active, sprites, vr, parX, parY, dpr, reduced, pulse, simT);
       break;
     case "supernova_remnant":
-      drawSupernova(ctx, active, sprites, vr, parX, parY, reduced);
+      drawSupernova(ctx, active, sprites, vr, parX, parY, dpr, reduced, slowT);
       break;
     case "eclipse_transit":
-      drawEclipse(ctx, active, sprites, vr, parX, parY, reduced);
+      drawEclipse(ctx, active, sprites, vr, parX, parY, dpr, reduced, slowT);
       break;
   }
 }
@@ -886,11 +1302,11 @@ export function createDefaultSpecForKind(
     return {
       id,
       kind,
-      durMs: Math.round((13.5 + rand() * 3.0) * 1000),
-      startX: dir > 0 ? 0.16 + rand() * 0.14 : 0.7 + rand() * 0.14,
+      durMs: Math.round((15.0 + rand() * 3.5) * 1000),
+      startX: dir > 0 ? 0.16 + rand() * 0.14 : 0.70 + rand() * 0.14,
       startY: 0.13 + rand() * 0.08,
       endX: dir > 0 ? 0.72 + rand() * 0.14 : 0.16 + rand() * 0.14,
-      endY: 0.24 + rand() * 0.12,
+      endY: 0.24 + rand() * 0.11,
       scale: 0.94 + rand() * 0.16,
       angle: 0,
       dir,
@@ -901,22 +1317,22 @@ export function createDefaultSpecForKind(
     return {
       id,
       kind,
-      durMs: Math.round((20 + rand() * 5) * 1000),
+      durMs: Math.round((22 + rand() * 5) * 1000),
       startX: x0,
-      startY: 0.18 + rand() * 0.08,
+      startY: 0.17 + rand() * 0.08,
       endX: x0 + dir * 0.05,
-      endY: 0.18 + rand() * 0.08,
+      endY: 0.17 + rand() * 0.08,
       scale: 0.94 + rand() * 0.14,
       angle: 0,
       dir,
     };
   }
   if (kind === "freighter_convoy") {
-    const y0 = 0.16 + rand() * 0.11;
+    const y0 = 0.16 + rand() * 0.10;
     return {
       id,
       kind,
-      durMs: Math.round((21 + rand() * 5) * 1000),
+      durMs: Math.round((22 + rand() * 5) * 1000),
       startX: dir > 0 ? 0.14 : 0.86,
       startY: y0,
       endX: dir > 0 ? 0.86 : 0.14,
@@ -928,11 +1344,11 @@ export function createDefaultSpecForKind(
   }
   if (kind === "resonant_pulsar") {
     const x0 = 0.24 + rand() * 0.52;
-    const y0 = 0.16 + rand() * 0.11;
+    const y0 = 0.16 + rand() * 0.10;
     return {
       id,
       kind,
-      durMs: Math.round((18 + rand() * 4) * 1000),
+      durMs: Math.round((20 + rand() * 4) * 1000),
       startX: x0,
       startY: y0,
       endX: x0 + dir * 0.03,
@@ -944,11 +1360,11 @@ export function createDefaultSpecForKind(
   }
   if (kind === "supernova_remnant") {
     const x0 = 0.26 + rand() * 0.48;
-    const y0 = 0.16 + rand() * 0.11;
+    const y0 = 0.16 + rand() * 0.10;
     return {
       id,
       kind,
-      durMs: Math.round((23 + rand() * 4) * 1000),
+      durMs: Math.round((28 + rand() * 6) * 1000), // Tens of seconds of quiet cooling afterglow
       startX: x0,
       startY: y0,
       endX: x0,
@@ -960,11 +1376,11 @@ export function createDefaultSpecForKind(
   }
   // eclipse_transit
   const ex0 = 0.26 + rand() * 0.48;
-  const ey0 = 0.16 + rand() * 0.11;
+  const ey0 = 0.16 + rand() * 0.10;
   return {
     id,
     kind,
-    durMs: Math.round((21 + rand() * 4) * 1000),
+    durMs: Math.round((23 + rand() * 4) * 1000),
     startX: ex0,
     startY: ey0,
     endX: ex0,
