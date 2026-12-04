@@ -92,3 +92,38 @@ test("resolveViewportPixels and computeSingularityHitboxSize compute crisp GPU p
   assert.equal(computeSingularityHitboxSize(56), 252);
   assert.equal(computeSingularityHitboxSize(10), 120);
 });
+
+test("all 8 phenomena are cataloged, unlockable, and reachable via pickWeightedPhenomenon", async () => {
+  const { PHENOMENA, isPhenomenonId } = await import("../data/phenomena.ts");
+  assert.equal(PHENOMENA.length, 8);
+  const expectedIds = [
+    "splitting_bolide",
+    "aurora_curtain",
+    "singularity_lens",
+    "freighter_convoy",
+    "resonant_pulsar",
+    "supernova_remnant",
+    "eclipse_transit",
+    "meteor_shower",
+  ];
+  for (const id of expectedIds) {
+    assert.equal(isPhenomenonId(id), true);
+    assert.equal(resolvePhenomenonSpawn(id, "sol", "earth", null), id);
+  }
+
+  const seen = new Set<string>();
+  for (let i = 0; i < 200; i++) {
+    seen.add(pickWeightedPhenomenon("expanse", "jupiter", null, () => i / 200));
+  }
+  assert.equal(seen.size, 8);
+  for (const id of expectedIds) {
+    assert.equal(seen.has(id), true, `Expected ${id} to be reachable in expanse sector`);
+  }
+
+  assert.equal(computePhenomenonDewGain("supernova_remnant", "sighted", false), 1);
+  assert.equal(computePhenomenonDewGain("supernova_remnant", "captured", false), 2);
+  assert.equal(computePhenomenonDewGain("supernova_remnant", "captured", true), 1);
+  assert.equal(computePhenomenonDewGain("eclipse_transit", "captured", false), 2);
+  assert.equal(computePhenomenonDewGain("meteor_shower", "captured", false), 2);
+});
+

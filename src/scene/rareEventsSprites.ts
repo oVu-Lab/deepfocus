@@ -168,7 +168,8 @@ export type RareSpriteKind =
   | "freighter_convoy"
   | "resonant_pulsar"
   | "supernova_remnant"
-  | "eclipse_transit";
+  | "eclipse_transit"
+  | "meteor_shower";
 
 export interface BolideSprites extends SpritePack {
   readonly kind: "splitting_bolide";
@@ -236,13 +237,23 @@ export interface EclipseSprites extends SpritePack {
   diffractionSpikes: MipPyramid | null;
 }
 
+export interface MeteorShowerSprites extends SpritePack {
+  readonly kind: "meteor_shower";
+  radiantHalo: MipPyramid | null;
+  streakCool: MipPyramid | null;
+  streakWarm: MipPyramid | null;
+  streakSilver: MipPyramid | null;
+  spark: MipPyramid | null;
+}
+
 export type RareEventSpritePack =
   | BolideSprites
   | AuroraSprites
   | ConvoySprites
   | PulsarSprites
   | SupernovaSprites
-  | EclipseSprites;
+  | EclipseSprites
+  | MeteorShowerSprites;
 
 /* =========================================================================
  * Bounded LRU Cache + Idle Pre-Bake Scheduler (Zero >16ms Frame Spikes)
@@ -1473,6 +1484,137 @@ function createEclipsePack(dpr: number, ecoSky: boolean): EclipseSprites {
 }
 
 /* =========================================================================
+ * 7. Radiant Meteor Shower (5 Lightweight Mipmapped Sprites)
+ *    Dithered radiant halo + cool cyan, warm champagne, and pearlescent meteor streaks + sparkle mote
+ * ========================================================================= */
+function bakeShowerStreakMip(
+  w: number,
+  h: number,
+  outerRgba: string,
+  midRgba: string,
+  coreRgba: string
+): MipPyramid {
+  const c = makeOffscreen(w, h);
+  const g = c.getContext("2d");
+  if (g) {
+    const cy = h * 0.5;
+    const gOut = g.createLinearGradient(0, cy, w - 2, cy);
+    gOut.addColorStop(0, "rgba(0,0,0,0)");
+    gOut.addColorStop(0.42, outerRgba);
+    gOut.addColorStop(0.84, midRgba);
+    gOut.addColorStop(1, coreRgba);
+    g.fillStyle = gOut;
+    g.beginPath();
+    g.moveTo(0, cy);
+    g.lineTo(w - 4, cy - h * 0.28);
+    g.lineTo(w - 1, cy);
+    g.lineTo(w - 4, cy + h * 0.28);
+    g.closePath();
+    g.fill();
+
+    // Incandescent pinpoint meteor head & razor spine
+    const gIn = g.createLinearGradient(w * 0.45, cy, w - 1, cy);
+    gIn.addColorStop(0, "rgba(255,252,244,0)");
+    gIn.addColorStop(0.7, "rgba(255,252,246,0.58)");
+    gIn.addColorStop(1, "rgba(255,253,248,0.96)");
+    g.fillStyle = gIn;
+    g.beginPath();
+    g.moveTo(w * 0.42, cy);
+    g.lineTo(w - 3, cy - h * 0.09);
+    g.lineTo(w - 1, cy);
+    g.lineTo(w - 3, cy + h * 0.09);
+    g.closePath();
+    g.fill();
+  }
+  return buildMipPyramid(c, 3);
+}
+
+function createMeteorShowerPack(dpr: number, ecoSky: boolean): MeteorShowerSprites {
+  let radiantHalo: MipPyramid | null = null;
+  let streakCool: MipPyramid | null = null;
+  let streakWarm: MipPyramid | null = null;
+  let streakSilver: MipPyramid | null = null;
+  let spark: MipPyramid | null = null;
+
+  const sw = clampBakeDim(184, dpr, ecoSky, 512);
+  const sh = clampBakeDim(22, dpr, ecoSky, 64);
+
+  const steps: Array<() => MipPyramid> = [
+    // Step 0: Quiet Bayer-dithered celestial radiant halo (instant frame-0 omen)
+    () =>
+      bakeDitheredRadialMip(
+        clampBakeDim(144, dpr, ecoSky, 384),
+        [
+          [0, 232, 244, 255, 0.34],
+          [0.22, 168, 212, 246, 0.18],
+          [0.58, 126, 168, 224, 0.06],
+          [1, 92, 126, 192, 0],
+        ],
+        1.5,
+        1.25
+      ),
+    // Step 1: Glacial sapphire-cyan meteor ribbon
+    () =>
+      bakeShowerStreakMip(
+        sw,
+        sh,
+        "rgba(136, 198, 246, 0.18)",
+        "rgba(186, 228, 255, 0.56)",
+        "rgba(248, 252, 255, 0.92)"
+      ),
+    // Step 2: Warm champagne-amber meteor ribbon
+    () =>
+      bakeShowerStreakMip(
+        sw,
+        sh,
+        "rgba(232, 182, 124, 0.18)",
+        "rgba(248, 214, 158, 0.54)",
+        "rgba(255, 250, 238, 0.92)"
+      ),
+    // Step 3: Pearlescent silver hairline meteor ribbon
+    () =>
+      bakeShowerStreakMip(
+        clampBakeDim(156, dpr, ecoSky, 384),
+        clampBakeDim(18, dpr, ecoSky, 48),
+        "rgba(196, 218, 244, 0.16)",
+        "rgba(232, 242, 255, 0.50)",
+        "rgba(255, 253, 248, 0.90)"
+      ),
+    // Step 4: Delicate 4-point wish-star diffraction glint
+    () => {
+      const s = clampBakeDim(56, dpr, ecoSky, 192);
+      return bakeDiffractionCrossMip(s, "rgba(250,252,255,0.72)", "rgba(182,220,252,0.18)", 2, Math.max(1.1, s * 0.018));
+    },
+  ];
+
+  const assigners: Array<(m: MipPyramid) => void> = [
+    (m) => { radiantHalo = m; },
+    (m) => { streakCool = m; },
+    (m) => { streakWarm = m; },
+    (m) => { streakSilver = m; },
+    (m) => { spark = m; },
+  ];
+
+  const base = makePackBase(
+    "meteor_shower",
+    steps,
+    assigners,
+    () => [radiantHalo, streakCool, streakWarm, streakSilver, spark],
+    () => {
+      radiantHalo = streakCool = streakWarm = streakSilver = spark = null;
+    }
+  );
+
+  return Object.defineProperties(base, {
+    radiantHalo: { get: () => radiantHalo, enumerable: true },
+    streakCool: { get: () => streakCool, enumerable: true },
+    streakWarm: { get: () => streakWarm, enumerable: true },
+    streakSilver: { get: () => streakSilver, enumerable: true },
+    spark: { get: () => spark, enumerable: true },
+  }) as MeteorShowerSprites;
+}
+
+/* =========================================================================
  * Public Sprite Pack Acquisition, Idle Prebake & Clean Disposal
  * ========================================================================= */
 function makeCacheKey(kind: RareSpriteKind, dpr: number, ecoSky: boolean): string {
@@ -1486,7 +1628,8 @@ function createPackForKind(kind: RareSpriteKind, dpr: number, ecoSky: boolean): 
   if (kind === "freighter_convoy") return createConvoyPack(dpr, ecoSky);
   if (kind === "resonant_pulsar") return createPulsarPack(dpr, ecoSky);
   if (kind === "supernova_remnant") return createSupernovaPack(dpr, ecoSky);
-  return createEclipsePack(dpr, ecoSky);
+  if (kind === "eclipse_transit") return createEclipsePack(dpr, ecoSky);
+  return createMeteorShowerPack(dpr, ecoSky);
 }
 
 /**

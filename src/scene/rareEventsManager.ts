@@ -31,15 +31,13 @@ import {
   type BolideSprites,
   type ConvoySprites,
   type EclipseSprites,
+  type MeteorShowerSprites,
   type PulsarSprites,
   type RareEventSpritePack,
   type SupernovaSprites,
 } from "./rareEventsSprites";
 
-export type CanvasRareEventKind =
-  | Exclude<PhenomenonId, "singularity_lens">
-  | "supernova_remnant"
-  | "eclipse_transit";
+export type CanvasRareEventKind = Exclude<PhenomenonId, "singularity_lens">;
 
 export interface RareCanvasEventSpec {
   id: number;
@@ -88,6 +86,30 @@ const AURORA_PHASE = new Float32Array([2.6, 1.7, 0.9, 0.0, 3.8]);
 const AURORA_SCROLL = new Float32Array([-0.011, 0.014, -0.017, 0.021, 0.015]);
 const AURORA_WAVE_AMP = new Float32Array([6.5, 9.0, 11.5, 13.5, 10.5]);
 const AURORA_ALPHA = new Float32Array([0.48, 0.58, 0.68, 0.78, 0.54]);
+
+// Pre-allocated deterministic radiant meteor shower descriptor tables (16 tracks, 0 runtime allocs)
+const SHOWER_COUNT = 16;
+const SHOWER_PHASE = new Float32Array([
+  0.02, 0.09, 0.16, 0.23, 0.30, 0.37, 0.44, 0.51,
+  0.58, 0.65, 0.71, 0.78, 0.84, 0.90, 0.95, 0.12,
+]);
+const SHOWER_PERIOD = new Float32Array([
+  2.35, 2.80, 2.15, 3.05, 2.55, 2.25, 2.95, 2.45,
+  2.70, 2.20, 3.15, 2.50, 2.85, 2.30, 2.65, 2.40,
+]);
+const SHOWER_FAN = new Float32Array([
+  -0.36, -0.24, -0.14, -0.04, 0.06, 0.16, 0.26, 0.36,
+  -0.30, -0.18, -0.08, 0.02, 0.12, 0.22, 0.32, -0.02,
+]);
+const SHOWER_DIST = new Float32Array([
+  0.78, 0.96, 1.12, 0.88, 1.05, 0.82, 1.18, 0.92,
+  1.02, 0.86, 1.14, 0.94, 0.80, 1.08, 0.90, 1.00,
+]);
+const SHOWER_LEN = new Float32Array([
+  0.86, 1.08, 1.24, 0.94, 1.16, 0.82, 1.30, 0.98,
+  1.10, 0.88, 1.22, 1.02, 0.84, 1.14, 0.96, 1.06,
+]);
+const SHOWER_TINT = new Uint8Array([0, 2, 1, 0, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1]); // 0=cool, 1=warm, 2=silver
 
 interface ActiveCanvasEventState {
   spec: RareCanvasEventSpec;
@@ -1067,31 +1089,38 @@ function drawSupernova(
   const shellEnv = reduced ? st.alpha : smootherstep(0.09, 0.26, p) * st.alpha;
   // Color-temperature cooling curve: warm amber inner shell gradually cools into dusty rose/violet over afterglow
   const coolMix = reduced ? 0.45 : smootherstep(0.26, 0.78, p);
-  const corePulse = reduced ? 1 : 0.88 + 0.12 * calmOsc01(slowT, 4.2, 0.6);
+  const hoverLift = st.hovered ? 0.12 : 0;
+  const pulse = st.pulseAtMs > 0 ? Math.max(0, 1 - (performance.now() - st.pulseAtMs) / 920) : 0;
+  const corePulse = (reduced ? 1 : 0.88 + 0.12 * calmOsc01(slowT, 4.2, 0.6)) + pulse * 0.22 + hoverLift * 0.5;
 
   ctx.save();
   ctx.translate(cx, cy);
   ctx.globalCompositeOperation = "lighter";
 
   // Layer 1: Quiet pearl-gold pre-explosion omen halo
-  if (omenEnv > 0.01 && sprites.omenGlow) {
-    const os = (62 + omenEnv * 48) * sc;
-    ctx.globalAlpha = omenEnv * 0.68;
+  if ((omenEnv > 0.01 || pulse > 0.02) && sprites.omenGlow) {
+    const os = (62 + Math.max(omenEnv, pulse) * 52) * sc;
+    ctx.globalAlpha = Math.min(0.85, Math.max(omenEnv * 0.68, pulse * 0.42 * st.alpha));
     drawCenteredMip(ctx, sprites.omenGlow, 0, 0, os, os, dpr);
   }
 
-  // Layer 2: Ultra-faint spherical expanding blast shockwave ring
+  // Layer 2: Ultra-faint spherical expanding blast shockwave ring (plus interactive resonance wave!)
   if (shellEnv > 0.01 && sprites.shockwave) {
     const swSz = (122 + expandT * 156) * sc;
-    ctx.globalAlpha = shellEnv * 0.42 * (1 - p * 0.32);
+    ctx.globalAlpha = Math.min(0.75, shellEnv * (0.42 + hoverLift * 0.4) * (1 - p * 0.32));
     drawCenteredMip(ctx, sprites.shockwave, 0, 0, swSz, swSz, dpr);
+    if (pulse > 0.02) {
+      const pSz = (86 + (1 - pulse) * 195) * sc;
+      ctx.globalAlpha = pulse * st.alpha * 0.56;
+      drawCenteredMip(ctx, sprites.shockwave, 0, 0, pSz, pSz, dpr);
+    }
   }
 
   // Layer 3: Outer ionized pale-cyan / indigo Worley+fBm filament shell
   if (shellEnv > 0.01 && sprites.outerShell) {
     ctx.save();
     ctx.rotate(spec.angle + (reduced ? 0 : slowT * 0.016));
-    ctx.globalAlpha = shellEnv * 0.74;
+    ctx.globalAlpha = Math.min(0.88, shellEnv * (0.74 + hoverLift * 0.4 + pulse * 0.14));
     drawCenteredMip(ctx, sprites.outerShell, 0, 0, outerSz, outerSz, dpr);
     ctx.restore();
   }
@@ -1099,22 +1128,22 @@ function drawSupernova(
   // Layers 4 & 5: Inner ejecta shell smoothly cooling from warm amber -> dusty rose-violet
   const inSz = (76 + expandT * 92) * sc;
   if (shellEnv > 0.01 && sprites.innerShellWarm) {
-    const warmA = shellEnv * (1 - coolMix * 0.72) * 0.72;
+    const warmA = shellEnv * (1 - coolMix * 0.72) * (0.72 + hoverLift * 0.35 + pulse * 0.12);
     if (warmA > 0.01) {
       ctx.save();
       ctx.rotate(-spec.angle - (reduced ? 0 : slowT * 0.012));
-      ctx.globalAlpha = warmA;
+      ctx.globalAlpha = Math.min(0.88, warmA);
       drawCenteredMip(ctx, sprites.innerShellWarm, 0, 0, inSz, inSz, dpr);
       ctx.restore();
     }
   }
   if (shellEnv > 0.01 && sprites.innerShellCool) {
-    const coolA = shellEnv * (0.18 + coolMix * 0.68) * 0.68;
+    const coolA = shellEnv * (0.18 + coolMix * 0.68) * (0.68 + hoverLift * 0.35 + pulse * 0.14);
     if (coolA > 0.01) {
       ctx.save();
       ctx.rotate(-spec.angle * 0.6 + (reduced ? 0 : slowT * 0.010));
       const cSz = inSz * 1.08;
-      ctx.globalAlpha = coolA;
+      ctx.globalAlpha = Math.min(0.86, coolA);
       drawCenteredMip(ctx, sprites.innerShellCool, 0, 0, cSz, cSz, dpr);
       ctx.restore();
     }
@@ -1125,7 +1154,7 @@ function drawSupernova(
     ctx.save();
     ctx.rotate(spec.angle * 0.5 + (reduced ? 0 : slowT * 0.022));
     const knSz = (86 + expandT * 84) * sc;
-    ctx.globalAlpha = shellEnv * 0.58;
+    ctx.globalAlpha = Math.min(0.82, shellEnv * (0.58 + pulse * 0.18));
     drawCenteredMip(ctx, sprites.dustKnots, 0, 0, knSz, knSz, dpr);
     ctx.restore();
   }
@@ -1133,7 +1162,7 @@ function drawSupernova(
   // Layer 7: Quiet cooling white-dwarf ember core
   if (sprites.remnantCore) {
     const cSz = 44 * sc * (0.94 + 0.06 * corePulse);
-    ctx.globalAlpha = Math.max(omenEnv * 0.5, st.alpha * 0.78 * corePulse);
+    ctx.globalAlpha = Math.min(0.92, Math.max(omenEnv * 0.5, st.alpha * 0.78 * corePulse));
     drawCenteredMip(ctx, sprites.remnantCore, 0, 0, cSz, cSz, dpr);
   }
 
@@ -1150,7 +1179,8 @@ function drawEclipse(
   parY: number,
   dpr: number,
   reduced: boolean,
-  slowT: number
+  slowT: number,
+  pulse: number
 ): void {
   const spec = st.spec;
   const p = st.progress;
@@ -1183,18 +1213,19 @@ function drawEclipse(
   st.starPerturb.strength = -0.45 * st.alpha;
   st.starPerturb.ringFrac = 0;
 
+  const hoverLift = st.hovered ? 0.10 : 0;
   const starR = starSz * 0.255;
   const dist = Math.hypot(occX - starX, occY - starY);
-  // Grazing limb contact blooms diamond-ring diffraction softly (zero sudden flash!)
+  // Grazing limb contact blooms diamond-ring diffraction softly (plus gentle interactive diamond shimmer!)
   const limbProx = Math.max(0, 1 - Math.abs(dist - starR * 1.1) / (starR * 1.08));
-  const diffAlpha = st.alpha * smootherstep(0, 1, limbProx) * 0.82;
-  const coronaBreath = reduced ? 1 : 0.92 + 0.08 * calmOsc01(slowT, 5.4, 0.9);
+  const diffAlpha = Math.min(0.92, st.alpha * (smootherstep(0, 1, limbProx) * 0.82 + pulse * 0.42 + hoverLift * 0.35));
+  const coronaBreath = (reduced ? 1 : 0.92 + 0.08 * calmOsc01(slowT, 5.4, 0.9)) + pulse * 0.14 + hoverLift * 0.4;
 
   ctx.save();
   // Layer 1: Wide Bayer-dithered warm champagne corona outer halo
   ctx.globalCompositeOperation = "lighter";
   if (sprites.coronaOuter) {
-    ctx.globalAlpha = st.alpha * 0.72 * coronaBreath;
+    ctx.globalAlpha = Math.min(0.88, st.alpha * 0.72 * coronaBreath);
     drawCenteredMip(ctx, sprites.coronaOuter, starX, starY, coronaSz, coronaSz, dpr);
   }
 
@@ -1203,8 +1234,8 @@ function drawEclipse(
     ctx.save();
     ctx.translate(starX, starY);
     ctx.rotate(reduced ? 0.3 : slowT * 0.024);
-    const fSz = coronaSz * 1.06;
-    ctx.globalAlpha = st.alpha * 0.64 * (0.90 + 0.10 * calmOsc01(slowT, 6.2, 2.1));
+    const fSz = coronaSz * (1.06 + pulse * 0.08);
+    ctx.globalAlpha = Math.min(0.86, st.alpha * (0.64 + hoverLift * 0.3 + pulse * 0.16) * (0.90 + 0.10 * calmOsc01(slowT, 6.2, 2.1)));
     drawCenteredMip(ctx, sprites.coronaFilaments, 0, 0, fSz, fSz, dpr);
     ctx.restore();
   }
@@ -1236,11 +1267,154 @@ function drawEclipse(
     }
     if (sprites.diffractionSpikes) {
       const beadX = coronaSz * 0.96 * 0.152;
-      const spSz = 78 * sc * (0.85 + 0.25 * limbProx);
+      const spSz = 78 * sc * (0.85 + 0.25 * Math.max(limbProx, pulse));
       ctx.globalAlpha = diffAlpha * 0.72;
       drawCenteredMip(ctx, sprites.diffractionSpikes, beadX, 0, spSz, spSz, dpr);
     }
     ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+/* 7. Radiant Meteor Shower (5 lightweight mipmapped sprites + 16 deterministic zero-alloc perspective streaks + wish wave) */
+function drawMeteorShower(
+  ctx: CanvasRenderingContext2D,
+  st: ActiveCanvasEventState,
+  sprites: MeteorShowerSprites,
+  vr: ViewportRect,
+  parX: number,
+  parY: number,
+  dpr: number,
+  ecoSky: boolean,
+  reduced: boolean,
+  pulse: number,
+  simT: number,
+  slowT: number
+): void {
+  const spec = st.spec;
+  const sc = spec.scale * Math.min(1.18, Math.max(0.76, Math.min(vr.w, vr.h) / 680));
+  const rx = vr.x + vr.w * spec.startX + parX * 10;
+  const ry = vr.y + vr.h * spec.startY + parY * 7;
+
+  // Hitbox centered slightly downrange from radiant where the shower fans widest
+  const baseAng = spec.dir > 0 ? 0.56 : Math.PI - 0.56;
+  const cosB = Math.cos(baseAng);
+  const sinB = Math.sin(baseAng);
+  const spreadRadius = Math.min(vr.w * 0.34, 340 * sc);
+
+  st.cx = rx + cosB * spreadRadius * 0.42;
+  st.cy = ry + sinB * spreadRadius * 0.42;
+  st.halfW = spreadRadius * 0.62;
+  st.halfH = spreadRadius * 0.38;
+
+  // Subtle brightening shimmer on background stars around the radiant
+  st.starPerturb.active = st.alpha > 0.04;
+  st.starPerturb.cx = rx;
+  st.starPerturb.cy = ry;
+  st.starPerturb.radius = 128 * sc;
+  st.starPerturb.strength = 0.26 * st.alpha;
+  st.starPerturb.ringFrac = 0.25;
+
+  if (!isEventDrawable(st.alpha, st.cx, st.cy, st.halfW + 120, st.halfH + 100, vr)) return;
+
+  const hoverLift = st.hovered ? 0.14 : 0;
+  const radBreath = (reduced ? 1 : 0.86 + 0.14 * calmOsc01(slowT, 4.4, 0.3)) + pulse * 0.28 + hoverLift * 0.5;
+
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+
+  // Layer 1: Quiet Bayer-dithered celestial radiant point & pinpoint spark
+  if (sprites.radiantHalo) {
+    const hSz = 118 * sc * (0.94 + 0.06 * radBreath);
+    ctx.globalAlpha = Math.min(0.75, st.alpha * 0.42 * radBreath);
+    drawCenteredMip(ctx, sprites.radiantHalo, rx, ry, hSz, hSz, dpr);
+  }
+  if (sprites.spark) {
+    const spSz = 34 * sc * (0.9 + 0.15 * radBreath);
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(reduced ? 0.25 : slowT * 0.09);
+    ctx.globalAlpha = Math.min(0.84, st.alpha * (0.48 + pulse * 0.34 + hoverLift * 0.4));
+    drawCenteredMip(ctx, sprites.spark, 0, 0, spSz, spSz, dpr);
+    ctx.restore();
+  }
+
+  // Layer 2: Multi-wave parallel-perspective shooting star streams fanning from radiant (0 runtime allocs!)
+  const count = ecoSky ? 10 : SHOWER_COUNT;
+  for (let i = 0; i < count; i++) {
+    const period = SHOWER_PERIOD[i];
+    // Deterministic smooth loop phase per meteor track
+    const cycle = reduced ? (0.28 + (i % 5) * 0.13) : (simT / period + SHOWER_PHASE[i]) % 1;
+    // Active luminous window occupies [0.06..0.72] of each track's period so waves breathe naturally
+    const localT = (cycle - 0.06) / 0.66;
+    if (localT <= 0 || localT >= 1) continue;
+
+    const env = smootherstep(0, 0.22, localT) * (1 - smootherstep(0.56, 1, localT));
+    const alpha = st.alpha * env * (0.64 + hoverLift * 0.35 + (i % 3 === 0 ? 0.14 : 0));
+    if (alpha < 0.01) continue;
+
+    const ang = baseAng + SHOWER_FAN[i] * 0.72;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const maxTravel = spreadRadius * SHOWER_DIST[i];
+    // Perspective acceleration: streaks start further from radiant as they travel outward
+    const startOff = 24 * sc + (i % 4) * 14 * sc;
+    const travel = startOff + easeInOutSine(localT) * maxTravel;
+    const hx = rx + ca * travel;
+    const hy = ry + sa * travel;
+
+    const len = (72 + 54 * Math.sin(localT * Math.PI)) * sc * SHOWER_LEN[i];
+    const thick = (9.5 + (i % 3) * 2.2) * sc;
+    const tint = SHOWER_TINT[i];
+    const mip =
+      tint === 0
+        ? sprites.streakCool
+        : tint === 1
+          ? sprites.streakWarm
+          : sprites.streakSilver;
+    if (!mip) continue;
+
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(ang);
+    ctx.globalAlpha = Math.min(0.88, alpha);
+    const img = pickMip(mip, len * dpr);
+    // Sprite head sits at right edge (`x = 0`), tail extends backward (`-len..0`)
+    ctx.drawImage(img, -len, -thick * 0.5, len, thick);
+
+    // Occasional micro-glint at peak burn-in of brightest meteors
+    if (sprites.spark && i % 4 === 0 && localT > 0.28 && localT < 0.62) {
+      const gA = Math.sin(((localT - 0.28) / 0.34) * Math.PI) * alpha * 0.68;
+      if (gA > 0.02) {
+        const gs = 18 * sc;
+        ctx.globalAlpha = gA;
+        drawCenteredMip(ctx, sprites.spark, -2, 0, gs, gs, dpr);
+      }
+    }
+    ctx.restore();
+  }
+
+  // Layer 3: Interactive click/capture "wish cascade" — 4 synchronized warm-champagne streaks fanning smoothly
+  if (pulse > 0.02 && sprites.streakWarm) {
+    const wishT = 1 - pulse;
+    const wishEnv = smootherstep(0, 0.16, wishT) * (1 - smootherstep(0.55, 1, wishT));
+    if (wishEnv > 0.01) {
+      for (let k = 0; k < 4; k++) {
+        const ang = baseAng + (k - 1.5) * 0.22;
+        const travel = (26 + wishT * spreadRadius * (0.95 + k * 0.08)) * (0.92 + 0.08 * sc);
+        const hx = rx + Math.cos(ang) * travel;
+        const hy = ry + Math.sin(ang) * travel;
+        const len = (108 + k * 14) * sc * (0.55 + 0.45 * wishEnv);
+        const thick = 13 * sc;
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.rotate(ang);
+        ctx.globalAlpha = Math.min(0.90, st.alpha * wishEnv * 0.85);
+        ctx.drawImage(pickMip(sprites.streakWarm, len * dpr), -len, -thick * 0.5, len, thick);
+        ctx.restore();
+      }
+    }
   }
 
   ctx.restore();
@@ -1287,7 +1461,10 @@ export function drawRareCanvasEvent(
       drawSupernova(ctx, active, sprites, vr, parX, parY, dpr, reduced, slowT);
       break;
     case "eclipse_transit":
-      drawEclipse(ctx, active, sprites, vr, parX, parY, dpr, reduced, slowT);
+      drawEclipse(ctx, active, sprites, vr, parX, parY, dpr, reduced, slowT, pulse);
+      break;
+    case "meteor_shower":
+      drawMeteorShower(ctx, active, sprites, vr, parX, parY, dpr, ecoSky, reduced, pulse, simT, slowT);
       break;
   }
 }
@@ -1374,18 +1551,34 @@ export function createDefaultSpecForKind(
       dir,
     };
   }
-  // eclipse_transit
-  const ex0 = 0.26 + rand() * 0.48;
-  const ey0 = 0.16 + rand() * 0.10;
+  if (kind === "eclipse_transit") {
+    const ex0 = 0.26 + rand() * 0.48;
+    const ey0 = 0.16 + rand() * 0.10;
+    return {
+      id,
+      kind,
+      durMs: Math.round((23 + rand() * 4) * 1000),
+      startX: ex0,
+      startY: ey0,
+      endX: ex0,
+      endY: ey0,
+      scale: 0.98 + rand() * 0.14,
+      angle: 0,
+      dir,
+    };
+  }
+  // meteor_shower
+  const mx0 = dir > 0 ? 0.22 + rand() * 0.20 : 0.58 + rand() * 0.20;
+  const my0 = 0.11 + rand() * 0.07;
   return {
     id,
-    kind,
-    durMs: Math.round((23 + rand() * 4) * 1000),
-    startX: ex0,
-    startY: ey0,
-    endX: ex0,
-    endY: ey0,
-    scale: 0.98 + rand() * 0.14,
+    kind: "meteor_shower",
+    durMs: Math.round((20 + rand() * 5) * 1000),
+    startX: mx0,
+    startY: my0,
+    endX: mx0 + dir * 0.04,
+    endY: my0 + 0.02,
+    scale: 0.96 + rand() * 0.14,
     angle: 0,
     dir,
   };

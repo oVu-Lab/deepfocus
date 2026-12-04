@@ -5,6 +5,8 @@
  * 四层：引擎低频 / 和声 pad（+升八度光晕）/ 星光钟琴 / 收音机（远方钢琴 + 电台底噪）
  */
 
+import type { PhenomenonId } from "../data/phenomena";
+
 type ChordDef = { name: string; pcs: string[]; color: string[]; root: string };
 
 const CHORDS: ChordDef[] = [
@@ -872,7 +874,7 @@ class AmbientEngine {
   }
 
   /** 捕获罕见深空奇观时的轻柔 D 利底亚共鸣和弦（按奇观音色区分，一次性短节点零常驻开销） */
-  phenomenonCapture(kind: "splitting_bolide" | "aurora_curtain" | "singularity_lens" | "freighter_convoy" | "resonant_pulsar") {
+  phenomenonCapture(kind: PhenomenonId) {
     if (!this.ready || this.muted) return;
     const now = this.ctx.currentTime + 0.02;
     switch (kind) {
@@ -894,11 +896,28 @@ class AmbientEngine {
       case "resonant_pulsar":
         ["F#5", "B5", "D6", "F#6"].forEach((n, i) => this.bellNote(n, 0.54 - i * 0.05, now + i * 0.11));
         break;
+      case "supernova_remnant":
+        // Warm blooming Lydian shimmer chord
+        this.chime("F#4", now, 0.62);
+        this.chime("C#5", now + 0.16, 0.56);
+        this.bellNote("A5", 0.54, now + 0.34);
+        this.bellNote("D6", 0.44, now + 0.50);
+        break;
+      case "eclipse_transit":
+        // Quiet golden coronal fifths
+        this.chime("E4", now, 0.64);
+        this.chime("B4", now + 0.18, 0.58);
+        this.bellNote("F#5", 0.52, now + 0.36);
+        break;
+      case "meteor_shower":
+        // Delicate cascading silver starlight arpeggio
+        ["D6", "B5", "A5", "F#5", "E6"].forEach((n, i) => this.bellNote(n, 0.52 - i * 0.05, now + i * 0.085));
+        break;
     }
   }
 
   /** 已捕获奇观再次轻触时的短促星光共鸣回应（单次轻节点，零常驻开销） */
-  phenomenonPulse(kind: "splitting_bolide" | "aurora_curtain" | "singularity_lens" | "freighter_convoy" | "resonant_pulsar") {
+  phenomenonPulse(kind: PhenomenonId) {
     if (!this.ready || this.muted) return;
     const now = this.ctx.currentTime + 0.015;
     switch (kind) {
@@ -919,20 +938,23 @@ class AmbientEngine {
       case "splitting_bolide":
         this.bellNote("E6", 0.46, now);
         break;
+      case "supernova_remnant":
+        this.chime("C#5", now, 0.46);
+        this.bellNote("A5", 0.40, now + 0.14);
+        break;
+      case "eclipse_transit":
+        this.chime("B4", now, 0.46);
+        this.bellNote("F#5", 0.42, now + 0.13);
+        break;
+      case "meteor_shower":
+        this.bellNote("D6", 0.44, now);
+        this.bellNote("F#6", 0.38, now + 0.09);
+        break;
     }
   }
 
   /** 稀有宇宙事件悄然浮现时的极轻单音预兆（复用一次性短节点，零常驻节点、不改变整体电平） */
-  phenomenonOmen(
-    kind:
-      | "splitting_bolide"
-      | "aurora_curtain"
-      | "singularity_lens"
-      | "freighter_convoy"
-      | "resonant_pulsar"
-      | "supernova_remnant"
-      | "eclipse_transit"
-  ) {
+  phenomenonOmen(kind: PhenomenonId) {
     if (!this.ready || this.muted) return;
     const now = this.ctx.currentTime + 0.04;
     switch (kind) {
@@ -956,6 +978,9 @@ class AmbientEngine {
         break;
       case "eclipse_transit":
         this.chime("E4", now, 0.18);
+        break;
+      case "meteor_shower":
+        this.bellNote("D6", 0.16, now);
         break;
     }
   }

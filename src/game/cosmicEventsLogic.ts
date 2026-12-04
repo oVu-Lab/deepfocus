@@ -100,26 +100,35 @@ export function pickWeightedPhenomenon(
   const weights: Array<[PhenomenonId, number]> =
     sector === "sol"
       ? [
-          ["splitting_bolide", 30],
-          ["aurora_curtain", 28],
-          ["freighter_convoy", 24],
-          ["resonant_pulsar", 10],
-          ["singularity_lens", allowSingularity ? 8 : 0],
+          ["splitting_bolide", 18],
+          ["aurora_curtain", 16],
+          ["freighter_convoy", 16],
+          ["meteor_shower", 16],
+          ["eclipse_transit", 12],
+          ["resonant_pulsar", 8],
+          ["supernova_remnant", 8],
+          ["singularity_lens", allowSingularity ? 6 : 0],
         ]
       : sector === "expanse"
         ? [
-            ["splitting_bolide", 20],
-            ["aurora_curtain", 24],
-            ["freighter_convoy", 14],
-            ["resonant_pulsar", 22],
-            ["singularity_lens", allowSingularity ? 20 : 0],
+            ["splitting_bolide", 12],
+            ["aurora_curtain", 14],
+            ["freighter_convoy", 10],
+            ["meteor_shower", 12],
+            ["eclipse_transit", 13],
+            ["resonant_pulsar", 13],
+            ["supernova_remnant", 13],
+            ["singularity_lens", allowSingularity ? 13 : 0],
           ]
         : [
-            ["splitting_bolide", 18],
-            ["aurora_curtain", 22],
-            ["freighter_convoy", 12],
-            ["resonant_pulsar", 24],
-            ["singularity_lens", allowSingularity ? 24 : 0],
+            ["splitting_bolide", 10],
+            ["aurora_curtain", 12],
+            ["freighter_convoy", 8],
+            ["meteor_shower", 10],
+            ["eclipse_transit", 12],
+            ["resonant_pulsar", 16],
+            ["supernova_remnant", 16],
+            ["singularity_lens", allowSingularity ? 16 : 0],
           ];
 
   const adjusted = weights

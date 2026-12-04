@@ -51,7 +51,6 @@ import {
   setRareCanvasEventHover,
   triggerRareCanvasEventInteraction,
   updateRareCanvasEvent,
-  type CanvasRareEventKind,
 } from "./rareEventsManager";
 import {
   calmOsc01,
@@ -3041,10 +3040,6 @@ export default function SpaceCanvas({
     };
     let debugSuppressAmbient = false;
     let debugMeteorKeepAlive = false;
-    const CANVAS_ONLY_DEBUG_EVENTS: ReadonlySet<string> = new Set([
-      "supernova_remnant",
-      "eclipse_transit",
-    ]);
     const onDebugCanvasEvent = (ev: Event) => {
       if (!DEBUG) return;
       const detail = (ev as CustomEvent<{ id?: string; continuous?: boolean }>).detail;
@@ -3067,24 +3062,6 @@ export default function SpaceCanvas({
         ship.t = 22;
         ship.y = 0.28;
         ship.dir = 1;
-      } else if (id && CANVAS_ONLY_DEBUG_EVENTS.has(id)) {
-        const spec = createDefaultSpecForKind(++rareNextDebugId, id as CanvasRareEventKind);
-        spec.startX = 0.56;
-        spec.startY = 0.21;
-        spec.endX = 0.56;
-        spec.endY = 0.21;
-        spec.scale = 1.08;
-        setActiveRareCanvasEvent(spec, {
-          nowMs: performance.now(),
-          hidden: document.hidden,
-          onComplete: () => {
-            if (DEBUG && getDebugContinuous()) {
-              window.dispatchEvent(
-                new CustomEvent("dsf:debug-event", { detail: { id, continuous: true } })
-              );
-            }
-          },
-        });
       }
     };
 
@@ -3144,7 +3121,8 @@ export default function SpaceCanvas({
           id === "freighter_convoy" ||
           id === "resonant_pulsar" ||
           id === "supernova_remnant" ||
-          id === "eclipse_transit"
+          id === "eclipse_transit" ||
+          id === "meteor_shower"
         ) {
           if (getActiveRareCanvasEventKind() !== id) {
             const spec = createDefaultSpecForKind(++rareNextDebugId, id);

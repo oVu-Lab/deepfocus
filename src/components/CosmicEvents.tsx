@@ -10,7 +10,7 @@ import {
 } from "react";
 import { audio } from "../audio/engine";
 import type { SectorId } from "../data/destinations";
-import { getPhenomenon, type PhenomenonId } from "../data/phenomena";
+import { getPhenomenon, PHENOMENA, type PhenomenonId } from "../data/phenomena";
 import {
   computeSingularityHitboxSize,
   computeSingularitySpec,
@@ -45,7 +45,6 @@ import {
   setActiveRareCanvasEvent,
   setRareCanvasEventHover,
   setRareCanvasEventInteractHandler,
-  type CanvasRareEventKind,
 } from "../scene/rareEventsManager";
 import {
   computeNextRareEventDelayMs,
@@ -105,13 +104,7 @@ interface DiscoveryBanner {
   rgb: string;
 }
 
-const KNOWN_PHENOMENA: ReadonlySet<string> = new Set([
-  "splitting_bolide",
-  "aurora_curtain",
-  "singularity_lens",
-  "freighter_convoy",
-  "resonant_pulsar",
-]);
+const KNOWN_PHENOMENA: ReadonlySet<string> = new Set(PHENOMENA.map((p) => p.id));
 
 const clampPct = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -268,9 +261,6 @@ export function CosmicEvents({
         });
 
       // Pre-select upcoming event so we can incrementally bake its sprites in browser idle time ~10s before spawn
-      const willBeBonus = !reducedRef.current && Math.random() < 0.16;
-      const upcomingBonus: CanvasRareEventKind =
-        Math.random() < 0.5 ? "supernova_remnant" : "eclipse_transit";
       const upcomingPhenom: PhenomenonId = pickWeightedPhenomenon(
         sectorRef.current,
         currentDestIdRef.current,
@@ -282,9 +272,7 @@ export function CosmicEvents({
           if (disposed || document.hidden || activeEventRef.current !== null) return;
           const dprNow = Math.min(2, window.devicePixelRatio || 1);
           const ecoNow = Boolean(ecoSkyRef.current);
-          if (willBeBonus) {
-            prebakeRareCanvasEventIdle(upcomingBonus, dprNow, ecoNow);
-          } else if (upcomingPhenom === "singularity_lens") {
+          if (upcomingPhenom === "singularity_lens") {
             prebakeBlackHoleEventAssetsIdle("gold", ecoNow);
           } else {
             prebakeRareCanvasEventIdle(upcomingPhenom, dprNow, ecoNow);
@@ -310,22 +298,6 @@ export function CosmicEvents({
         });
         if (!gate.allow) {
           scheduleNext(false, gate.deferMs);
-          return;
-        }
-
-        // Low-probability quiet non-cataloged bonus cinema moment (supernova / eclipse)
-        if (willBeBonus && !reducedRef.current) {
-          const bonusId = nextInstanceId++;
-          const spec = createDefaultSpecForKind(bonusId, upcomingBonus);
-          audio.phenomenonOmen(upcomingBonus);
-          setActiveRareCanvasEvent(spec, {
-            nowMs: performance.now(),
-            hidden: document.hidden,
-            onComplete: () => {
-              lastEndedAtRef.current = performance.now();
-              if (!disposed) scheduleNext(false);
-            },
-          });
           return;
         }
 
@@ -381,6 +353,24 @@ export function CosmicEvents({
             spec.startY = 0.21;
             spec.endX = 0.58;
             spec.endY = 0.2;
+          } else if (kind === "supernova_remnant") {
+            spec.startX = 0.54;
+            spec.startY = 0.22;
+            spec.endX = 0.54;
+            spec.endY = 0.22;
+            spec.scale = 1.06;
+          } else if (kind === "eclipse_transit") {
+            spec.startX = 0.55;
+            spec.startY = 0.22;
+            spec.endX = 0.55;
+            spec.endY = 0.22;
+            spec.scale = 1.06;
+          } else if (kind === "meteor_shower") {
+            spec.startX = 0.52;
+            spec.startY = 0.2;
+            spec.endX = 0.52;
+            spec.endY = 0.2;
+            spec.dir = 1;
           }
         }
 
@@ -402,19 +392,31 @@ export function CosmicEvents({
         const boxW =
           kind === "aurora_curtain"
             ? 280
-            : kind === "freighter_convoy"
-              ? 196
-              : kind === "splitting_bolide"
-                ? 156
-                : 148;
+            : kind === "meteor_shower"
+              ? 280
+              : kind === "supernova_remnant"
+                ? 210
+                : kind === "freighter_convoy"
+                  ? 196
+                  : kind === "eclipse_transit"
+                    ? 184
+                    : kind === "splitting_bolide"
+                      ? 156
+                      : 148;
         const boxH =
-          kind === "aurora_curtain"
-            ? 120
-            : kind === "freighter_convoy"
-              ? 82
-              : kind === "splitting_bolide"
-                ? 92
-                : 148;
+          kind === "supernova_remnant"
+            ? 210
+            : kind === "eclipse_transit"
+              ? 184
+              : kind === "meteor_shower"
+                ? 170
+                : kind === "aurora_curtain"
+                  ? 120
+                  : kind === "splitting_bolide"
+                    ? 92
+                    : kind === "freighter_convoy"
+                      ? 82
+                      : 148;
 
         inst = {
           instanceId: id,
