@@ -3,9 +3,15 @@ import test from "node:test";
 import {
   MIN_BRIGHTNESS_PERIOD_SEC,
   RARE_COOLDOWN_MS,
+  RARE_FIRST_MAX_MS,
+  RARE_FIRST_MIN_MS,
+  RARE_MAX_DRY_SPELL_MS,
   RARE_MAX_DT_SEC,
   RARE_MAX_INTERVAL_MS,
   RARE_MIN_INTERVAL_MS,
+  RARE_RESUME_SETTLE_MS,
+  alignRareWaitOnFocusStart,
+  armRareWait,
   calmOsc01,
   capFrameDt,
   cinematicEnvelope,
@@ -13,13 +19,17 @@ import {
   createDtSmoother,
   createPauseableClock,
   createRareStarPerturb,
+  createRareWaitState,
   easeInOutSine,
   evaluateSpawnGate,
   getPauseableElapsedMs,
   isEventDrawable,
+  markRareEventCompleted,
   modulateStarAlphaNearEvent,
+  pauseRareWaitOnHide,
   reducedMotionEnvelope,
   resetDtSmoother,
+  resumeRareWaitOnShow,
   setPauseableClockHidden,
   smootherstep,
   stepDtSmoother,
@@ -64,7 +74,21 @@ test("cinematicEnvelope has quiet omen entry, full peak, and >= 1.5x longer afte
   assert.ok(reducedPeak > 0.5 && reducedPeak <= 0.65);
 });
 
-test("computeNextRareEventDelayMs enforces 5m min and 8-20m band while favoring rest", () => {
+test("computeNextRareEventDelayMs enforces rare-yet-reliable bands, favors rest, and respects dry-spell ceiling", () => {
+  const firstMin = computeNextRareEventDelayMs({
+    phase: "focus",
+    remainingSec: 1500,
+    elapsedSec: 0,
+    isFirst: true,
+    rand: 0,
+  });
+  const firstMax = computeNextRareEventDelayMs({
+    phase: "focus",
+    remainingSec: 1500,
+    elapsedSec: 0,
+    isFirst: true,
+    rand: 0.9999,
+  });
   const minDelay = computeNextRareEventDelayMs({
     phase: "focus",
     remainingSec: 900,
@@ -94,10 +118,22 @@ test("computeNextRareEventDelayMs enforces 5m min and 8-20m band while favoring 
     rand: 0.5,
   });
 
+  assert.ok(firstMin >= RARE_FIRST_MIN_MS && firstMax <= RARE_FIRST_MAX_MS);
   assert.ok(minDelay >= RARE_MIN_INTERVAL_MS);
   assert.ok(maxDelay <= RARE_MAX_INTERVAL_MS);
   assert.ok(restMid >= RARE_MIN_INTERVAL_MS);
   assert.ok(restMid < focusMid, "rest phase should be gently preferred over focus");
+
+  // Soft dry-spell pity cap clamps long delays when dry time approaches RARE_MAX_DRY_SPELL_MS
+  const clamped = computeNextRareEventDelayMs({
+    phase: "focus",
+    remainingSec: 700,
+    elapsedSec: 800,
+    isFirst: false,
+    msSinceLastEvent: RARE_MAX_DRY_SPELL_MS - 60_000,
+    rand: 0.999,
+  });
+  assert.equal(clamped, 60_000);
 });
 
 test("evaluateSpawnGate avoids final focus minute, respects cooldown, and blocks hidden/active states", () => {
@@ -230,4 +266,131 @@ test("selectMipIndex and clampBakeDim respect DPR and 2048 ceiling without downs
   assert.equal(clampBakeDim(1600, 2, false), 2048);
   assert.equal(clampBakeDim(240, 1, false), 240);
   assert.equal(clampBakeDim(240, 2, false), 480);
+});
+
+test("RareWaitState preserves countdown across tab switches and aligns on focus launch", () => {
+  const ws = createRareWaitState(0);
+  armRareWait(ws, 300_000, 0); // 5 min wait
+
+  // User stays on tab for 3 minutes, then switches away for 2 minutes while docked (idle)
+  const remAtHide = pauseRareWaitOnHide(ws, 180_000);
+  assert.equal(remAtHide, 120_000);
+
+  const remAtShowIdle = resumeRareWaitOnShow(ws, 300_000, false);
+  assert.equal(remAtShowIdle, 120_000, "idle tab return must preserve remaining wait, never reset");
+
+  // Switch away for 4 minutes during active focus flight -> credits 45% of away time down to settle floor
+  pauseRareWaitOnHide(ws, 320_000); // 100s left
+  const remAtShowFocus = resumeRareWaitOnShow(ws, 560_000, true); // 240s away -> 108s credited -> floor 12s
+  assert.equal(remAtShowFocus, RARE_RESUME_SETTLE_MS + 3_000);
+
+  // Launching a focus flight caps an overly long idle timer to RARE_FIRST_MAX_MS
+  armRareWait(ws, 600_000, 600_000);
+  const aligned = alignRareWaitOnFocusStart(ws, 610_000);
+  assert.equal(aligned.reschedule, true);
+  assert.equal(aligned.nextDelayMs, RARE_FIRST_MAX_MS);
+
+  markRareEventCompleted(ws, 700_000);
+  assert.equal(ws.armed, false);
+  assert.equal(ws.lastEventAtMs, 700_000);
+});
+
+test("25-minute focus flights reliably witness 1-3 rare cosmic events even with periodic tab switches", () => {
+  const FLIGHT_MS = 25 * 60 * 1000;
+  const EVENT_DUR_MS = 22_000;
+
+  const simulateFlight = (seed: number, withTabSwitches: boolean): number => {
+    let s = seed | 0;
+    const nextRand = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 0x100000000;
+    };
+
+    const ws = createRareWaitState(0);
+    let lastEndMs = -999_999;
+    let count = 0;
+
+    let delay = computeNextRareEventDelayMs({
+      phase: "focus",
+      remainingSec: 1500,
+      elapsedSec: 0,
+      isFirst: true,
+      msSinceLastEvent: 0,
+      rand: nextRand(),
+    });
+    armRareWait(ws, delay, 0);
+
+    let now = 0;
+    let nextTabSwitchAt = withTabSwitches ? 240_000 : Number.POSITIVE_INFINITY; // switch away every 4m for 90s
+
+    while (now < FLIGHT_MS) {
+      const dueAt = ws.armedAtMs + ws.remainingMs;
+      const stepTo = Math.min(dueAt, nextTabSwitchAt, FLIGHT_MS);
+      if (stepTo >= FLIGHT_MS) break;
+
+      if (stepTo === nextTabSwitchAt) {
+        pauseRareWaitOnHide(ws, stepTo);
+        const returnAt = Math.min(FLIGHT_MS, stepTo + 90_000);
+        if (returnAt >= FLIGHT_MS) break;
+        resumeRareWaitOnShow(ws, returnAt, true);
+        now = returnAt;
+        nextTabSwitchAt = returnAt + 240_000;
+        continue;
+      }
+
+      now = dueAt;
+      const gate = evaluateSpawnGate({
+        phase: "focus",
+        remainingSec: (FLIGHT_MS - now) / 1000,
+        elapsedSec: now / 1000,
+        warping: false,
+        hidden: false,
+        hasActiveEvent: false,
+        msSinceLastEnd: now - lastEndMs,
+        reducedMotion: false,
+      });
+
+      if (!gate.allow) {
+        armRareWait(ws, gate.deferMs, now);
+        continue;
+      }
+
+      count++;
+      now += EVENT_DUR_MS;
+      lastEndMs = now;
+      markRareEventCompleted(ws, now);
+
+      delay = computeNextRareEventDelayMs({
+        phase: "focus",
+        remainingSec: Math.max(0, (FLIGHT_MS - now) / 1000),
+        elapsedSec: now / 1000,
+        isFirst: false,
+        msSinceLastEvent: 0,
+        rand: nextRand(),
+      });
+      armRareWait(ws, delay, now);
+    }
+
+    return count;
+  };
+
+  let minUninterrupted = Infinity;
+  let maxUninterrupted = 0;
+  let minTabSwitched = Infinity;
+  let maxTabSwitched = 0;
+
+  for (let i = 1; i <= 100; i++) {
+    const c1 = simulateFlight(i * 7919, false);
+    minUninterrupted = Math.min(minUninterrupted, c1);
+    maxUninterrupted = Math.max(maxUninterrupted, c1);
+
+    const c2 = simulateFlight(i * 7919, true);
+    minTabSwitched = Math.min(minTabSwitched, c2);
+    maxTabSwitched = Math.max(maxTabSwitched, c2);
+  }
+
+  assert.ok(minUninterrupted >= 1, `Expected >=1 event in every 25m flight, got min=${minUninterrupted}`);
+  assert.ok(maxUninterrupted <= 4, `Expected rare pacing (<=4 events in 25m), got max=${maxUninterrupted}`);
+  assert.ok(minTabSwitched >= 1, `Expected >=1 event even with periodic tab switches, got min=${minTabSwitched}`);
+  assert.ok(maxTabSwitched <= 4, `Expected rare pacing with tab switches (<=4), got max=${maxTabSwitched}`);
 });

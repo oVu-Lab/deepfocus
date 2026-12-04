@@ -6,6 +6,7 @@ import { ConstellationCard } from "./components/ConstellationCard";
 import { CosmicEvents } from "./components/CosmicEvents";
 import { DebugPerfHud } from "./components/DebugPerfHud";
 import { Hud, LangSwitch, Toolbar, type PanelId } from "./components/Hud";
+import { BridgeGuideDrawer, OnboardingTour } from "./components/OnboardingTour";
 import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { PhaseChronometer } from "./components/PhaseChronometer";
 import { RitualPanel } from "./components/RitualPanel";
@@ -87,6 +88,10 @@ export default function App() {
   const [pendingTakeaway, setPendingTakeaway] = useState<ArrivalCeremonyData | null>(null);
   const [logStampedPulse, setLogStampedPulse] = useState(false);
   const [albumFocus, setAlbumFocus] = useState<string | null>(null);
+  const [albumInitialTab, setAlbumInitialTab] = useState<"postcards" | "phenomena">("postcards");
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStepIdx, setTourStepIdx] = useState(0);
+  const [lastTouchedProp, setLastTouchedProp] = useState<string | null>(null);
   const [selectedConstellationId, setSelectedConstellationId] = useState<string | null>(null);
   const [pulseConstellation, setPulseConstellation] = useState<ConstellationPulseReq | null>(null);
   const [waterKey, setWaterKey] = useState(0);
@@ -96,6 +101,7 @@ export default function App() {
   const [journalKey, setJournalKey] = useState(0);
   const [auraNowTick, setAuraNowTick] = useState(() => Date.now());
   const windowRef = useRef<HTMLDivElement>(null);
+  const tourOpenTimer = useRef<number | null>(null);
   const lastGrow = useRef(0);
   const logPulseTimer = useRef<number | null>(null);
   const reduced = useReducedMotion();
@@ -182,10 +188,41 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (logPulseTimer.current !== null) window.clearTimeout(logPulseTimer.current);
+      if (tourOpenTimer.current !== null) window.clearTimeout(tourOpenTimer.current);
     };
   }, []);
 
   const say = useCallback((text: string) => setWhisper((w) => ({ text, key: w.key + 1 })), []);
+
+  const completeTour = useCallback(() => {
+    setTourOpen(false);
+    setLastTouchedProp(null);
+    if (!getSave().seenOnboarding) {
+      updateSave({ seenOnboarding: true });
+    }
+  }, []);
+
+  const startTour = useCallback(() => {
+    setPanel(null);
+    setCeremony(null);
+    setSelectedConstellationId(null);
+    setDnd(false);
+    setTourStepIdx(0);
+    setLastTouchedProp(null);
+    setTourOpen(true);
+  }, []);
+
+  const previewCosmicWonder = useCallback(() => {
+    window.dispatchEvent(
+      new CustomEvent("dsf:spawn-phenomenon", { detail: { id: "aurora_curtain" } })
+    );
+  }, []);
+
+  const openWondersGallery = useCallback(() => {
+    setAlbumFocus(null);
+    setAlbumInitialTab("phenomena");
+    setPanel("album");
+  }, []);
 
   /* ---------- 启航 ---------- */
   const begin = useCallback(() => {
@@ -200,7 +237,16 @@ export default function App() {
       const mantra = plan?.prep.mantra.trim();
       say(mantra ? `「${mantra}」` : UI[cur.lang].welcomeWhisper);
     }, 2000);
-  }, [started, say]);
+    // Launch calm first-time Bridge Orientation once for new officers (never blocks autostart/debug)
+    if (!s.seenOnboarding && !autostart && !DEBUG) {
+      if (tourOpenTimer.current !== null) window.clearTimeout(tourOpenTimer.current);
+      tourOpenTimer.current = window.setTimeout(() => {
+        setTourStepIdx(0);
+        setLastTouchedProp(null);
+        setTourOpen(true);
+      }, 1550);
+    }
+  }, [started, autostart, say]);
 
   /* ---------- 航行事件 → 声音、跃迁与抵达仪式 ---------- */
   useEffect(() => {
@@ -317,7 +363,8 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (ceremony) setCeremony(null);
+        if (tourOpen) completeTour();
+        else if (ceremony) setCeremony(null);
         else if (panel) setPanel(null);
         else if (selectedConstellationId) setSelectedConstellationId(null);
         else if (dnd) setDnd(false);
@@ -340,7 +387,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ceremony, panel, selectedConstellationId, dnd, started]);
+  }, [tourOpen, completeTour, ceremony, panel, selectedConstellationId, dnd, started]);
 
   /* ---------- 抵达学习收获盖章 ---------- */
   const handleStampTakeaway = useCallback(
@@ -392,6 +439,7 @@ export default function App() {
     updateSave({ channel: next });
     audio.setChannel(next, true);
     setRadioKey((k) => k + 1);
+    setLastTouchedProp(s.lang === "zh" ? "黄铜收音机" : "Brass Radio");
     const chText = CHANNEL_TEXT[CHANNELS[next].id][s.lang];
     say(UI[s.lang].radioWhisper(chText.name, chText.hint));
   }, [say]);
@@ -401,6 +449,7 @@ export default function App() {
     const next = !s.lampOn;
     updateSave({ lampOn: next });
     audio.poke("lamp");
+    setLastTouchedProp(s.lang === "zh" ? "绿罩台灯" : "Banker's Lamp");
     const ui = UI[s.lang];
     say(next ? ui.lampOnWhisper : ui.lampOffWhisper);
   }, [say]);
@@ -411,6 +460,7 @@ export default function App() {
     const now = Date.now();
     const cd = DEBUG ? 4000 : 60000;
     const s = getSave();
+    setLastTouchedProp(s.lang === "zh" ? "舱内绿植" : "Cabin Plant");
     const ui = UI[s.lang];
     if (now - lastGrow.current >= cd) {
       lastGrow.current = now;
@@ -431,16 +481,19 @@ export default function App() {
   const onCup = useCallback(() => {
     audio.poke("cup");
     setSipKey((k) => k + 1);
-    say(pick(UI[getSave().lang].cupWhispers));
+    const s = getSave();
+    setLastTouchedProp(s.lang === "zh" ? "咖啡杯" : "Coffee Mug");
+    say(pick(UI[s.lang].cupWhispers));
   }, [say]);
 
   const onJournal = useCallback(() => {
     audio.poke("journal");
     setJournalKey((k) => k + 1);
+    const s = getSave();
+    setLastTouchedProp(s.lang === "zh" ? "航行手账" : "Voyage Journal");
     setPanel((cur) => {
       const opening = cur !== "ritual";
       if (opening) {
-        const s = getSave();
         const r = getRitualUI(s.lang);
         const plan = s.dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
         const ph = getCurrentPhase();
@@ -560,11 +613,15 @@ export default function App() {
   }, []);
 
   const enterDnd = () => {
+    setTourOpen(false);
     setCeremony(null);
     setPanel(null);
     setSelectedConstellationId(null);
     setDnd(true);
   };
+
+  const activeTourStepId =
+    tourOpen && !dnd ? t.tourSteps[Math.max(0, Math.min(t.tourSteps.length - 1, tourStepIdx))]?.id : undefined;
 
   return (
     <div
@@ -575,6 +632,7 @@ export default function App() {
       data-reduced={reduced}
       data-lamp={lampOn}
       data-aura={activeAuraId ? "true" : "false"}
+      data-tour-step={activeTourStepId}
     >
       <div className="scene-fade">
         <SpaceCanvas
@@ -626,7 +684,7 @@ export default function App() {
           )}
         </div>
 
-        <header className="top-bar">
+        <header className="top-bar" aria-hidden={dnd || undefined} inert={dnd || undefined}>
           <div className="flex min-w-0 items-center gap-2 text-[#8795a3]">
             <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 opacity-85" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 13l15-4 3 3-3 3-15-2z" />
@@ -650,7 +708,11 @@ export default function App() {
             journalPulse={journalPulse}
             logStampedPulse={logStampedPulse}
             onPanel={(p) => {
-              if (p !== "album") setAlbumFocus(null);
+              if (p !== null && tourOpen) completeTour();
+              if (p !== "album") {
+                setAlbumFocus(null);
+                setAlbumInitialTab("postcards");
+              }
               if (p === "log") setLogStampedPulse(false);
               if (p === "ritual") {
                 audio.poke("journal");
@@ -662,9 +724,9 @@ export default function App() {
           />
         </header>
 
-        <section className="console" aria-label={t.consoleAria}>
+        <section className="console" aria-label={t.consoleAria} aria-hidden={dnd || undefined} inert={dnd || undefined}>
           <Cockpit
-            interactive={started}
+            interactive={started && !dnd}
             lampOn={lampOn}
             muted={muted}
             channel={channel}
@@ -722,14 +784,44 @@ export default function App() {
         {panel === "album" && (
           <AlbumPanel
             focusId={albumFocus}
+            initialTab={albumInitialTab}
             onEngageWarp={handleEngageWarp}
             onClose={() => {
               setPanel(null);
               setAlbumFocus(null);
+              setAlbumInitialTab("postcards");
             }}
           />
         )}
         {panel === "log" && <LogPanel reduced={reduced} onClose={() => setPanel(null)} />}
+        {panel === "guide" && (
+          <BridgeGuideDrawer
+            onClose={() => setPanel(null)}
+            onStartTour={startTour}
+            onPreviewWonder={previewCosmicWonder}
+            onOpenPanel={(nextPanel) => {
+              if (nextPanel === "ritual") {
+                audio.poke("journal");
+                setJournalKey((k) => k + 1);
+              }
+              setPanel(nextPanel);
+            }}
+            onOpenWonders={openWondersGallery}
+          />
+        )}
+
+        <OnboardingTour
+          open={tourOpen && started && !dnd}
+          stepIndex={tourStepIdx}
+          lastTouchedProp={lastTouchedProp}
+          onStepChange={(idx) => {
+            setTourStepIdx(idx);
+            setLastTouchedProp(null);
+          }}
+          onComplete={completeTour}
+          onPreviewWonder={previewCosmicWonder}
+          onOpenWonders={openWondersGallery}
+        />
 
         {dnd && (
           <button className="dnd-exit" onClick={() => setDnd(false)} aria-label={t.exitDnd} title={t.exitDnd}>

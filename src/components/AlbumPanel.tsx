@@ -660,10 +660,12 @@ function SectorRouteMap({
 export function AlbumPanel({
   onClose,
   focusId,
+  initialTab,
   onEngageWarp,
 }: {
   onClose: () => void;
   focusId?: string | null;
+  initialTab?: "postcards" | "phenomena";
   onEngageWarp?: (gate: "heliopause" | "horizon") => void;
 }) {
   const unlockedAt = useSave((s) => s.unlockedAt);
@@ -688,7 +690,7 @@ export function AlbumPanel({
   const seenPhenomena = useSave((s) => s.seenPhenomena);
   const cosmicDew = useSave((s) => s.cosmicDew);
   const starlightAura = useSave((s) => s.starlightAura);
-  const [tab, setTab] = useState<"postcards" | "phenomena">("postcards");
+  const [tab, setTab] = useState<"postcards" | "phenomena">(initialTab ?? "postcards");
 
   const unlockedList = useMemo(() => {
     const sol = SOL_DESTINATIONS.filter((d) => !!unlockedAt[d.id]);
@@ -726,8 +728,10 @@ export function AlbumPanel({
       setOpenId(focusId);
       setSector(getDestination(focusId).sector);
       setFlipped(false);
+    } else if (initialTab) {
+      setTab(initialTab);
     }
-  }, [focusId]);
+  }, [focusId, initialTab]);
 
   const handlePlotCourse = (destId: string) => {
     if (warping || phase === "focus") return;

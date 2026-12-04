@@ -1219,12 +1219,26 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   padding: 0 14px;
-  transition: opacity 1.2s ease;
+  visibility: visible;
+  transition:
+    opacity 1.2s ease,
+    visibility 0s linear 0s;
 }
 .app[data-dnd="true"] .top-bar,
 .app[data-dnd="true"] .console {
   opacity: 0;
   pointer-events: none;
+  visibility: hidden;
+}
+.app[data-dnd="true"] .top-bar {
+  transition:
+    opacity 1.2s ease,
+    visibility 0s linear 1.2s;
+}
+.app[data-dnd="true"] .top-bar *,
+.app[data-dnd="true"] .console * {
+  pointer-events: none !important;
+  cursor: default !important;
 }
 .app[data-dnd="true"] .console *,
 .app[data-started="false"] .console *,
@@ -1234,21 +1248,46 @@ button:disabled {
 
 .tb {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 34px;
+  height: 32px;
+  padding: 0 7px;
   border-radius: 6px;
-  color: #7f8e9c;
-  transition: color 0.35s, background 0.35s;
+  color: #8b9aa8;
+  transition: color 0.28s, background 0.28s, border-color 0.28s;
+}
+.tb-lbl {
+  display: none;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+@media (min-width: 1024px) {
+  .tb {
+    padding: 0 9px;
+  }
+  .tb-lbl {
+    display: inline;
+  }
+}
+.tb-guide {
+  color: #d8b27f;
 }
 .tb:hover {
-  color: #dce4ec;
-  background: rgba(255, 255, 255, 0.055);
+  color: #e4ecf4;
+  background: rgba(255, 255, 255, 0.06);
+}
+.tb-guide:hover {
+  color: #f3ddb6;
+  background: rgba(216, 178, 127, 0.14);
 }
 .tb[aria-pressed="true"] {
-  color: #e4c99d;
-  background: rgba(216, 178, 127, 0.12);
+  color: #e8cda0;
+  background: rgba(216, 178, 127, 0.14);
 }
 .tb:focus-visible {
   outline: 1px solid rgba(216, 178, 127, 0.6);
@@ -1278,20 +1317,74 @@ button:disabled {
   opacity: 1;
   transform: translateY(0);
 }
+.tb[aria-pressed="true"][data-tip]::after {
+  opacity: 0;
+}
 .tb-stamped {
   color: #f0d6a8;
   background: rgba(216, 178, 127, 0.16);
 }
 .tb .dot {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 5px;
+  right: 5px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: #e6c58f;
   box-shadow: 0 0 8px 1px rgba(230, 197, 143, 0.6);
   animation: dot 3.6s ease-in-out infinite;
+}
+
+/* ============ 新手舰桥导览（零额外 rAF / 零 GPU 动画负荷） ============ */
+@keyframes tourFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.tour-card {
+  animation: tourFadeIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.app[data-reduced="true"] .tour-card {
+  animation: none;
+}
+.tour-pointer-top-right::before,
+.tour-pointer-top-center::before,
+.tour-pointer-bottom-center::before {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: rgba(9, 14, 24, 0.96);
+  border-left: 1px solid rgba(216, 178, 127, 0.4);
+  border-top: 1px solid rgba(216, 178, 127, 0.4);
+  pointer-events: none;
+}
+.tour-pointer-top-right::before {
+  top: -6px;
+  right: 28px;
+  transform: rotate(45deg);
+}
+.tour-pointer-top-center::before {
+  top: -6px;
+  left: 50%;
+  margin-left: -5px;
+  transform: rotate(45deg);
+}
+.tour-pointer-bottom-center::before {
+  bottom: -6px;
+  left: 50%;
+  margin-left: -5px;
+  transform: rotate(225deg);
+}
+.app[data-tour-step="toolbar"] .top-bar {
+  border-bottom: 1px solid rgba(216, 178, 127, 0.28);
+  background: linear-gradient(180deg, rgba(14, 19, 30, 0.92), rgba(9, 13, 22, 0.72));
 }
 
 /* ============ 操作台 (Transparent Canopy Overlay — Zero Flat Top Edge, All Optical Glass Clipped in SVG) ============ */
@@ -1306,15 +1399,21 @@ button:disabled {
   border-top: none;
   box-shadow: none;
   pointer-events: none;
+  visibility: visible;
   transition:
     transform 1.6s ease,
-    opacity 1.2s ease;
+    opacity 1.2s ease,
+    visibility 0s linear 0s;
 }
 .console > svg {
   pointer-events: none;
 }
 .app[data-dnd="true"] .console {
   transform: translateY(40px);
+  transition:
+    transform 1.6s ease,
+    opacity 1.2s ease,
+    visibility 0s linear 1.2s;
 }
 
 .obj {
@@ -1338,8 +1437,9 @@ button:disabled {
   transition: opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .obj.live:hover .obj-hover-rim,
-.obj.live:focus-visible .obj-hover-rim {
-  opacity: 1;
+.obj.live:focus-visible .obj-hover-rim,
+.app[data-tour-step="desk"] .obj.live .obj-hover-rim {
+  opacity: 0.9;
 }
 .obj .prop-tag {
   opacity: 0;
@@ -1349,7 +1449,8 @@ button:disabled {
     transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .obj.live:hover .prop-tag,
-.obj.live:focus-visible .prop-tag {
+.obj.live:focus-visible .prop-tag,
+.app[data-tour-step="desk"] .obj.live .prop-tag {
   opacity: 1;
   transform: translateY(0);
 }
@@ -3160,9 +3261,20 @@ button:disabled {
   transition-duration: 2s;
 }
 .app[data-reduced="true"] .scene-window,
-.app[data-reduced="true"] .console,
 .app[data-reduced="true"] .console::after {
   transition-duration: 0.4s;
+}
+.app[data-reduced="true"] .top-bar {
+  transition-duration: 0.4s, 0s;
+}
+.app[data-reduced="true"] .console {
+  transition-duration: 0.4s, 0.4s, 0s;
+}
+.app[data-reduced="true"][data-dnd="true"] .top-bar {
+  transition-delay: 0s, 0.4s;
+}
+.app[data-reduced="true"][data-dnd="true"] .console {
+  transition-delay: 0s, 0s, 0.4s;
 }
 .app[data-reduced="true"] .obj .prop-tag {
   transition: opacity 0.15s ease;

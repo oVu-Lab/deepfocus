@@ -985,7 +985,7 @@ function Cockpit({
         <rect x="-700" y="143" width="2000" height="5.5" fill="#05060b" opacity="0.92" />
 
         {/* 4. Rich Hand-Rubbed Honey-Walnut Wood Desk Countertop (Baked Flowing Wood Grain!) */}
-        <rect x="-700" y="148" width="2000" height="64" fill="url(#walnutDeck)" pointerEvents="auto" />
+        <rect x="-700" y="148" width="2000" height="64" fill="url(#walnutDeck)" pointerEvents={interactive ? "auto" : "none"} />
         <rect x="-700" y="148" width="2000" height="64" fill="url(#texWalnut)" opacity="0.86" />
 
         {/* Gleaming double-channel champagne-brass inlay rail along back edge of walnut desk */}

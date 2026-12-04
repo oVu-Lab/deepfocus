@@ -196,9 +196,11 @@ export function Hud({
             <button
               type="button"
               onClick={toggleTime}
+              disabled={ceremonyOpen}
+              tabIndex={ceremonyOpen ? -1 : undefined}
               aria-label={showTime ? t.hideTime : t.showTime}
               title={showTime ? t.hideTime : t.showTime}
-              className={`relative pointer-events-auto rounded-[5px] px-2.5 py-0.5 font-mono-tech font-normal leading-none tabular-nums text-[#f2f7fc] transition-opacity duration-500 [text-shadow:0_2px_12px_rgba(2,5,10,0.98)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e2c088]/65 ${
+              className={`relative ${ceremonyOpen ? "pointer-events-none" : "pointer-events-auto"} rounded-[5px] px-2.5 py-0.5 font-mono-tech font-normal leading-none tabular-nums text-[#f2f7fc] transition-opacity duration-500 [text-shadow:0_2px_12px_rgba(2,5,10,0.98)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e2c088]/65 ${
                 dnd
                   ? "opacity-[0.22] hover:opacity-[0.38]"
                   : showTime
@@ -313,7 +315,7 @@ export function Hud({
 
 /* ================= 顶部工具栏 ================= */
 
-export type PanelId = "sound" | "ritual" | "todo" | "chart" | "album" | "log" | null;
+export type PanelId = "sound" | "ritual" | "todo" | "chart" | "album" | "log" | "guide" | null;
 
 interface ToolbarProps {
   panel: PanelId;
@@ -327,7 +329,7 @@ interface ToolbarProps {
 }
 
 const icon = {
-  className: "h-[17px] w-[17px]",
+  className: "h-[16px] w-[16px] shrink-0",
   viewBox: "0 0 24 24",
   fill: "none",
   stroke: "currentColor",
@@ -402,8 +404,8 @@ export function Toolbar({
   const toggle = (p: Exclude<PanelId, null>) => onPanel(panel === p ? null : p);
 
   return (
-    <nav className="flex shrink-0 items-center gap-0.5" aria-label={t.toolbarAria}>
-      <LangSwitch className="mr-1.5" />
+    <nav className="flex shrink-0 items-center gap-0.5 lg:gap-1" aria-label={t.toolbarAria}>
+      <LangSwitch className="mr-1" />
       <button className="tb" data-tip={t.tbSound} aria-label={t.tbSound} title={t.tbSound} aria-pressed={panel === "sound"} onClick={() => toggle("sound")}>
         {muted ? (
           <svg {...icon}>
@@ -416,6 +418,7 @@ export function Toolbar({
             <path d="M15.5 9a4 4 0 010 6M18 6.5a7.5 7.5 0 010 11" />
           </svg>
         )}
+        <span className="tb-lbl">{t.tbSoundShort}</span>
       </button>
       <button className="tb relative" data-tip={t.tbJournal} aria-label={t.tbJournal} title={t.tbJournal} aria-pressed={panel === "ritual"} onClick={() => toggle("ritual")}>
         <svg {...icon}>
@@ -423,6 +426,7 @@ export function Toolbar({
           <path d="M5 19.5h14" />
           <path d="M9 9h6M9 12.5h4.5" />
         </svg>
+        <span className="tb-lbl">{t.tbJournalShort}</span>
         {journalPulse && <span className="dot" />}
       </button>
       <button className="tb" data-tip={t.tbTodo} aria-label={t.tbTodo} title={t.tbTodo} aria-pressed={panel === "todo"} onClick={() => toggle("todo")}>
@@ -430,6 +434,7 @@ export function Toolbar({
           <path d="M9 6.5h11M9 12h11M9 17.5h11" />
           <path d="M3.8 6.5l1.1 1.1 2-2.2M3.8 12l1.1 1.1 2-2.2M3.8 17.5l1.1 1.1 2-2.2" />
         </svg>
+        <span className="tb-lbl">{t.tbTodoShort}</span>
       </button>
       <button className="tb relative" data-tip={t.tbChart} aria-label={t.tbChart} title={t.tbChart} aria-pressed={panel === "chart"} onClick={() => toggle("chart")}>
         <svg {...icon}>
@@ -439,6 +444,7 @@ export function Toolbar({
           <circle cx="14.6" cy="12.5" r="1.15" fill="currentColor" stroke="none" />
           <circle cx="19" cy="6.5" r="1.4" fill="currentColor" stroke="none" />
         </svg>
+        <span className="tb-lbl">{t.tbChartShort}</span>
         {newConstellations && <span className="dot" />}
       </button>
       <button className="tb relative" data-tip={t.tbAlbum} aria-label={t.tbAlbum} title={t.tbAlbum} aria-pressed={panel === "album"} onClick={() => toggle("album")}>
@@ -447,6 +453,7 @@ export function Toolbar({
           <path d="M3.5 15l5-4.5 4 3.5 3-2.5 5 4" />
           <circle cx="16.5" cy="9.5" r="1" />
         </svg>
+        <span className="tb-lbl">{t.tbAlbumShort}</span>
         {newCards && <span className="dot" />}
       </button>
       <button
@@ -460,12 +467,30 @@ export function Toolbar({
         <svg {...icon}>
           <path d="M5 19V11M12 19V5M19 19v-6" />
         </svg>
+        <span className="tb-lbl">{t.tbLogShort}</span>
         {logStampedPulse && <span className="dot" />}
       </button>
       <button className="tb" data-tip={t.tbDnd} aria-label={t.tbDnd} title={t.tbDnd} onClick={onDnd}>
         <svg {...icon}>
           <path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z" />
         </svg>
+        <span className="tb-lbl">{t.tbDndShort}</span>
+      </button>
+      <span className="mx-0.5 hidden h-4 w-px bg-white/10 sm:inline-block" aria-hidden="true" />
+      <button
+        className="tb tb-guide"
+        data-tip={t.tbGuide}
+        aria-label={t.tbGuide}
+        title={t.tbGuide}
+        aria-pressed={panel === "guide"}
+        onClick={() => toggle("guide")}
+      >
+        <svg {...icon}>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M9.6 9.4a2.5 2.5 0 014.8.9c0 1.6-2.4 2.1-2.4 3.4" />
+          <circle cx="12" cy="16.8" r="0.7" fill="currentColor" stroke="none" />
+        </svg>
+        <span className="tb-lbl">{t.tbGuideShort}</span>
       </button>
     </nav>
   );

@@ -105,6 +105,8 @@ export interface SaveData {
   seenConstellations: number;
   /** 是否已看过舰长手账首次功能导览 */
   seenJournalGuide: boolean;
+  /** 是否已完成首次舰桥新手导览 */
+  seenOnboarding: boolean;
   /** 按日期存储的 24 小时航行规程（保留最近 30 天 + 明天） */
   dailyPlans: Record<string, DailyPlan>;
   /** 已目击与捕获的罕见深空奇观图鉴记录 */
@@ -154,6 +156,7 @@ function fresh(): SaveData {
     seenCards: 1,
     seenConstellations: 1,
     seenJournalGuide: false,
+    seenOnboarding: false,
     dailyPlans: {},
     phenomena: {},
     seenPhenomena: 0,
@@ -375,6 +378,7 @@ function load(): SaveData {
       seenCards: Math.round(num(p.seenCards, 1, 0)),
       seenConstellations: Math.round(num(p.seenConstellations, 1, 0)),
       seenJournalGuide: typeof p.seenJournalGuide === "boolean" ? p.seenJournalGuide : base.seenJournalGuide,
+      seenOnboarding: typeof p.seenOnboarding === "boolean" ? p.seenOnboarding : base.seenOnboarding,
       dailyPlans: sanitizeDailyPlans(p.dailyPlans),
       phenomena: sanitizePhenomena(p.phenomena),
       seenPhenomena: Math.round(num(p.seenPhenomena, 0, 0)),

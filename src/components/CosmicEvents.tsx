@@ -20,7 +20,7 @@ import {
   resolveViewportPixels,
   type InstanceInteractionFlags,
 } from "../game/cosmicEventsLogic";
-import { DEBUG } from "../game/save";
+import { DEBUG, getSave } from "../game/save";
 import { voyage } from "../game/voyage";
 import type { Lang } from "../i18n";
 import {
@@ -47,8 +47,14 @@ import {
   setRareCanvasEventInteractHandler,
 } from "../scene/rareEventsManager";
 import {
+  alignRareWaitOnFocusStart,
+  armRareWait,
   computeNextRareEventDelayMs,
+  createRareWaitState,
   evaluateSpawnGate,
+  markRareEventCompleted,
+  pauseRareWaitOnHide,
+  resumeRareWaitOnShow,
 } from "../scene/rareEventsMath";
 
 export interface PhenomenonRewardFeedback {
@@ -234,7 +240,12 @@ export function CosmicEvents({
     let clearTimer = 0;
     let disposed = false;
 
+    const waitState = createRareWaitState(performance.now());
+    let pendingPhenom: PhenomenonId | null = null;
     let prebakeTimer = 0;
+
+    const getDiscoveredIds = () => Object.keys(getSave().phenomena);
+
     const clearCurrent = () => {
       window.clearTimeout(prebakeTimer);
       window.clearTimeout(sightTimer);
@@ -244,30 +255,13 @@ export function CosmicEvents({
       setActiveRareCanvasEvent(null);
     };
 
-    const scheduleNext = (isFirst: boolean, overrideMs?: number) => {
+    const armTimers = (delayMs: number, upcomingPhenom: PhenomenonId) => {
       if (disposed || document.hidden) return;
       window.clearTimeout(spawnTimer);
       window.clearTimeout(prebakeTimer);
-      const snap = voyage.getSnap();
-      const remSec = snap.remainingMs / 1000;
-      const elapsedSec = Math.max(0, (snap.durationMs - snap.remainingMs) / 1000);
-      const delay =
-        overrideMs ??
-        computeNextRareEventDelayMs({
-          phase: snap.phase,
-          remainingSec: remSec,
-          elapsedSec,
-          isFirst,
-        });
+      pendingPhenom = upcomingPhenom;
 
-      // Pre-select upcoming event so we can incrementally bake its sprites in browser idle time ~10s before spawn
-      const upcomingPhenom: PhenomenonId = pickWeightedPhenomenon(
-        sectorRef.current,
-        currentDestIdRef.current,
-        lastKindRef.current
-      );
-
-      if (delay > 14_000) {
+      if (delayMs > 14_000) {
         prebakeTimer = window.setTimeout(() => {
           if (disposed || document.hidden || activeEventRef.current !== null) return;
           const dprNow = Math.min(2, window.devicePixelRatio || 1);
@@ -277,7 +271,7 @@ export function CosmicEvents({
           } else {
             prebakeRareCanvasEventIdle(upcomingPhenom, dprNow, ecoNow);
           }
-        }, Math.max(2_000, delay - 10_000));
+        }, Math.max(2_000, delayMs - 10_000));
       }
 
       spawnTimer = window.setTimeout(() => {
@@ -301,8 +295,47 @@ export function CosmicEvents({
           return;
         }
 
+        waitState.armed = false;
         spawnPhenomenon(upcomingPhenom);
-      }, delay);
+      }, delayMs);
+    };
+
+    const scheduleNext = (isFirst: boolean, overrideMs?: number) => {
+      if (disposed) return;
+      const now = performance.now();
+      const snap = voyage.getSnap();
+      const remSec = snap.remainingMs / 1000;
+      const elapsedSec = Math.max(0, (snap.durationMs - snap.remainingMs) / 1000);
+      const delay =
+        overrideMs ??
+        computeNextRareEventDelayMs({
+          phase: snap.phase,
+          remainingSec: remSec,
+          elapsedSec,
+          isFirst,
+          msSinceLastEvent: Math.max(0, now - waitState.lastEventAtMs),
+        });
+
+      const armedDelay = armRareWait(waitState, delay, now);
+      const upcomingPhenom: PhenomenonId =
+        pendingPhenom ??
+        pickWeightedPhenomenon(
+          sectorRef.current,
+          currentDestIdRef.current,
+          lastKindRef.current,
+          Math.random,
+          getDiscoveredIds()
+        );
+      pendingPhenom = upcomingPhenom;
+
+      if (document.hidden) {
+        pauseRareWaitOnHide(waitState, now);
+        window.clearTimeout(spawnTimer);
+        window.clearTimeout(prebakeTimer);
+        return;
+      }
+
+      armTimers(armedDelay, upcomingPhenom);
     };
 
     const spawnPhenomenon = (
@@ -314,8 +347,12 @@ export function CosmicEvents({
         requestedKind,
         sectorRef.current,
         currentDestIdRef.current,
-        lastKindRef.current
+        lastKindRef.current,
+        Math.random,
+        getDiscoveredIds()
       );
+      pendingPhenom = null;
+      waitState.armed = false;
       window.clearTimeout(spawnTimer);
       clearCurrent();
 
@@ -379,7 +416,9 @@ export function CosmicEvents({
           hidden: document.hidden,
           onComplete: (doneId) => {
             if (disposed) return;
-            lastEndedAtRef.current = performance.now();
+            const doneNow = performance.now();
+            lastEndedAtRef.current = doneNow;
+            markRareEventCompleted(waitState, doneNow);
             setEvent((cur) => (cur?.instanceId === doneId ? null : cur));
             if (DEBUG && getDebugContinuous()) {
               spawnPhenomenon(kind, opts);
@@ -462,7 +501,9 @@ export function CosmicEvents({
       if (inst.kind === "singularity_lens") {
         clearTimer = window.setTimeout(() => {
           if (disposed) return;
-          lastEndedAtRef.current = performance.now();
+          const doneNow = performance.now();
+          lastEndedAtRef.current = doneNow;
+          markRareEventCompleted(waitState, doneNow);
           setEvent((cur) => {
             if (cur?.instanceId === inst.instanceId) {
               setActiveBlackHoleEvent(null);
@@ -481,13 +522,49 @@ export function CosmicEvents({
     };
 
     const onVisibilityChange = () => {
+      const visNow = performance.now();
       if (document.hidden) {
-        // Pause scheduler completely while hidden; never catch up or burst on return
+        // Freeze countdown without discarding accumulated wait progress
+        pauseRareWaitOnHide(waitState, visNow);
         window.clearTimeout(spawnTimer);
+        window.clearTimeout(prebakeTimer);
       } else if (!activeEventRef.current && !disposed) {
-        scheduleNext(false);
+        const snap = voyage.getSnap();
+        const resumedMs = resumeRareWaitOnShow(waitState, visNow, snap.phase === "focus");
+        if (resumedMs !== null) {
+          const nextKind =
+            pendingPhenom ??
+            pickWeightedPhenomenon(
+              sectorRef.current,
+              currentDestIdRef.current,
+              lastKindRef.current,
+              Math.random,
+              getDiscoveredIds()
+            );
+          armTimers(resumedMs, nextKind);
+        } else {
+          scheduleNext(false);
+        }
       }
     };
+
+    const unsubDepart = voyage.on((ev) => {
+      if (ev.type !== "depart") return;
+      if (disposed || document.hidden || activeEventRef.current) return;
+      const aligned = alignRareWaitOnFocusStart(waitState, performance.now());
+      if (aligned.reschedule) {
+        const nextKind =
+          pendingPhenom ??
+          pickWeightedPhenomenon(
+            sectorRef.current,
+            currentDestIdRef.current,
+            lastKindRef.current,
+            Math.random,
+            getDiscoveredIds()
+          );
+        armTimers(aligned.nextDelayMs, nextKind);
+      }
+    });
 
     const onManualPhenomenon = (e: Event) => {
       const detail = (e as CustomEvent<{ id?: PhenomenonId; palette?: BlackHoleEventPalette }>).detail;
@@ -495,7 +572,9 @@ export function CosmicEvents({
         detail?.id,
         sectorRef.current,
         currentDestIdRef.current,
-        lastKindRef.current
+        lastKindRef.current,
+        Math.random,
+        getDiscoveredIds()
       );
       spawnPhenomenon(requested, { bhPalette: detail?.palette });
     };
@@ -510,6 +589,7 @@ export function CosmicEvents({
       const detail = (e as CustomEvent<{ id?: string; palette?: BlackHoleEventPalette }>).detail;
       const id = detail?.id;
       window.clearTimeout(spawnTimer);
+      window.clearTimeout(prebakeTimer);
       window.clearTimeout(sightTimer);
       window.clearTimeout(clearTimer);
       setEvent(null);
@@ -531,11 +611,13 @@ export function CosmicEvents({
 
     return () => {
       disposed = true;
+      unsubDepart();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("dsf:spawn-phenomenon", onManualPhenomenon);
       window.removeEventListener("dsf:spawn-blackhole", onLegacyBlackHole);
       if (DEBUG) window.removeEventListener("dsf:debug-event", onDebugEvent);
       window.clearTimeout(spawnTimer);
+      window.clearTimeout(prebakeTimer);
       clearCurrent();
     };
   }, [active, warping]);

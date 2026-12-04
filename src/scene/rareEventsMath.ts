@@ -1,10 +1,12 @@
 import type { Phase } from "../game/voyage";
 
-export const RARE_MIN_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes hard minimum
-export const RARE_MAX_INTERVAL_MS = 20 * 60 * 1000; // 20 minutes upper bound (avg ~12.5 min, within 8-20 min)
-export const RARE_FIRST_MIN_MS = 5 * 60 * 1000;
-export const RARE_FIRST_MAX_MS = 12 * 60 * 1000; // ~8.5 min first appearance
-export const RARE_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes cooldown after completion
+export const RARE_MIN_INTERVAL_MS = 4.5 * 60 * 1000; // 4.5 minutes hard minimum between events
+export const RARE_MAX_INTERVAL_MS = 10.5 * 60 * 1000; // 10.5 minutes upper bound (avg ~7.5 min: rare yet reliable in 25m flights)
+export const RARE_FIRST_MIN_MS = 3 * 60 * 1000; // 3 minutes minimum for first appearance
+export const RARE_FIRST_MAX_MS = 6.5 * 60 * 1000; // ~4.75 min avg first appearance
+export const RARE_COOLDOWN_MS = 3 * 60 * 1000; // 3 minutes cooldown after completion
+export const RARE_MAX_DRY_SPELL_MS = 11.5 * 60 * 1000; // Soft pity ceiling: prevents 25-minute flights from ever going dry
+export const RARE_RESUME_SETTLE_MS = 9_000; // Quiet settling buffer after tab return so events glide in gently
 export const RARE_MAX_DT_SEC = 0.05; // 50 ms frame step ceiling
 export const FIXED_LOGIC_STEP_SEC = 1 / 30; // 30 Hz fixed-timestep logic simulation (interpolated at 60/90/120/144Hz)
 export const SLOW_EVENT_STEP_SEC = 1 / 20; // 20 Hz slow-varying internal state step (interpolated smoothly)
@@ -172,25 +174,144 @@ export interface ScheduleContext {
   remainingSec: number;
   elapsedSec: number;
   isFirst: boolean;
+  /** Optional elapsed visible/session ms since last event ended (enforces soft dry-spell ceiling) */
+  msSinceLastEvent?: number;
   rand?: number; // [0, 1)
 }
 
 /**
  * Computes the next rare-event delay in milliseconds.
- * Enforces >= 5 min minimum interval and 8-20 min average pacing,
- * preferring rest phases and steady focus while avoiding the final 60s of focus.
+ * Balances genuine rarity (3-6.5m first, 4.5-10.5m subsequent) with reliability so a
+ * 25-minute focus flight reliably witnesses 1-3 cosmic events without feeling spammy.
+ * Gently prefers rest phases and respects a soft dry-spell ceiling.
  */
 export function computeNextRareEventDelayMs(ctx: ScheduleContext): number {
   const r = clampVal(ctx.rand ?? Math.random(), 0, 0.999999);
   const minMs = ctx.isFirst ? RARE_FIRST_MIN_MS : RARE_MIN_INTERVAL_MS;
   const maxMs = ctx.isFirst ? RARE_FIRST_MAX_MS : RARE_MAX_INTERVAL_MS;
-  // Slightly shorter within the 5-20m band during rest so breaks feel quietly rewarded
   const span = maxMs - minMs;
   let delayMs = minMs + r * span;
   if (ctx.phase === "rest") {
-    delayMs = Math.max(RARE_MIN_INTERVAL_MS, minMs + r * span * 0.65);
+    delayMs = Math.max(minMs, minMs + r * span * 0.65);
+  }
+  if (typeof ctx.msSinceLastEvent === "number" && Number.isFinite(ctx.msSinceLastEvent)) {
+    const dryRemaining = RARE_MAX_DRY_SPELL_MS - Math.max(0, ctx.msSinceLastEvent);
+    if (dryRemaining < delayMs) {
+      delayMs = Math.max(RARE_RESUME_SETTLE_MS, dryRemaining);
+    }
   }
   return Math.round(delayMs);
+}
+
+/**
+ * Pure pauseable scheduler state for rare cosmic events.
+ * Preserves accumulated wait progress across document.hidden transitions so
+ * switching tabs during a 25-minute study session never resets the event timer.
+ */
+export interface RareWaitState {
+  remainingMs: number;
+  armedAtMs: number;
+  hiddenAtMs: number | null;
+  lastEventAtMs: number;
+  armed: boolean;
+}
+
+export function createRareWaitState(nowMs: number): RareWaitState {
+  return {
+    remainingMs: 0,
+    armedAtMs: nowMs,
+    hiddenAtMs: null,
+    lastEventAtMs: nowMs,
+    armed: false,
+  };
+}
+
+export function armRareWait(state: RareWaitState, delayMs: number, nowMs: number): number {
+  const safeDelay = Math.max(1_000, Math.round(delayMs));
+  state.remainingMs = safeDelay;
+  state.armedAtMs = nowMs;
+  state.hiddenAtMs = null;
+  state.armed = true;
+  return safeDelay;
+}
+
+export function markRareEventCompleted(state: RareWaitState, nowMs: number): void {
+  state.lastEventAtMs = nowMs;
+  state.armed = false;
+  state.remainingMs = 0;
+  state.hiddenAtMs = null;
+}
+
+/**
+ * Freezes the pending countdown when the tab hides without discarding elapsed progress.
+ */
+export function pauseRareWaitOnHide(state: RareWaitState, nowMs: number): number {
+  if (!state.armed) {
+    state.hiddenAtMs = nowMs;
+    return 0;
+  }
+  const elapsed = Math.max(0, nowMs - state.armedAtMs);
+  state.remainingMs = Math.max(RARE_RESUME_SETTLE_MS, Math.round(state.remainingMs - elapsed));
+  state.armedAtMs = nowMs;
+  state.hiddenAtMs = nowMs;
+  return state.remainingMs;
+}
+
+/**
+ * Resumes the pending countdown when the tab becomes visible again.
+ * Never wipes accumulated wait time; while in an active focus flight, credits
+ * 45% of background away time (down to a calm settle floor) so returning to the
+ * cockpit after working in another tab still feels rewarding and alive.
+ */
+export function resumeRareWaitOnShow(
+  state: RareWaitState,
+  nowMs: number,
+  isFocusing: boolean
+): number | null {
+  if (!state.armed) {
+    state.hiddenAtMs = null;
+    return null;
+  }
+  const awayMs = state.hiddenAtMs !== null ? Math.max(0, nowMs - state.hiddenAtMs) : 0;
+  let nextRemaining = state.remainingMs;
+  if (isFocusing && awayMs > 0) {
+    const settleFloor = RARE_RESUME_SETTLE_MS + 3_000;
+    nextRemaining = Math.max(settleFloor, Math.round(nextRemaining - awayMs * 0.45));
+  } else {
+    nextRemaining = Math.max(RARE_RESUME_SETTLE_MS, Math.round(nextRemaining));
+  }
+  state.remainingMs = nextRemaining;
+  state.armedAtMs = nowMs;
+  state.hiddenAtMs = null;
+  return nextRemaining;
+}
+
+/**
+ * When launching a focus flight, ensures an overly long idle timer cannot push
+ * the first flight wonder past the flight window, while keeping warmup quiet.
+ */
+export function alignRareWaitOnFocusStart(
+  state: RareWaitState,
+  nowMs: number
+): { reschedule: boolean; nextDelayMs: number } {
+  if (!state.armed || state.hiddenAtMs !== null) {
+    return { reschedule: false, nextDelayMs: 0 };
+  }
+  const elapsed = Math.max(0, nowMs - state.armedAtMs);
+  const currentRem = Math.max(0, state.remainingMs - elapsed);
+  const minAfterLaunch = 65_000; // Calmly clears the 45s focus warmup gate
+  if (currentRem > RARE_FIRST_MAX_MS) {
+    const clamped = Math.max(minAfterLaunch, RARE_FIRST_MAX_MS);
+    state.remainingMs = clamped;
+    state.armedAtMs = nowMs;
+    return { reschedule: true, nextDelayMs: clamped };
+  }
+  if (currentRem < minAfterLaunch) {
+    state.remainingMs = minAfterLaunch;
+    state.armedAtMs = nowMs;
+    return { reschedule: true, nextDelayMs: minAfterLaunch };
+  }
+  return { reschedule: false, nextDelayMs: Math.round(currentRem) };
 }
 
 export interface SpawnGateInput {

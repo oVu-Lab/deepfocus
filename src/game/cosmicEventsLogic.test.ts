@@ -127,3 +127,25 @@ test("all 8 phenomena are cataloged, unlockable, and reachable via pickWeightedP
   assert.equal(computePhenomenonDewGain("meteor_shower", "captured", false), 2);
 });
 
+test("pickWeightedPhenomenon gently favors undiscovered phenomena without eliminating repeats", () => {
+  const discovered = new Set([
+    "splitting_bolide",
+    "aurora_curtain",
+    "freighter_convoy",
+    "meteor_shower",
+    "eclipse_transit",
+    "resonant_pulsar",
+    "supernova_remnant",
+  ]);
+  let baseCount = 0;
+  let boostedCount = 0;
+  for (let i = 0; i < 400; i++) {
+    const r = i / 400;
+    if (pickWeightedPhenomenon("sol", "earth", null, () => r) === "singularity_lens") baseCount++;
+    if (pickWeightedPhenomenon("sol", "earth", null, () => r, discovered) === "singularity_lens") {
+      boostedCount++;
+    }
+  }
+  assert.ok(boostedCount > baseCount, `Expected undiscovered boost (${boostedCount} > ${baseCount})`);
+});
+

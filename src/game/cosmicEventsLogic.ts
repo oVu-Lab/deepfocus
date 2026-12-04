@@ -87,27 +87,29 @@ const clamp = (v: number, min: number, max: number) => (v < min ? min : v > max 
 
 /**
  * Pure weighted phenomenon selector.
- * Excludes rogue singularities while docked at `exo_blackhole` and down-weights
- * repeating the exact same phenomenon back-to-back.
+ * Excludes rogue singularities while docked at `exo_blackhole`, down-weights
+ * repeating the exact same phenomenon back-to-back, and gently boosts undiscovered
+ * phenomena so players steadily witness all 8 cosmic wonders over time.
  */
 export function pickWeightedPhenomenon(
   sector: SectorId,
   currentDestId: string,
   lastKind: PhenomenonId | null,
-  rng: RngFn = Math.random
+  rng: RngFn = Math.random,
+  discoveredIds?: ReadonlySet<string> | readonly string[]
 ): PhenomenonId {
   const allowSingularity = currentDestId !== "exo_blackhole";
   const weights: Array<[PhenomenonId, number]> =
     sector === "sol"
       ? [
-          ["splitting_bolide", 18],
+          ["splitting_bolide", 17],
           ["aurora_curtain", 16],
-          ["freighter_convoy", 16],
-          ["meteor_shower", 16],
+          ["freighter_convoy", 15],
+          ["meteor_shower", 15],
           ["eclipse_transit", 12],
-          ["resonant_pulsar", 8],
-          ["supernova_remnant", 8],
-          ["singularity_lens", allowSingularity ? 6 : 0],
+          ["resonant_pulsar", 9],
+          ["supernova_remnant", 9],
+          ["singularity_lens", allowSingularity ? 7 : 0],
         ]
       : sector === "expanse"
         ? [
@@ -131,8 +133,21 @@ export function pickWeightedPhenomenon(
             ["singularity_lens", allowSingularity ? 16 : 0],
           ];
 
+  const discoveredSet =
+    discoveredIds == null
+      ? null
+      : discoveredIds instanceof Set
+        ? discoveredIds
+        : new Set(discoveredIds);
+
   const adjusted = weights
-    .map(([id, w]): [PhenomenonId, number] => [id, id === lastKind ? w * 0.22 : w])
+    .map(([id, w]): [PhenomenonId, number] => {
+      let weight = id === lastKind ? w * 0.22 : w;
+      if (discoveredSet && !discoveredSet.has(id)) {
+        weight *= 1.45;
+      }
+      return [id, weight];
+    })
     .filter(([, w]) => w > 0);
   const total = adjusted.reduce((acc, [, w]) => acc + w, 0);
   let roll = rng() * total;
@@ -151,11 +166,12 @@ export function resolvePhenomenonSpawn(
   sector: SectorId,
   currentDestId: string,
   lastKind: PhenomenonId | null,
-  rng: RngFn = Math.random
+  rng: RngFn = Math.random,
+  discoveredIds?: ReadonlySet<string> | readonly string[]
 ): PhenomenonId {
   let kind: PhenomenonId = isPhenomenonId(requestedId)
     ? requestedId
-    : pickWeightedPhenomenon(sector, currentDestId, lastKind, rng);
+    : pickWeightedPhenomenon(sector, currentDestId, lastKind, rng, discoveredIds);
   if (kind === "singularity_lens" && currentDestId === "exo_blackhole") {
     kind = "resonant_pulsar";
   }
