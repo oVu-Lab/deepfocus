@@ -214,7 +214,7 @@ export default function App() {
 
   const previewCosmicWonder = useCallback(() => {
     window.dispatchEvent(
-      new CustomEvent("dsf:spawn-phenomenon", { detail: { id: "aurora_curtain" } })
+      new CustomEvent("dsf:spawn-phenomenon", { detail: { id: "aurora_curtain", preview: true } })
     );
   }, []);
 

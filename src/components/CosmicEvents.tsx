@@ -92,6 +92,7 @@ interface ActiveInteractiveEvent {
   widthPx: number;
   heightPx: number;
   palette?: BlackHoleEventPalette;
+  preview?: boolean;
 }
 
 interface ReticleBurst {
@@ -340,9 +341,10 @@ export function CosmicEvents({
 
     const spawnPhenomenon = (
       requestedKind: PhenomenonId,
-      opts?: { bhPalette?: BlackHoleEventPalette; fromDebug?: boolean }
+      opts?: { bhPalette?: BlackHoleEventPalette; fromDebug?: boolean; preview?: boolean }
     ) => {
       if (disposed) return;
+      const isPreview = Boolean(opts?.preview);
       const kind = resolvePhenomenonSpawn(
         requestedKind,
         sectorRef.current,
@@ -351,8 +353,13 @@ export function CosmicEvents({
         Math.random,
         getDiscoveredIds()
       );
-      pendingPhenom = null;
-      waitState.armed = false;
+      if (isPreview) {
+        // Pause real scheduler without discarding accumulated wait progress
+        pauseRareWaitOnHide(waitState, performance.now());
+      } else {
+        pendingPhenom = null;
+        waitState.armed = false;
+      }
       window.clearTimeout(spawnTimer);
       clearCurrent();
 
@@ -417,9 +424,28 @@ export function CosmicEvents({
           onComplete: (doneId) => {
             if (disposed) return;
             const doneNow = performance.now();
+            setEvent((cur) => (cur?.instanceId === doneId ? null : cur));
+            if (isPreview) {
+              const snap = voyage.getSnap();
+              const resumedMs = resumeRareWaitOnShow(waitState, doneNow, snap.phase === "focus");
+              if (resumedMs !== null && !document.hidden) {
+                const nextKind =
+                  pendingPhenom ??
+                  pickWeightedPhenomenon(
+                    sectorRef.current,
+                    currentDestIdRef.current,
+                    lastKindRef.current,
+                    Math.random,
+                    getDiscoveredIds()
+                  );
+                armTimers(resumedMs, nextKind);
+              } else if (!document.hidden) {
+                scheduleNext(false);
+              }
+              return;
+            }
             lastEndedAtRef.current = doneNow;
             markRareEventCompleted(waitState, doneNow);
-            setEvent((cur) => (cur?.instanceId === doneId ? null : cur));
             if (DEBUG && getDebugContinuous()) {
               spawnPhenomenon(kind, opts);
             } else {
@@ -470,12 +496,16 @@ export function CosmicEvents({
         };
       }
 
+      inst = { ...inst, preview: isPreview };
+
       // Whisper-quiet single-shot omen chime (no persistent audio nodes, respects mute)
       if (!opts?.fromDebug) {
         audio.phenomenonOmen(inst.kind);
       }
 
-      lastKindRef.current = inst.kind;
+      if (!isPreview) {
+        lastKindRef.current = inst.kind;
+      }
       instanceFlagsRef.current = {
         id: inst.instanceId,
         sighted: false,
@@ -487,23 +517,23 @@ export function CosmicEvents({
       setCapturedId(null);
       setEvent(inst);
 
-      // Passive sighting credit at ~45% passage while tab is visible (zero focus interruption)
-      const sightMs = Math.max(1800, Math.round(inst.dur * 1000 * 0.45));
-      sightTimer = window.setTimeout(() => {
-        if (disposed) return;
-        const f = instanceFlagsRef.current;
-        if (f.id !== inst.instanceId || f.captured || f.sighted || document.hidden) return;
-        f.sighted = true;
-        rewardCbRef.current?.(inst.kind, "sighted", false);
-      }, sightMs);
+      // Passive sighting credit at ~45% passage while tab is visible (skipped in preview mode)
+      if (!isPreview) {
+        const sightMs = Math.max(1800, Math.round(inst.dur * 1000 * 0.45));
+        sightTimer = window.setTimeout(() => {
+          if (disposed) return;
+          const f = instanceFlagsRef.current;
+          if (f.id !== inst.instanceId || f.captured || f.sighted || document.hidden) return;
+          f.sighted = true;
+          rewardCbRef.current?.(inst.kind, "sighted", false);
+        }, sightMs);
+      }
 
       // Singularity uses its own timeout since it's driven via blackHoleEvent coordinator
       if (inst.kind === "singularity_lens") {
         clearTimer = window.setTimeout(() => {
           if (disposed) return;
           const doneNow = performance.now();
-          lastEndedAtRef.current = doneNow;
-          markRareEventCompleted(waitState, doneNow);
           setEvent((cur) => {
             if (cur?.instanceId === inst.instanceId) {
               setActiveBlackHoleEvent(null);
@@ -512,6 +542,27 @@ export function CosmicEvents({
             }
             return cur;
           });
+          if (isPreview) {
+            const snap = voyage.getSnap();
+            const resumedMs = resumeRareWaitOnShow(waitState, doneNow, snap.phase === "focus");
+            if (resumedMs !== null && !document.hidden) {
+              const nextKind =
+                pendingPhenom ??
+                pickWeightedPhenomenon(
+                  sectorRef.current,
+                  currentDestIdRef.current,
+                  lastKindRef.current,
+                  Math.random,
+                  getDiscoveredIds()
+                );
+              armTimers(resumedMs, nextKind);
+            } else if (!document.hidden) {
+              scheduleNext(false);
+            }
+            return;
+          }
+          lastEndedAtRef.current = doneNow;
+          markRareEventCompleted(waitState, doneNow);
           if (DEBUG && getDebugContinuous()) {
             spawnPhenomenon(inst.kind, opts);
           } else {
@@ -567,7 +618,13 @@ export function CosmicEvents({
     });
 
     const onManualPhenomenon = (e: Event) => {
-      const detail = (e as CustomEvent<{ id?: PhenomenonId; palette?: BlackHoleEventPalette }>).detail;
+      const detail = (
+        e as CustomEvent<{ id?: PhenomenonId; palette?: BlackHoleEventPalette; preview?: boolean }>
+      ).detail;
+      const isPreview = Boolean(detail?.preview);
+      if (isPreview && activeEventRef.current && !activeEventRef.current.preview) {
+        return;
+      }
       const requested = resolvePhenomenonSpawn(
         detail?.id,
         sectorRef.current,
@@ -576,7 +633,7 @@ export function CosmicEvents({
         Math.random,
         getDiscoveredIds()
       );
-      spawnPhenomenon(requested, { bhPalette: detail?.palette });
+      spawnPhenomenon(requested, { bhPalette: detail?.palette, preview: isPreview });
     };
 
     const onLegacyBlackHole = (e: Event) => {
@@ -722,6 +779,32 @@ export function CosmicEvents({
     }
 
     spawnReticleBurst(ev, clientX, clientY, false);
+
+    if (ev.preview) {
+      audio.phenomenonPulse(ev.kind);
+      if (!dndRef.current) {
+        const def = getPhenomenon(ev.kind);
+        const curLang = langRef.current;
+        const t = def.text[curLang];
+        const meta =
+          curLang === "zh"
+            ? "仅作预览 · 不计入星露与图鉴"
+            : "Preview Only · No Cosmic Dew or seal added";
+        const toastId = nextInstanceId++;
+        setBanner({
+          id: toastId,
+          phenomenonId: ev.kind,
+          title: t.name,
+          meta,
+          rgb: def.auraRgb,
+        });
+        window.clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = window.setTimeout(() => {
+          setBanner((cur) => (cur?.id === toastId ? null : cur));
+        }, 3200);
+      }
+      return;
+    }
 
     const res = rewardCbRef.current?.(ev.kind, "captured", alreadySighted);
     if (!dndRef.current) {
