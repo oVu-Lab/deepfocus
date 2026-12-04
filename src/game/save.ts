@@ -1,423 +1,381 @@
 import { useSyncExternalStore } from "react";
-import { BODIES } from "../data/bodies";
-import type { StarChartMode } from "../data/constellations";
 import {
-  deriveKeepsakes,
   getBotanicalTier,
   isValidDestinationId,
-  parseFrontierIndex,
   type BotanicalTier,
-  type KeepsakeId,
-  type SectorId,
 } from "../data/destinations";
 import {
   getPhenomenon,
-  isPhenomenonId,
   type PhenomenonId,
   type PhenomenonRecord,
 } from "../data/phenomena";
-import type { Lang } from "../i18n";
-import { emptyDailyPlan, sanitizeDailyPlan, type DailyPlan } from "./ritual";
+import { emptyDailyPlan, type DailyPlan } from "./ritual";
+import {
+  CURRENT_SAVE_VERSION,
+  MAX_TAKEAWAYS,
+  createExportEnvelope,
+  dayKey,
+  freshSave,
+  inspectImportJson,
+  parseAndHealSave,
+  pushBackupEntry,
+  sanitizeBackupsList,
+  type BackupReason,
+  type ImportPreviewResult,
+  type LearningTakeaway,
+  type SaveBackupEntry,
+  type SaveData,
+  type SaveSummary,
+  type Today,
+  type Todo,
+  type Volumes,
+} from "./saveSchema";
+
+export {
+  CURRENT_SAVE_VERSION,
+  dayKey,
+  type BackupReason,
+  type ImportPreviewResult,
+  type LearningTakeaway,
+  type SaveBackupEntry,
+  type SaveData,
+  type SaveSummary,
+  type Today,
+  type Todo,
+  type Volumes,
+};
 
 export const DEBUG =
   typeof location !== "undefined" &&
   new URLSearchParams(location.search).get("debug") === "1";
 
 const KEY = DEBUG ? "deep-space-freight:v1:debug" : "deep-space-freight:v1";
-const MAX_TAKEAWAYS = 200;
+const BACKUPS_KEY = `${KEY}:backups`;
+const SYNC_CHANNEL = DEBUG ? "deep-space-freight:sync:debug" : "deep-space-freight:sync";
+const DEBOUNCE_MS = 500;
+const MAX_WAIT_MS = 2000;
+const RETRY_DELAY_MS = 1200;
 
-export interface Todo {
-  id: string;
-  text: string;
-  done: boolean;
+export type StorageStatus = "persistent" | "memory_fallback" | "quota_warning";
+
+export interface StorageMeta {
+  status: StorageStatus;
+  schemaVersion: number;
+  backups: SaveBackupEntry[];
+  recoveryNotice: { reason: "corrupted" | "healed"; backupId?: string } | null;
+  otherTabRunning: boolean;
+  otherTabDismissed: boolean;
+  lastSyncedAt: number | null;
 }
 
-export interface LearningTakeaway {
-  id: string;
-  dateKey: string;
-  createdAt: number;
-  bodyId: string;
-  durationMin: number;
-  text: string;
+const TAB_ID = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+/* ==================== 底层存储封装（自动探测 + 内存降级） ==================== */
+
+function probeLocalStorage(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const ls = window.localStorage;
+    const probeKey = `${KEY}:__probe__`;
+    ls.setItem(probeKey, "1");
+    const ok = ls.getItem(probeKey) === "1";
+    ls.removeItem(probeKey);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
-export interface Volumes {
-  master: number;
-  music: number;
-  engine: number;
-  pad: number;
-  spark: number;
+function safeGetItem(k: string): { ok: true; value: string | null } | { ok: false } {
+  if (typeof window === "undefined") return { ok: false };
+  try {
+    return { ok: true, value: window.localStorage.getItem(k) };
+  } catch {
+    return { ok: false };
+  }
 }
 
-export interface Today {
-  date: string;
-  focusSec: number;
-  km: number;
-  ly: number;
-  sessions: number;
+function safeSetItem(k: string, val: string): { ok: true } | { ok: false; isQuota: boolean } {
+  if (typeof window === "undefined") return { ok: false, isQuota: false };
+  try {
+    window.localStorage.setItem(k, val);
+    return { ok: true };
+  } catch (err) {
+    const isQuota =
+      err instanceof DOMException &&
+      (err.name === "QuotaExceededError" ||
+        err.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+        err.code === 22 ||
+        err.code === 1014);
+    return { ok: false, isQuota };
+  }
 }
 
-export interface SaveData {
-  v: 1;
-  lang: Lang;
-  focusMin: number;
-  breakMin: number;
-  autoPause: boolean;
-  showTime: boolean;
-  /** 低功耗星野模式：限制像素比与星体缓存尺寸以降低 CPU/GPU 占用 */
-  ecoSky: boolean;
-  /** 背景星座星图显示档位：subtle（默认柔和连线）/ clear（清晰观测）/ stars（仅星点） */
-  starChartMode: StarChartMode;
-  vol: Volumes;
-  muted: boolean;
-  channel: number;
-  /** 已完成的航段数 */
-  arrived: number;
-  /** 当前停泊或出发的天体 ID（支持 Sol / Expanse / Deep Frontier） */
-  currentDestId: string;
-  /** 自定义航线目标 ID（为空时按星域主线顺序航行） */
-  plannedDestId: string | null;
-  /** 已解锁星域 */
-  unlockedSectors: SectorId[];
-  /** 已测绘的深空边疆站点数量 */
-  frontierCount: number;
-  /** 驾驶台已解锁的星际纪念物 */
-  keepsakes: KeepsakeId[];
-  /** 当前航段已完成的比例 0..1（中途停止也会保留） */
-  legFrac: number;
-  totalKm: number;
-  totalLy: number;
-  totalFocusSec: number;
-  sessions: number;
-  today: Today;
-  /** 按日期记录每日完成的专注段数（保留最近 365 天，用于长期连续性与星图共鸣） */
-  focusHistory: Record<string, number>;
-  unlockedAt: Record<string, number>;
-  /** 浇水次数，决定叶子数量与花朵形态 */
-  waters: number;
-  /** 驾驶台台灯是否开启 */
-  lampOn: boolean;
-  todos: Todo[];
-  /** 每次航段抵达后或随时记录的一句话学习收获（最新在前，最多保留 200 条） */
-  takeaways: LearningTakeaway[];
-  seenCards: number;
-  /** 已查看的已点亮星座数 */
-  seenConstellations: number;
-  /** 是否已看过舰长手账首次功能导览 */
-  seenJournalGuide: boolean;
-  /** 是否已完成首次舰桥新手导览 */
-  seenOnboarding: boolean;
-  /** 按日期存储的 24 小时航行规程（保留最近 30 天 + 明天） */
-  dailyPlans: Record<string, DailyPlan>;
-  /** 已目击与捕获的罕见深空奇观图鉴记录 */
-  phenomena: Partial<Record<PhenomenonId, PhenomenonRecord>>;
-  /** 已在图鉴中查看过的罕见奇观发现数 */
-  seenPhenomena: number;
-  /** 从罕见奇观中凝结的星露（滋养驾驶台植物生长与绽放） */
-  cosmicDew: number;
-  /** 当前生效的驾驶台星辉光晕（由捕获/目击奇观触发，过期自动消散） */
-  starlightAura: { id: PhenomenonId; expiresAt: number } | null;
+function loadBackupsFromStorage(): SaveBackupEntry[] {
+  const res = safeGetItem(BACKUPS_KEY);
+  if (!res.ok || !res.value) return [];
+  try {
+    return sanitizeBackupsList(JSON.parse(res.value));
+  } catch {
+    return [];
+  }
 }
 
-export const dayKey = (d = new Date()) =>
-  `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+function persistBackups(list: SaveBackupEntry[]): boolean {
+  const r = safeSetItem(BACKUPS_KEY, JSON.stringify(list));
+  return r.ok;
+}
 
-function fresh(): SaveData {
+/* ==================== 启动加载、迁移与损坏备份 ==================== */
+
+let storageStatus: StorageStatus = probeLocalStorage() ? "persistent" : "memory_fallback";
+let backups: SaveBackupEntry[] = storageStatus === "persistent" ? loadBackupsFromStorage() : [];
+let recoveryNotice: StorageMeta["recoveryNotice"] = null;
+let otherTabRunning = false;
+let otherTabDismissed = false;
+let lastSyncedAt: number | null = null;
+let localTimerRunning = false;
+
+function buildMeta(): StorageMeta {
   return {
-    v: 1,
-    lang: "en",
-    focusMin: 25,
-    breakMin: 5,
-    autoPause: true,
-    showTime: true,
-    ecoSky: false,
-    starChartMode: "subtle",
-    vol: { master: 0.75, music: 0.75, engine: 0.08, pad: 0.06, spark: 0.08 },
-    muted: false,
-    channel: 0,
-    arrived: 0,
-    currentDestId: "earth",
-    plannedDestId: null,
-    unlockedSectors: ["sol"],
-    frontierCount: 0,
-    keepsakes: [],
-    legFrac: 0,
-    totalKm: 0,
-    totalLy: 0,
-    totalFocusSec: 0,
-    sessions: 0,
-    today: { date: dayKey(), focusSec: 0, km: 0, ly: 0, sessions: 0 },
-    focusHistory: {},
-    unlockedAt: { earth: Date.now() },
-    waters: 0,
-    lampOn: true,
-    todos: [],
-    takeaways: [],
-    seenCards: 1,
-    seenConstellations: 1,
-    seenJournalGuide: false,
-    seenOnboarding: false,
-    dailyPlans: {},
-    phenomena: {},
-    seenPhenomena: 0,
-    cosmicDew: 0,
-    starlightAura: null,
+    status: storageStatus,
+    schemaVersion: CURRENT_SAVE_VERSION,
+    backups,
+    recoveryNotice,
+    otherTabRunning,
+    otherTabDismissed,
+    lastSyncedAt,
   };
 }
 
-const num = (v: unknown, d: number, lo = -Infinity, hi = Infinity) =>
-  typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+let metaSnap: StorageMeta = buildMeta();
+const metaSubs = new Set<() => void>();
 
-function parseDayKeyMs(k: string): number | null {
-  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(k);
-  if (!m) return null;
-  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+function emitMeta() {
+  metaSnap = buildMeta();
+  metaSubs.forEach((f) => f());
 }
 
-function sanitizeDailyPlans(raw: unknown): Record<string, DailyPlan> {
-  if (!raw || typeof raw !== "object") return {};
-  const out: Record<string, DailyPlan> = {};
-  const now = Date.now();
-  const maxAgeMs = 35 * 24 * 60 * 60 * 1000;
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const ms = parseDayKeyMs(k);
-    if (ms === null) continue;
-    if (now - ms > maxAgeMs) continue;
-    out[k] = sanitizeDailyPlan(v);
+function recordBackup(raw: string, reason: BackupReason): SaveBackupEntry | undefined {
+  if (!raw || raw.trim().length === 0) return undefined;
+  const next = pushBackupEntry(backups, raw, reason, Date.now());
+  backups = next;
+  if (storageStatus !== "memory_fallback") {
+    persistBackups(backups);
   }
-  return out;
+  emitMeta();
+  return backups[0];
 }
 
-function sanitizeFocusHistory(raw: unknown): Record<string, number> {
-  if (!raw || typeof raw !== "object") return {};
-  const out: Record<string, number> = {};
-  const now = Date.now();
-  const maxAgeMs = 370 * 24 * 60 * 60 * 1000;
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const ms = parseDayKeyMs(k);
-    if (ms === null) continue;
-    if (now - ms > maxAgeMs) continue;
-    const n = Math.round(num(v, 0, 0, 500));
-    if (n > 0) out[k] = n;
-  }
-  return out;
-}
-
-function sanitizeTakeaways(raw: unknown): LearningTakeaway[] {
-  if (!Array.isArray(raw)) return [];
-  const out: LearningTakeaway[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as Partial<LearningTakeaway>;
-    const text = typeof rec.text === "string" ? rec.text.trim().slice(0, 140) : "";
-    if (!text) continue;
-    const bodyId =
-      typeof rec.bodyId === "string" && isValidDestinationId(rec.bodyId) ? rec.bodyId : "earth";
-    const createdAt =
-      typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt) ? rec.createdAt : Date.now();
-    const dateKeyStr =
-      typeof rec.dateKey === "string" && parseDayKeyMs(rec.dateKey) !== null
-        ? rec.dateKey
-        : dayKey(new Date(createdAt));
-    out.push({
-      id: typeof rec.id === "string" && rec.id ? rec.id : `${createdAt}-${out.length}`,
-      dateKey: dateKeyStr,
-      createdAt,
-      bodyId,
-      durationMin: Math.round(num(rec.durationMin, 25, 0, 240)),
-      text,
-    });
-    if (out.length >= MAX_TAKEAWAYS) break;
-  }
-  return out;
-}
-
-function sanitizePhenomena(raw: unknown): Partial<Record<PhenomenonId, PhenomenonRecord>> {
-  if (!raw || typeof raw !== "object") return {};
-  const out: Partial<Record<PhenomenonId, PhenomenonRecord>> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (!isPhenomenonId(k) || !v || typeof v !== "object") continue;
-    const rec = v as Partial<PhenomenonRecord>;
-    const sighted = Math.round(num(rec.sighted, 0, 0, 99999));
-    const captured = Math.round(num(rec.captured, 0, 0, 99999));
-    if (sighted === 0 && captured === 0) continue;
-    const firstSeenAt =
-      typeof rec.firstSeenAt === "number" && Number.isFinite(rec.firstSeenAt)
-        ? rec.firstSeenAt
-        : Date.now();
-    const lastCapturedAt =
-      typeof rec.lastCapturedAt === "number" && Number.isFinite(rec.lastCapturedAt)
-        ? rec.lastCapturedAt
-        : undefined;
-    out[k] = {
-      sighted: Math.max(sighted, captured),
-      captured,
-      firstSeenAt,
-      ...(lastCapturedAt !== undefined ? { lastCapturedAt } : {}),
-    };
-  }
-  return out;
-}
-
-function sanitizeStarlightAura(raw: unknown): { id: PhenomenonId; expiresAt: number } | null {
-  if (!raw || typeof raw !== "object") return null;
-  const r = raw as { id?: unknown; expiresAt?: unknown };
-  if (!isPhenomenonId(r.id)) return null;
-  if (typeof r.expiresAt !== "number" || !Number.isFinite(r.expiresAt)) return null;
-  if (r.expiresAt <= Date.now()) return null;
-  return { id: r.id, expiresAt: r.expiresAt };
-}
-
-function load(): SaveData {
-  const base = fresh();
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return base;
-    const p = JSON.parse(raw) as Partial<SaveData>;
-    const vol = (p.vol ?? {}) as Partial<Volumes>;
-    const today = (p.today ?? {}) as Partial<Today>;
-    const chartMode: StarChartMode =
-      p.starChartMode === "subtle" || p.starChartMode === "clear" || p.starChartMode === "stars"
-        ? p.starChartMode
-        : base.starChartMode;
-    const arrived = Math.round(num(p.arrived, 0, 0));
-    const unlockedAt: Record<string, number> = { ...base.unlockedAt, ...(p.unlockedAt ?? {}) };
-
-    // Backward-compatible migration for currentDestId
-    const migratedDestId = BODIES[arrived % BODIES.length].id;
-    const currentDestId =
-      typeof p.currentDestId === "string" && isValidDestinationId(p.currentDestId)
-        ? p.currentDestId
-        : migratedDestId;
-    const plannedDestId =
-      typeof p.plannedDestId === "string" &&
-      isValidDestinationId(p.plannedDestId) &&
-      p.plannedDestId !== currentDestId
-        ? p.plannedDestId
-        : null;
-
-    // Derive unlocked sectors smoothly for both fresh and pre-existing saves
-    const sectorSet = new Set<SectorId>(["sol"]);
-    if (Array.isArray(p.unlockedSectors)) {
-      for (const sec of p.unlockedSectors) {
-        if (sec === "sol" || sec === "expanse" || sec === "frontier") sectorSet.add(sec);
-      }
-    }
-    if (arrived > BODIES.length - 1 || Object.keys(unlockedAt).some((k) => k.startsWith("exo_"))) {
-      sectorSet.add("expanse");
-    }
-    if (Object.keys(unlockedAt).some((k) => k.startsWith("drift:"))) {
-      sectorSet.add("expanse");
-      sectorSet.add("frontier");
-    }
-    const unlockedSectors = Array.from(sectorSet);
-
-    let maxFrontier = Math.round(num(p.frontierCount, 0, 0, 9999));
-    for (const k of Object.keys(unlockedAt)) {
-      const fi = parseFrontierIndex(k);
-      if (fi !== null && fi > maxFrontier) maxFrontier = fi;
-    }
-
-    const existingKeepsakes: KeepsakeId[] = Array.isArray(p.keepsakes)
-      ? p.keepsakes.filter(
-          (k): k is KeepsakeId => k === "astrolabe" || k === "prism" || k === "horizon_seal"
-        )
-      : [];
-    const keepsakes = deriveKeepsakes(unlockedSectors, unlockedAt, existingKeepsakes);
-
-    return {
-      v: 1,
-      lang: p.lang === "zh" || p.lang === "en" ? p.lang : base.lang,
-      focusMin: num(p.focusMin, base.focusMin, 1, 180),
-      breakMin: num(p.breakMin, base.breakMin, 1, 60),
-      autoPause: typeof p.autoPause === "boolean" ? p.autoPause : base.autoPause,
-      showTime: typeof p.showTime === "boolean" ? p.showTime : base.showTime,
-      ecoSky: typeof p.ecoSky === "boolean" ? p.ecoSky : base.ecoSky,
-      starChartMode: chartMode,
-      vol: {
-        master: num(vol.master, base.vol.master, 0, 1),
-        music: num(vol.music, base.vol.music, 0, 1),
-        engine: num(vol.engine, base.vol.engine, 0, 1),
-        pad: num(vol.pad, base.vol.pad, 0, 1),
-        spark: num(vol.spark, base.vol.spark, 0, 1),
-      },
-      muted: !!p.muted,
-      channel: Math.round(num(p.channel, 0, 0, 3)),
-      arrived,
-      currentDestId,
-      plannedDestId,
-      unlockedSectors,
-      frontierCount: maxFrontier,
-      keepsakes,
-      legFrac: num(p.legFrac, 0, 0, 0.999),
-      totalKm: num(p.totalKm, 0, 0),
-      totalLy: num(p.totalLy, 0, 0),
-      totalFocusSec: num(p.totalFocusSec, 0, 0),
-      sessions: Math.round(num(p.sessions, 0, 0)),
-      today:
-        today.date === dayKey()
-          ? {
-              date: today.date,
-              focusSec: num(today.focusSec, 0, 0),
-              km: num(today.km, 0, 0),
-              ly: num(today.ly, 0, 0),
-              sessions: Math.round(num(today.sessions, 0, 0)),
-            }
-          : base.today,
-      focusHistory: sanitizeFocusHistory(p.focusHistory),
-      unlockedAt,
-      waters: Math.round(num(p.waters, 0, 0)),
-      lampOn: typeof p.lampOn === "boolean" ? p.lampOn : base.lampOn,
-      todos: Array.isArray(p.todos)
-        ? p.todos
-            .filter((t) => t && typeof t.text === "string")
-            .map((t) => ({ id: String(t.id), text: t.text, done: !!t.done }))
-        : [],
-      takeaways: sanitizeTakeaways(p.takeaways),
-      seenCards: Math.round(num(p.seenCards, 1, 0)),
-      seenConstellations: Math.round(num(p.seenConstellations, 1, 0)),
-      seenJournalGuide: typeof p.seenJournalGuide === "boolean" ? p.seenJournalGuide : base.seenJournalGuide,
-      seenOnboarding: typeof p.seenOnboarding === "boolean" ? p.seenOnboarding : base.seenOnboarding,
-      dailyPlans: sanitizeDailyPlans(p.dailyPlans),
-      phenomena: sanitizePhenomena(p.phenomena),
-      seenPhenomena: Math.round(num(p.seenPhenomena, 0, 0)),
-      cosmicDew: Math.round(num(p.cosmicDew, 0, 0, 999999)),
-      starlightAura: sanitizeStarlightAura(p.starlightAura),
-    };
-  } catch {
+function initialLoad(): SaveData {
+  const base = freshSave();
+  if (storageStatus === "memory_fallback") {
     return base;
   }
+  const read = safeGetItem(KEY);
+  if (!read.ok) {
+    storageStatus = "memory_fallback";
+    emitMeta();
+    return base;
+  }
+  if (read.value === null) {
+    return base;
+  }
+
+  const healed = parseAndHealSave(read.value);
+  if (healed.status === "corrupted" || healed.shouldBackup) {
+    const entry = recordBackup(read.value, "corrupted");
+    recoveryNotice = {
+      reason: healed.status === "corrupted" ? "corrupted" : "healed",
+      backupId: entry?.id,
+    };
+    // 立刻用自愈后的干净存档覆盖，避免下次启动重复报警
+    safeSetItem(KEY, JSON.stringify(healed.data));
+    emitMeta();
+  } else if (healed.status === "migrated") {
+    // 无损迁移后写回新版本格式
+    safeSetItem(KEY, JSON.stringify(healed.data));
+  }
+  return healed.data;
 }
 
-let state: SaveData = load();
+let state: SaveData = initialLoad();
 const subs = new Set<() => void>();
-let timer: number | undefined;
 
-function persist() {
-  timer = undefined;
+/* ==================== 写入策略：防抖 500ms + maxWait + 重试降级 ==================== */
+
+let debounceTimer: number | undefined;
+let firstDirtyAt = 0;
+let dirty = false;
+let retryTimer: number | undefined;
+let retryAttempted = false;
+
+type SyncMessage =
+  | { type: "save_updated"; tabId: string; updatedAt: number; payload: string }
+  | { type: "timer_state"; tabId: string; running: boolean; phase: string }
+  | { type: "timer_probe"; tabId: string };
+
+let bc: BroadcastChannel | null = null;
+
+function postSync(msg: SyncMessage) {
+  if (!bc) return;
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    bc.postMessage(msg);
   } catch {
-    /* 存储不可用时静默忽略 */
+    // 忽略通道已关闭等异常
   }
 }
 
-function schedule() {
-  if (timer === undefined) timer = window.setTimeout(persist, 700);
+function persistNow(fromRetry = false) {
+  if (debounceTimer !== undefined) {
+    window.clearTimeout(debounceTimer);
+    debounceTimer = undefined;
+  }
+  firstDirtyAt = 0;
+  dirty = false;
+
+  const serialized = JSON.stringify(state);
+  if (storageStatus === "memory_fallback") {
+    postSync({ type: "save_updated", tabId: TAB_ID, updatedAt: state.updatedAt, payload: serialized });
+    return;
+  }
+
+  let res = safeSetItem(KEY, serialized);
+  if (!res.ok && res.isQuota && backups.length > 1) {
+    // 配额满时先清理最旧的备份，再重试一次
+    backups = backups.slice(0, backups.length - 1);
+    persistBackups(backups);
+    res = safeSetItem(KEY, serialized);
+    if (res.ok) {
+      storageStatus = "quota_warning";
+      emitMeta();
+    }
+  }
+
+  if (res.ok) {
+    retryAttempted = false;
+    if (retryTimer !== undefined) {
+      window.clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    postSync({ type: "save_updated", tabId: TAB_ID, updatedAt: state.updatedAt, payload: serialized });
+    return;
+  }
+
+  // 写入失败：先短延迟重试一次，再次失败则降级到内存模式（不阻断使用）
+  if (!fromRetry && !retryAttempted && typeof window !== "undefined") {
+    dirty = true;
+    retryAttempted = true;
+    retryTimer = window.setTimeout(() => {
+      retryTimer = undefined;
+      persistNow(true);
+    }, RETRY_DELAY_MS);
+  } else {
+    storageStatus = "memory_fallback";
+    emitMeta();
+  }
 }
 
-export const flushSave = () => {
-  if (timer !== undefined) window.clearTimeout(timer);
-  persist();
+function schedulePersist() {
+  if (typeof window === "undefined") return;
+  dirty = true;
+  const now = Date.now();
+  if (firstDirtyAt === 0) firstDirtyAt = now;
+  const elapsed = now - firstDirtyAt;
+  if (debounceTimer !== undefined) {
+    window.clearTimeout(debounceTimer);
+    debounceTimer = undefined;
+  }
+  const delay = elapsed >= MAX_WAIT_MS ? 0 : Math.min(DEBOUNCE_MS, MAX_WAIT_MS - elapsed);
+  debounceTimer = window.setTimeout(() => persistNow(false), delay);
+}
+
+export const flushSave = (force = false) => {
+  if (typeof window === "undefined") return;
+  if (!force && !dirty && debounceTimer === undefined && retryTimer === undefined) {
+    return;
+  }
+  if (debounceTimer !== undefined) {
+    window.clearTimeout(debounceTimer);
+    debounceTimer = undefined;
+  }
+  if (retryTimer !== undefined) {
+    window.clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
+  persistNow(false);
 };
 
+/* ==================== 多标签页同步（BroadcastChannel + storage 降级） ==================== */
+
+function adoptExternalPayload(raw: string, incomingUpdatedAt?: number) {
+  const parsed = parseAndHealSave(raw);
+  if (parsed.status === "corrupted") return;
+  const extTs = incomingUpdatedAt ?? parsed.data.updatedAt;
+  // 仅当远端时间戳不早于本地，避免旧快照倒灌覆盖
+  if (extTs > 0 && state.updatedAt > 0 && extTs < state.updatedAt) return;
+  state = parsed.data;
+  lastSyncedAt = Date.now();
+  subs.forEach((f) => f());
+  emitMeta();
+}
+
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", flushSave);
+  window.addEventListener("pagehide", () => {
+    flushSave();
+    if (localTimerRunning) {
+      postSync({ type: "timer_state", tabId: TAB_ID, running: false, phase: "idle" });
+    }
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) flushSave();
   });
+
+  // 1) storage 事件（跨标签页回退方案）
+  window.addEventListener("storage", (ev) => {
+    if (ev.key === KEY && typeof ev.newValue === "string") {
+      adoptExternalPayload(ev.newValue);
+    } else if (ev.key === BACKUPS_KEY && typeof ev.newValue === "string") {
+      try {
+        backups = sanitizeBackupsList(JSON.parse(ev.newValue));
+        emitMeta();
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  // 2) BroadcastChannel（零轮询实时同步 + 多标签页计时状态感知）
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      bc = new BroadcastChannel(SYNC_CHANNEL);
+      bc.addEventListener("message", (ev: MessageEvent<SyncMessage>) => {
+        const msg = ev.data;
+        if (!msg || typeof msg !== "object" || msg.tabId === TAB_ID) return;
+        if (msg.type === "save_updated" && typeof msg.payload === "string") {
+          adoptExternalPayload(msg.payload, msg.updatedAt);
+        } else if (msg.type === "timer_state") {
+          otherTabRunning = Boolean(msg.running);
+          if (otherTabRunning) otherTabDismissed = false;
+          emitMeta();
+        } else if (msg.type === "timer_probe" && localTimerRunning) {
+          postSync({ type: "timer_state", tabId: TAB_ID, running: true, phase: "focus" });
+        }
+      });
+      // 启动时轻量探测一次是否有其他标签页正在计时（无轮询）
+      postSync({ type: "timer_probe", tabId: TAB_ID });
+    } catch {
+      bc = null;
+    }
+  }
 }
+
+export function broadcastTimerState(running: boolean, phase: string) {
+  localTimerRunning = running;
+  postSync({ type: "timer_state", tabId: TAB_ID, running, phase });
+}
+
+/* ==================== 状态读写与业务更新 API（保持原签名兼容） ==================== */
 
 export const getSave = () => state;
 
@@ -427,9 +385,60 @@ export function updateSave(patch: Partial<SaveData> | ((s: SaveData) => Partial<
     next = { ...next, today: { date: dayKey(), focusSec: 0, km: 0, ly: 0, sessions: 0 } };
   }
   const p = typeof patch === "function" ? patch(next) : patch;
-  state = { ...next, ...p };
-  schedule();
+  state = { ...next, ...p, v: CURRENT_SAVE_VERSION, updatedAt: Date.now() };
+  schedulePersist();
   subs.forEach((f) => f());
+}
+
+/** 导出当前存档（带版本与导出时间戳封装） */
+export function exportSaveJson(): string {
+  return JSON.stringify(createExportEnvelope(state, Date.now()), null, 2);
+}
+
+/** 校验待导入的 JSON 并返回预览摘要（不会改动当前存档） */
+export function previewImportSave(raw: string): ImportPreviewResult {
+  return inspectImportJson(raw, Date.now());
+}
+
+/** 确认导入存档：导入前自动备份当前存档，然后覆盖并立刻落盘 */
+export function confirmImportSave(raw: string): ImportPreviewResult {
+  const checked = inspectImportJson(raw, Date.now());
+  if (!checked.ok) return checked;
+  // 先自动备份当前存档
+  recordBackup(JSON.stringify(state), "pre_import");
+  state = { ...checked.data, v: CURRENT_SAVE_VERSION, updatedAt: Date.now() };
+  recoveryNotice = null;
+  persistNow(false);
+  subs.forEach((f) => f());
+  emitMeta();
+  return checked;
+}
+
+/** 从自动备份列表一键恢复（恢复前也会把当前存档备份一份） */
+export function restoreBackup(backupId: string): { ok: true } | { ok: false; reason: "not_found" | "corrupted" } {
+  const target = backups.find((b) => b.id === backupId);
+  if (!target) return { ok: false, reason: "not_found" };
+  const checked = inspectImportJson(target.raw, Date.now());
+  if (!checked.ok) return { ok: false, reason: "corrupted" };
+  recordBackup(JSON.stringify(state), "pre_import");
+  state = { ...checked.data, v: CURRENT_SAVE_VERSION, updatedAt: Date.now() };
+  recoveryNotice = null;
+  persistNow(false);
+  subs.forEach((f) => f());
+  emitMeta();
+  return { ok: true };
+}
+
+export function dismissRecoveryNotice() {
+  if (!recoveryNotice) return;
+  recoveryNotice = null;
+  emitMeta();
+}
+
+export function dismissOtherTabNotice() {
+  if (otherTabDismissed) return;
+  otherTabDismissed = true;
+  emitMeta();
 }
 
 /** 记录一条航段学习收获（自动裁剪长度并保留最新 200 条） */
@@ -484,10 +493,6 @@ export interface PhenomenonRewardResult {
   auraExpiresAt: number | null;
 }
 
-/**
- * 记录一次罕见深空奇观的被动目击或主动捕获，并结算图鉴卡片、星露滋养与驾驶台星辉光晕。
- * 同一事件实例先被动目击再点击捕获时，可通过 alreadySightedInInstance 补发差额奖励而非重复计数。
- */
 export function recordPhenomenonDiscovery(
   id: PhenomenonId,
   mode: "sighted" | "captured",
@@ -509,7 +514,6 @@ export function recordPhenomenonDiscovery(
 
   const prevDew = s.cosmicDew;
   const nextDew = prevDew + dewAdded;
-  // Every 2 Cosmic Dew naturally nurtures +1 plant growth step (and captures always nourish immediately if crossing a pair)
   const watersAdded = Math.floor(nextDew / 2) - Math.floor(prevDew / 2);
   const newWaters = s.waters + watersAdded;
   const prevTier = getBotanicalTier(s.waters, s.unlockedSectors, s.unlockedAt);
@@ -530,7 +534,6 @@ export function recordPhenomenonDiscovery(
   if (mode === "captured") {
     nextAura = { id, expiresAt: now + def.auraDurationMs };
   } else if (!nextAura || nextAura.expiresAt <= now) {
-    // Subtle passive aura (75s) when sighting an event hands-free
     nextAura = { id, expiresAt: now + 75_000 };
   }
 
@@ -565,7 +568,20 @@ const subscribe = (f: () => void) => {
   };
 };
 
+const subscribeMeta = (f: () => void) => {
+  metaSubs.add(f);
+  return () => {
+    metaSubs.delete(f);
+  };
+};
+
 /** 选择器必须返回原始值或稳定引用 */
 export function useSave<T>(sel: (s: SaveData) => T): T {
   return useSyncExternalStore(subscribe, () => sel(state));
+}
+
+export const getStorageMeta = () => metaSnap;
+
+export function useStorageMeta(): StorageMeta {
+  return useSyncExternalStore(subscribeMeta, getStorageMeta);
 }

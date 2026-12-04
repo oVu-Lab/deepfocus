@@ -11,6 +11,7 @@ import { DEBUG, updateSave, useSave } from "../game/save";
 import { useVoyage, voyage } from "../game/voyage";
 import { UI, fmtKmLocalized } from "../i18n";
 import { getRitualUI } from "../ritualI18n";
+import { sysTr } from "../system/systemI18n";
 
 interface HudProps {
   dnd: boolean;
@@ -320,11 +321,13 @@ export type PanelId = "sound" | "ritual" | "todo" | "chart" | "album" | "log" | 
 interface ToolbarProps {
   panel: PanelId;
   muted: boolean;
+  miniOpen: boolean;
   newCards: boolean;
   newConstellations?: boolean;
   journalPulse?: boolean;
   logStampedPulse?: boolean;
   onPanel: (p: PanelId) => void;
+  onToggleMini: () => void;
   onDnd: () => void;
 }
 
@@ -392,15 +395,18 @@ export function LangSwitch({ className = "" }: { className?: string }) {
 export function Toolbar({
   panel,
   muted,
+  miniOpen,
   newCards,
   newConstellations,
   journalPulse,
   logStampedPulse,
   onPanel,
+  onToggleMini,
   onDnd,
 }: ToolbarProps) {
   const lang = useSave((s) => s.lang);
   const t = UI[lang];
+  const st = sysTr(lang);
   const toggle = (p: Exclude<PanelId, null>) => onPanel(panel === p ? null : p);
 
   return (
@@ -469,6 +475,22 @@ export function Toolbar({
         </svg>
         <span className="tb-lbl">{t.tbLogShort}</span>
         {logStampedPulse && <span className="dot" />}
+      </button>
+      <button
+        type="button"
+        className="tb"
+        data-testid="toolbar-pip-btn"
+        data-tip={st.pipToolbarLabel}
+        aria-label={st.pipToolbarLabel}
+        title={st.pipToolbarLabel}
+        aria-pressed={miniOpen}
+        onClick={onToggleMini}
+      >
+        <svg {...icon}>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <rect x="11.5" y="11" width="7" height="5.5" rx="1" />
+        </svg>
+        <span className="tb-lbl">{st.pipToolbarShort}</span>
       </button>
       <button className="tb" data-tip={t.tbDnd} aria-label={t.tbDnd} title={t.tbDnd} onClick={onDnd}>
         <svg {...icon}>

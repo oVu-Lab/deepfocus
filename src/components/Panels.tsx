@@ -12,6 +12,9 @@ import { formatShortDate, getDayContinuity, shiftDayKey } from "../game/ritual";
 import { DEBUG, addTakeaway, removeTakeaway, updateSave, useSave, type Volumes } from "../game/save";
 import { CHANNEL_TEXT, UI, fmtDurationLocalized, fmtKmLocalized } from "../i18n";
 import { getRitualUI } from "../ritualI18n";
+import type { WakeLockStatus } from "../system/wakeLock";
+import type { MiniWindowMode } from "./MiniPipWindow";
+import { SaveSyncSection } from "./SaveSyncSection";
 
 export function Drawer({
   title,
@@ -405,7 +408,21 @@ function fmtShortNoteDate(createdAt: number, lang: "en" | "zh"): string {
   });
 }
 
-export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () => void }) {
+export function LogPanel({
+  reduced,
+  wakeLockStatus,
+  miniMode,
+  onToggleMini,
+  onWhisper,
+  onClose,
+}: {
+  reduced: boolean;
+  wakeLockStatus: WakeLockStatus;
+  miniMode: MiniWindowMode;
+  onToggleMini: () => void;
+  onWhisper?: (text: string) => void;
+  onClose: () => void;
+}) {
   const s = useSave((x) => x);
   const lang = s.lang;
   const t = UI[lang];
@@ -651,6 +668,13 @@ export function LogPanel({ reduced, onClose }: { reduced: boolean; onClose: () =
         onChange={(v) => updateSave({ ecoSky: v })}
       />
       {reduced && <p className="mt-2 text-[11px] text-[#667480]">{t.setReducedMotion}</p>}
+
+      <SaveSyncSection
+        wakeLockStatus={wakeLockStatus}
+        miniMode={miniMode}
+        onToggleMini={onToggleMini}
+        onWhisper={onWhisper}
+      />
     </Drawer>
   );
 }

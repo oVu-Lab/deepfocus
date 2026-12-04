@@ -6,6 +6,7 @@ import { ConstellationCard } from "./components/ConstellationCard";
 import { CosmicEvents } from "./components/CosmicEvents";
 import { DebugPerfHud } from "./components/DebugPerfHud";
 import { Hud, LangSwitch, Toolbar, type PanelId } from "./components/Hud";
+import { MiniPipWindow, useMiniPipController } from "./components/MiniPipWindow";
 import { BridgeGuideDrawer, OnboardingTour } from "./components/OnboardingTour";
 import { LogPanel, SoundPanel, TodoPanel } from "./components/Panels";
 import { PhaseChronometer } from "./components/PhaseChronometer";
@@ -35,10 +36,14 @@ import { emptyDailyPlan, getCurrentPhase, getHudAnchor, getPhaseProgress, shiftD
 import {
   DEBUG,
   addTakeaway,
+  broadcastTimerState,
+  dismissOtherTabNotice,
+  dismissRecoveryNotice,
   getSave,
   recordPhenomenonDiscovery,
   updateSave,
   useSave,
+  useStorageMeta,
 } from "./game/save";
 import { useVoyage, voyage } from "./game/voyage";
 import { CHANNEL_TEXT, UI } from "./i18n";
@@ -46,6 +51,10 @@ import { getRitualUI } from "./ritualI18n";
 import Cockpit, { BLOOM_AT } from "./scene/Cockpit";
 import { DEBUG_EVENT, DEBUG_PERF, initDebugBridge } from "./scene/perfDebug";
 import SpaceCanvas, { type ConstellationPulseReq } from "./scene/SpaceCanvas";
+import { useMediaSessionIntegration } from "./system/mediaSession";
+import { sendGentleBackgroundNotice } from "./system/notifications";
+import { sysTr } from "./system/systemI18n";
+import { useScreenWakeLock } from "./system/wakeLock";
 
 const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
 
@@ -131,8 +140,12 @@ export default function App() {
   const seenConstellations = useSave((s) => s.seenConstellations);
   const dailyPlans = useSave((s) => s.dailyPlans);
   const ecoSky = useSave((s) => s.ecoSky);
+  const wakeLockEnabled = useSave((s) => s.wakeLockEnabled);
+  const storageMeta = useStorageMeta();
+  const st = sysTr(lang);
 
   const phase = useVoyage((s) => s.phase);
+  const running = useVoyage((s) => s.running);
   const warping = useVoyage((s) => s.warping);
   const legStep = useVoyage((s) => Math.round(s.legP * 20) / 20);
 
@@ -164,7 +177,7 @@ export default function App() {
     [waters, unlockedSectors, unlockedAt]
   );
 
-  const atmosphereStyle = useMemo(() => {
+  const pipThemeVars = useMemo(() => {
     const targetId = resolveTargetDestId(currentDestId, plannedDestId, unlockedSectors, frontierCount);
     const atmo = getBlendedDestAtmosphere(currentDestId, targetId, phase === "focus" ? legStep : 0);
     const auraDef = activeAuraId ? getPhenomenon(activeAuraId) : null;
@@ -174,8 +187,10 @@ export default function App() {
       "--planet-accent": atmo.accentHex,
       "--aura-rgb": auraDef ? auraDef.auraRgb : atmo.rimRgb,
       "--aura-strength": auraDef ? "1" : "0",
-    } as CSSProperties;
+    };
   }, [currentDestId, plannedDestId, unlockedSectors, frontierCount, phase, legStep, activeAuraId]);
+
+  const atmosphereStyle = pipThemeVars as CSSProperties;
 
   const todayPlan = dailyPlans[shiftDayKey(0)] ?? emptyDailyPlan();
   const journalPulse = todayPlan.emergency.active;
@@ -193,6 +208,72 @@ export default function App() {
   }, []);
 
   const say = useCallback((text: string) => setWhisper((w) => ({ text, key: w.key + 1 })), []);
+
+  // 多标签页计时状态同步（零轮询，仅状态切换时广播）
+  useEffect(() => {
+    broadcastTimerState(running, phase);
+  }, [running, phase]);
+
+  // 屏幕常亮：仅在计时运行期间请求，暂停或切出页面自动释放
+  const wakeLockStatus = useScreenWakeLock(wakeLockEnabled, running);
+
+  // Document Picture-in-Picture 迷你窗控制器（不支持或权限受限时自动降级为页内可拖动仪表）
+  const miniPip = useMiniPipController({
+    title: st.pipTitle,
+    themeVars: pipThemeVars,
+    onFallbackWhisper: useCallback(
+      (reason: "unsupported" | "denied") => {
+        const curSt = sysTr(getSave().lang);
+        say(reason === "denied" ? curSt.pipDeniedWhisper : curSt.pipFallbackWhisper);
+      },
+      [say]
+    ),
+  });
+
+  // Media Session 媒体键与系统通知栏控制集成（独立静音载体，不影响 Web Audio 电平）
+  const handleMediaPlay = useCallback(() => {
+    audio.resumeContext();
+    const cur = voyage.getSnap();
+    if (!cur.running) voyage.toggle();
+  }, []);
+
+  const handleMediaPause = useCallback(() => {
+    const cur = voyage.getSnap();
+    if (cur.running) voyage.pause(false);
+  }, []);
+
+  const handleMediaNextChannel = useCallback(() => {
+    const s = getSave();
+    const next = (s.channel + 1) % CHANNELS.length;
+    updateSave({ channel: next });
+    audio.setChannel(next, true);
+    setRadioKey((k) => k + 1);
+  }, []);
+
+  const handleMediaPrevChannel = useCallback(() => {
+    const s = getSave();
+    const prev = (s.channel - 1 + CHANNELS.length) % CHANNELS.length;
+    updateSave({ channel: prev });
+    audio.setChannel(prev, true);
+    setRadioKey((k) => k + 1);
+  }, []);
+
+  useMediaSessionIntegration({
+    started,
+    phase,
+    running,
+    muted,
+    channel,
+    lang,
+    currentDestId,
+    plannedDestId,
+    unlockedSectors,
+    frontierCount,
+    onPlay: handleMediaPlay,
+    onPause: handleMediaPause,
+    onNextChannel: handleMediaNextChannel,
+    onPrevChannel: handleMediaPrevChannel,
+  });
 
   const completeTour = useCallback(() => {
     setTourOpen(false);
@@ -304,6 +385,29 @@ export default function App() {
           };
           setCeremony(arrivalData);
           setPendingTakeaway(arrivalData);
+          sendGentleBackgroundNotice({
+            enabled: s.notificationsEnabled,
+            kind: "arrive",
+            lang: l,
+            destName: bName,
+            isNew: e.isNew,
+          });
+          break;
+        }
+        case "restEnd": {
+          const nextId = resolveTargetDestId(
+            s.currentDestId,
+            s.plannedDestId,
+            s.unlockedSectors,
+            s.frontierCount
+          );
+          const nextName = getDestination(nextId).text[l].name;
+          sendGentleBackgroundNotice({
+            enabled: s.notificationsEnabled,
+            kind: "restEnd",
+            lang: l,
+            destName: nextName,
+          });
           break;
         }
         case "warpStart": {
@@ -367,6 +471,7 @@ export default function App() {
         else if (ceremony) setCeremony(null);
         else if (panel) setPanel(null);
         else if (selectedConstellationId) setSelectedConstellationId(null);
+        else if (miniPip.mode === "floating") miniPip.close();
         else if (dnd) setDnd(false);
         return;
       }
@@ -387,7 +492,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tourOpen, completeTour, ceremony, panel, selectedConstellationId, dnd, started]);
+  }, [tourOpen, completeTour, ceremony, panel, selectedConstellationId, miniPip, dnd, started]);
 
   /* ---------- 抵达学习收获盖章 ---------- */
   const handleStampTakeaway = useCallback(
@@ -699,10 +804,26 @@ export default function App() {
                 DEBUG
               </span>
             )}
+            {storageMeta.status === "memory_fallback" && (
+              <button
+                type="button"
+                data-testid="memory-mode-badge"
+                onClick={() => setPanel("log")}
+                title={st.storageMemoryBadgeTitle}
+                aria-label={st.storageMemoryBadge}
+                className="flex min-h-[40px] shrink-0 items-center px-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/70"
+              >
+                <span className="flex items-center gap-1.5 rounded-[5px] border border-[#d8b27f]/35 bg-[#1a1510]/85 px-2 py-1 text-[10.5px] leading-none tracking-[0.04em] text-[#e7cda0] transition hover:border-[#d8b27f]/60 hover:bg-[#241c14]">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e5bf82]" aria-hidden="true" />
+                  <span className="whitespace-nowrap">{st.storageMemoryBadge}</span>
+                </span>
+              </button>
+            )}
           </div>
           <Toolbar
             panel={panel}
             muted={muted}
+            miniOpen={miniPip.mode !== "closed"}
             newCards={cardCount > seenCards || discoveredPhenomenaCount > seenPhenomena}
             newConstellations={litConstellations > seenConstellations}
             journalPulse={journalPulse}
@@ -720,6 +841,7 @@ export default function App() {
               }
               setPanel(p);
             }}
+            onToggleMini={miniPip.toggle}
             onDnd={enterDnd}
           />
         </header>
@@ -793,7 +915,16 @@ export default function App() {
             }}
           />
         )}
-        {panel === "log" && <LogPanel reduced={reduced} onClose={() => setPanel(null)} />}
+        {panel === "log" && (
+          <LogPanel
+            reduced={reduced}
+            wakeLockStatus={wakeLockStatus}
+            miniMode={miniPip.mode}
+            onToggleMini={miniPip.toggle}
+            onWhisper={say}
+            onClose={() => setPanel(null)}
+          />
+        )}
         {panel === "guide" && (
           <BridgeGuideDrawer
             onClose={() => setPanel(null)}
@@ -809,6 +940,71 @@ export default function App() {
             onOpenWonders={openWondersGallery}
           />
         )}
+
+        {/* 温和的系统状态浮条：存档自愈提示 / 另一标签页计时提示 */}
+        {started && !dnd && (storageMeta.recoveryNotice || (storageMeta.otherTabRunning && !storageMeta.otherTabDismissed)) && (
+          <div
+            className="pointer-events-none fixed left-1/2 top-[56px] z-30 flex w-[min(460px,calc(100vw-24px))] -translate-x-1/2 flex-col gap-2"
+            role="status"
+            aria-live="polite"
+          >
+            {storageMeta.recoveryNotice && (
+              <div
+                data-testid="recovery-banner"
+                className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#d8b27f]/35 bg-[#0c111a]/92 px-3.5 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-md"
+              >
+                <p className="m-0 flex-1 text-[12px] leading-relaxed text-[#e6d7bd]">
+                  {st.recoveryBannerText}
+                </p>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dismissRecoveryNotice();
+                      setPanel("log");
+                    }}
+                    className="flex min-h-[40px] items-center rounded-[6px] border border-[#d8b27f]/45 bg-[#d8b27f]/14 px-2.5 text-[11.5px] text-[#f2dbb3] transition hover:bg-[#d8b27f]/24 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e8c68b]/80"
+                  >
+                    {st.recoveryBannerAction}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissRecoveryNotice()}
+                    className="flex min-h-[40px] items-center rounded-[6px] border border-white/[0.1] px-2.5 text-[11.5px] text-[#9aa8b6] transition hover:bg-white/[0.06] hover:text-[#e1e9f0] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d8b27f]/70"
+                  >
+                    {st.recoveryBannerDismiss}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {storageMeta.otherTabRunning && !storageMeta.otherTabDismissed && (
+              <div
+                data-testid="other-tab-banner"
+                className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#8fd2cc]/30 bg-[#0b121b]/92 px-3.5 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-md"
+              >
+                <p className="m-0 flex-1 text-[12px] leading-relaxed text-[#c6e5e2]">
+                  {st.otherTabBannerText}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => dismissOtherTabNotice()}
+                  className="flex min-h-[40px] shrink-0 items-center rounded-[6px] border border-white/[0.1] px-2.5 text-[11.5px] text-[#9fb2c0] transition hover:bg-white/[0.06] hover:text-[#e5eef6] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8fd2cc]/70"
+                >
+                  {st.otherTabBannerDismiss}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <MiniPipWindow
+          mode={miniPip.mode}
+          pipContainer={miniPip.pipContainer}
+          reduced={reduced}
+          themeVars={pipThemeVars}
+          onClose={miniPip.close}
+        />
 
         <OnboardingTour
           open={tourOpen && started && !dnd}
